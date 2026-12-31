@@ -2299,6 +2299,8 @@ export async function applyReport(
     await update(env, card.id, { placeholders_json: JSON.stringify(stillMissing.map((m) => m.item)) });
     row = { ...row, placeholders_json: JSON.stringify(stillMissing.map((m) => m.item)) };
   }
+  // Said while the partner looks at the preview, so the review is not first asked for after their yes (31 Dec 2026).
+  if (report.phase === "BUILD" && report.review_needed) await appendFinding(env, card.id, `Review needed now, the preview still goes out: ${report.review_needed}`);
   if (report.phase === "BUILD") return applyBuild(env, card, row, report, rules);
   return applyLand(env, card, row, report);
 }

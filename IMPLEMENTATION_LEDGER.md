@@ -9430,3 +9430,14 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   on Claude, agy and the tool probe. If the alert check fails, the turn is treated as an alert turn (fewer tools, never more).
 - Chief reports screen `proof` and the wait's `card_id` for secrets. Hand-on carries the alert; no close without proof.
 - Tests: tests/alertTurnLimits, chiefBackupLane, chiefRunner, alertRing, subscriptionSeats (103 pass). Live: UNPROVEN.
+
+## A green build says then that its pull request waits on a reviewer (2026-12-31)
+
+- `land --check` ran only in LAND, so a review was first asked for after the partner approved the preview. A BUILD whose
+  checks are green now runs the same read-only check and reports `review_needed` when it lists a code only a fresh
+  reviewer clears, for one repo or several. The Worker puts it on the card. The preview still goes out, its email is
+  unchanged, and LAND's own check is unchanged.
+- A check that could not be read is said in the Mac's progress log only. A PR with no `Review class:` line yet is still
+  sorted out at LAND, where that line is written.
+- PROVEN by `tests/severalReposFirstBuild.test.ts` (stand-in `land`, `gh` and model) and `tests/porterPreviews.test.ts`
+  (local D1). UNPROVEN on a live card.
