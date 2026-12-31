@@ -11,6 +11,14 @@ if (!socket) process.exit(2);
 import { LAND_REPOS } from "./land.mjs";
 
 const server = new McpServer({ name: "chief", version: "1.0.0" });
+// A turn with a shorter tool list (an alert turn) is offered only those: the broker says which, and refuses the rest
+// itself, so a failed read here changes what is listed and never what runs.
+let only = null;
+try { only = (await callChiefTool(socket, "offered", {})).only ?? null; } catch { only = null; }
+if (only) {
+  const register = server.registerTool.bind(server);
+  server.registerTool = (name, ...rest) => (only.includes(name) ? register(name, ...rest) : undefined);
+}
 const scalar = z.union([z.string().max(2048), z.number().finite(), z.boolean()]);
 async function request(tool, args) {
   try {

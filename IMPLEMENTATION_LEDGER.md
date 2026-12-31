@@ -9423,3 +9423,10 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   and lead watch (join-west-peek-main) are not wired yet, and no mailbox is read by this change.
 - Docs read: https://developers.cloudflare.com/workers/runtime-apis/rpc/ ,
   https://developers.cloudflare.com/d1/platform/limits/
+
+## Alert turns are read-only on the Mac too (2026-12-30)
+
+- A chief turn on a card carrying alert words gets read tools plus hand_to_chief only (CHIEF_ALERT_TOOLS), no web search,
+  on Claude, agy and the tool probe. If the alert check fails, the turn is treated as an alert turn (fewer tools, never more).
+- Chief reports screen `proof` and the wait's `card_id` for secrets. Hand-on carries the alert; no close without proof.
+- Tests: tests/alertTurnLimits, chiefBackupLane, chiefRunner, alertRing, subscriptionSeats (103 pass). Live: UNPROVEN.

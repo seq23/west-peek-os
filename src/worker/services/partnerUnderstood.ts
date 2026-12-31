@@ -89,6 +89,19 @@ export const confidentialSeatRead: SeatRead = async (env, input) => {
   }
 };
 
+/**
+ * A card that holds a person's details (work_card.model_access, set by the alert door and the inbox read): nothing
+ * about it goes to a free lane, even masked. A card that cannot be read counts as private.
+ */
+export async function privateCard(env: Env, cardId: string): Promise<boolean> {
+  try {
+    const row = await env.WP_OS_DB.prepare("SELECT model_access FROM work_card WHERE id = ?1").bind(cardId).first<{ model_access: string | null }>();
+    return !row || row.model_access === "PRIVATE_MODEL_ONLY";
+  } catch {
+    return true;
+  }
+}
+
 /** A run that was refused before any model saw it, or answered by the offline stand-in: that reader was not there. */
 const OUT_REASON = /seat_wait|subscription_seat_unavailable|no_active_priced_model|provider_disabled|kill_switched|binding_absent|has_no_lane|free_only_|not configured|usage|quota|allocation|exhaust|rate.?limit|\b429\b/i;
 const OUT_STATUSES = new Set(["PREFLIGHT_BLOCKED", "BUDGET_BLOCKED", "EGRESS_BLOCKED", "KILL_SWITCHED", "PROVIDER_DISABLED"]);
@@ -1786,7 +1799,7 @@ export async function asksAtDone(
   let open = asks.filter((a) => !a.status);
   let seatDown: string | null = null;
   if (open.length) {
-    const out = await read(env, { prompt: markPrompt(open, detail), firmScope: card.firm_scope, employeeId: card.owner_id, purpose: "marking each of a partner's asks before the final reply", output: ASK_MARKS_OUTPUT });
+    const out = await read(env, { prompt: markPrompt(open, detail), firmScope: card.firm_scope, employeeId: card.owner_id, purpose: "marking each of a partner's asks before the final reply", output: ASK_MARKS_OUTPUT, confidential: await privateCard(env, card.id) });
     if (!out.ok) seatDown = out.detail || "no seat answered";
     if (out.ok) {
       for (const m of readStructured(ASK_MARKS_OUTPUT, out.text)?.marks ?? []) {

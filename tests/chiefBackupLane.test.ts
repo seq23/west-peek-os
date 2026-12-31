@@ -11,7 +11,7 @@ import { signinLink } from "../scripts/chiefs/agy-signin.mjs";
 import { probeChiefTools, probeWalls } from "../scripts/chiefs/tools-probe.mjs";
 import { callChiefTool } from "../scripts/chiefs/workspace-client.mjs";
 import { listenForChiefWorkspace } from "../scripts/chiefs/workspace-broker.mjs";
-import { CHIEF_MCP_TOOLS, run } from "../scripts/duties/partner-session.mjs";
+import { CHIEF_ALERT_TOOLS, CHIEF_MCP_TOOLS, run } from "../scripts/duties/partner-session.mjs";
 
 const here = (file: string) => fileURLToPath(new URL(`../${file}`, import.meta.url));
 const mac = process.platform === "darwin";
@@ -182,6 +182,28 @@ describe("a session never starts on a seat that cannot have its tools", () => {
     expect(seen[0]).toMatchObject({ live: true });
     expect(seen[0]!.resultPath.endsWith("agy-result-SESSION.json")).toBe(true);
     expect(result.routing?.join(" ")).toContain("skipped: AGY_SIGNIN_NEEDED: fixture");
+  });
+
+  it("asks each lane for the reading tools only on an alert turn", async () => {
+    const asked: (readonly string[])[] = [];
+    const probeTools = vi.fn(async (turn: { tools: readonly string[] }) => {
+      asked.push(turn.tools);
+      return "";
+    });
+    const result = await run({ ...job, alert_turn: true }, ctx(), { ...base(), probeTools, runClaude: ok });
+    expect(result.status).toBe("ok");
+    expect(asked).toEqual([CHIEF_ALERT_TOOLS]);
+  });
+
+  it("gives the agy seat the reading tools only on an alert turn", async () => {
+    const given: (readonly string[])[] = [];
+    const runAgy = vi.fn(async (turn: { tools?: readonly string[]; resultPath: string }) => {
+      given.push(turn.tools ?? []);
+      return ok(turn);
+    });
+    const result = await run({ ...job, alert_turn: true }, ctx(), { ...base(), runClaude: exited, runCodex: exited, runAgy });
+    expect(result.status).toBe("ok");
+    expect(given).toEqual([CHIEF_ALERT_TOOLS]);
   });
 
   it("never starts the person's own agy: the lane's walled runner is the default", async () => {

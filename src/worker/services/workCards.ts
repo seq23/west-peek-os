@@ -464,8 +464,9 @@ export async function createWorkCardInternal(
   env: Env,
   identity: FirmUserIdentity,
   input: CreateWorkCardInput,
+  filing: CardFiling = {},
 ): Promise<WorkCardRow> {
-  return (await fileWorkCard(env, identity, input)).card;
+  return (await fileWorkCard(env, identity, input, filing)).card;
 }
 
 /** The card's own bound values in the INSERT below; `unless` is numbered after them. */
@@ -477,6 +478,8 @@ export interface CardFiling {
   unless?: { sql: string; binds: (string | null)[] };
   /** Rows written with the card, all or none. Each names the card's id, so none is written when the card is not. */
   also?: (cardId: string) => D1PreparedStatement[];
+  /** Filed from outside words (an alert): those words never pick the card's kind, so nothing is built from them. */
+  plain?: boolean;
 }
 
 /**
@@ -578,7 +581,7 @@ export async function fileWorkCard(
    * the one producer rather than the general loop. Her words still reach a reasoning model first:
    * `runArtifactCard` calls `steerFor` before any stage runs. A kind a caller set explicitly wins.
    */
-  const kind = input.kind ?? (artifactAskFromWords(`${input.title} ${input.prompt ?? ""}`) ? "ARTIFACT" : null);
+  const kind = input.kind ?? (!filing.plain && artifactAskFromWords(`${input.title} ${input.prompt ?? ""}`) ? "ARTIFACT" : null);
   const unless = filing.unless;
   const insert = env.WP_OS_DB.prepare(
     `INSERT INTO work_card

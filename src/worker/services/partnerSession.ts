@@ -27,6 +27,7 @@ import { abandonRun, parkRun, readRun, withdrawUntouchedRun, type SeatRunRow } f
 import { redactInputs } from "../ai/scrub";
 import modelOrder from "../../shared/ai/modelOrder.json";
 import { cardReading } from "./askReading";
+import { privateCard } from "./partnerUnderstood";
 import { EMAILED_TASK_LIMITS } from "../../shared/intake/partnerAuthority";
 import { partnerByEmail, PREVIEW_PARTNER } from "../../shared/registry/partners";
 import { notifyPartners, notifyQuietly } from "./notifications";
@@ -51,6 +52,7 @@ import { alreadyTold, replyToRequester } from "./requestReply";
 import type { FirmUserIdentity } from "../auth";
 import { json, type RouteContext } from "../router";
 import { fileWorkCard, WorkCardError } from "./workCards";
+import { carriesAlertWords, holdsAlert } from "./alertMarks";
 import { systemIdentity } from "./dealIntake";
 import { blockCard } from "./blocks";
 import { parkSponsorDraft, runSponsorDraftCard, sponsorDealOfCard } from "./tlcWrenAnswer";
@@ -244,8 +246,9 @@ export async function openPartnerSession(env: Env, input: SessionFiling): Promis
 /** The page and the schedule file the same card and hand it to the same sweep as email. */
 /** A card's title in plain words: the job's own words or "From Walker: …", never a generic "daily session" for them. */
 const plainTitle = (words: string) => { const one = words.replace(/\s+/g, " ").trim(); return one.length > 90 ? `${one.slice(0, 89).trimEnd()}…` : one; };
-export async function openChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string): Promise<string> {
-  return (await fileChiefTurn(env, identity, employeeId, source, request, firmScope, title)).card;
+export async function openChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string,
+  also?: (cardId: string) => D1PreparedStatement[]): Promise<string> {
+  return (await fileChiefTurn(env, identity, employeeId, source, request, firmScope, title, undefined, also ? { also } : undefined)).card;
 }
 
 /**
@@ -268,7 +271,7 @@ export const OPEN_HANDOFF_SQL = `SELECT c.id FROM partner_session s JOIN work_ca
  */
 export async function fileChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string,
   handoff?: { from: string; fromCard: string | null; askedBy: string | null },
-  mark?: { unless: { sql: string; binds: (string | null)[] }; also: (cardId: string) => D1PreparedStatement[] }): Promise<{ card: string; joined: boolean }> {
+  mark?: { unless?: { sql: string; binds: (string | null)[] }; also: (cardId: string) => D1PreparedStatement[] }): Promise<{ card: string; joined: boolean }> {
   const chief = chiefSessionFor(employeeId);
   if (!chief || (source === "PAGE" && chief.principal.firmUserId !== identity.id)) throw new WorkCardError(403, "forbidden");
   const same = mark?.unless ?? (handoff?.fromCard
@@ -481,7 +484,7 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
     seat: "claude_code", // The local-job claimer owns both seat invocations.
     purpose: `${chief.employee.name} session: ${row.source.toLowerCase()}`,
     prompt: `${phase.purpose} See job_json.`,
-    modelAccess: "PUBLIC_MODEL_APPROVED",
+    modelAccess: (await privateCard(env, card.id)) ? "PRIVATE_MODEL_ONLY" : "PUBLIC_MODEL_APPROVED",
     workCardId: card.id,
     aiEmployeeId: card.owner_id,
     taskClass: "partner-session",
@@ -709,9 +712,12 @@ async function freshAfterSendBack(env: Env, cardId: string, row: PartnerSessionR
   return (await readSession(env, cardId))!;
 }
 
+/** An alert card with any ask not shown done never closes: it blocks, where the boss and the deadline still see it. */
+const unproven = (alert: boolean, asks: readonly SessionAsk[]): boolean => alert && asks.some((a) => !a.settled && (a.status !== "DONE" || !a.proof));
+
 async function finishWithWhatWeHave(env: Env, card: SessionCard, row: PartnerSessionRow, why: string, now: Date, again = true): Promise<SessionOutcome> {
   const report = savedSessionReport(row);
-  if (!report.asks?.some((ask) => ask.status === "DONE")) {
+  if (!report.asks?.some((ask) => ask.status === "DONE") || unproven(await holdsAlert(env, card.id), report.asks)) {
     const asks = report.asks ?? [];
     const runLimitUnfinished = why === SESSION_RUN_LIMIT_REASON ? asks.map((ask) => ask.words) : undefined;
     const out = await stopSession(env, card, "stopped_part_way", [`Stopped: ${why}.`, ...asks.map(askLine)].join("\n").slice(0, 4000), row, runLimitUnfinished);
@@ -862,6 +868,11 @@ async function draftAfterSeatOutage(env: Env, card: SessionCard, job: string | n
     routing.push("Text draft skipped because the turn's materials are incomplete on the text routes.");
     return;
   }
+  // A card holding a person's details never goes to a free lane, masked or not: it waits for a seat.
+  if (await privateCard(env, card.id)) {
+    routing.push("Text draft skipped because this card holds private details.");
+    return;
+  }
   const evidence = [payload.request, ...payload.corrections, ...payload.answers, ...payload.drive_files.flatMap((file) => [file.title, file.text])];
   // What he meant about privacy is the chief's reading of his words (15 Dec 2026); no reading yet means no free-lane draft.
   const reading = await cardReading(env, { id: card.id, firm_scope: card.firm_scope }, [payload.request, ...payload.corrections, ...payload.answers]);
@@ -943,6 +954,11 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   // The workspace limit resets on a new run. Keep those asks open for the existing continuation path.
   report.asks = report.asks.map((ask) => ask.status === "NOT_DONE" && ask.why === "CHIEF_TOOL_LIMIT"
     ? { ...ask, status: "IN_PROGRESS" }
+    : ask);
+  // AN ALERT CARD CLOSES ONLY WITH PROOF (30 Dec 2026): a DONE ask that names none is still open work.
+  const alert = await holdsAlert(env, card.id);
+  if (alert) report.asks = report.asks.map((ask) => ask.status === "DONE" && !ask.proof && !ask.settled
+    ? { ...ask, status: "IN_PROGRESS" as const, why: `No proof yet: name the reply sent, the page or record read, or the confirmation. ${ask.why}`.slice(0, 900) }
     : ask);
   // THE DAILY NOTE NEVER CALLS AN UNREAD INBOX CLEAR (chiefs step 5): an inbox the daily wake did not read is named
   // first, and the partner is emailed even when the session had nothing else to say.
@@ -1033,7 +1049,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   // MEMORY THE SESSION ASKED TO KEEP (step 6): every line passes the profile filter (no LP names, deal terms or fund details).
   const asker = sessionAsker(card, row);
   // A report applied again only because its question email failed has already written its notes.
-  if (report.remember.length && !earlier.question_send_failures && partnerByEmail(asker)) await recordProfileNotes(env, asker, report.remember);
+  if (report.remember.length && !earlier.question_send_failures && partnerByEmail(asker) && !(await carriesAlertWords(env, card.id))) await recordProfileNotes(env, asker, report.remember);
 
   const questions = report.asks.filter((a) => a.status === "QUESTION");
   const going = report.asks.filter((a) => a.status === "IN_PROGRESS");
@@ -1081,7 +1097,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', next_action = ?2 WHERE id = ?1").bind(card.id, `Waiting for his answer on: ${questions.map((q) => `"${q.words.slice(0, 60)}"`).join(", ")}`.slice(0, 900)).run();
     return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + QUESTION_WAIT_HOURS * 3600_000).toISOString(), detail: report.asks.map(askLine).join("\n") };
   }
-  if (!unsent && !ruled && !report.asks.some((ask) => ask.status === "DONE")) {
+  if (unproven(alert, report.asks) || (!unsent && !ruled && !report.asks.some((ask) => ask.status === "DONE"))) {
     const saved = (await readSession(env, card.id)) ?? row;
     if (cutShort) return finishWithWhatWeHave(env, card, saved, SESSION_RUN_LIMIT_REASON, now);
     const out = await stopSession(env, card, "nothing_good_enough_to_send", row.source === "EMAIL" ? report.asks.map(askLine).join("\n") : "Read the session report for what is still open.", saved);

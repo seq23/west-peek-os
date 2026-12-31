@@ -48,6 +48,7 @@ async function onlyTheOwnerCanAct(env: Env, input: OwnerGateInput): Promise<"yes
       employeeId: null,
       purpose: "owner_mail_lane",
       expectedOutputTokens: 10,
+      confidential: true,
     });
     const word = read.ok ? /^\W*(YES|NO)\b/i.exec(read.text.trim())?.[1]?.toUpperCase() : undefined;
     return word === "YES" ? "yes" : word === "NO" ? "no" : "unread";

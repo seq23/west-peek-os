@@ -51,6 +51,8 @@ export interface EmployeeDecision {
   start_url?: string;
   /** For `note` and `done`: what they found, in a line a partner would recognise. */
   finding?: string;
+  /** For `done` on a card that holds an alert: what shows it is fixed. Without it the card stays open. */
+  proof?: string;
   /** For `blocked`: what they need from a person, phrased as a question somebody can answer. */
   needs?: string;
   /** For `blocked` and `done` (0237): the files or materials still needed from them, each with where it goes. */
@@ -266,6 +268,7 @@ export function buildStepPrompt(ctx: LoopContext, stepsLeft: number): string {
     '  {"action":"email","to":"name@company.com","subject":"…","text":"…","message":"18c… (only when answering one)"}',
     '  {"action":"blocked","needs":"…","missing":[{"item":"the thing","where":"where it goes"}]}',
     '  {"action":"done","finding":"…","missing":[]}',
+    '    (a card that holds an alert also needs "proof": the reply sent, the live page or record read, or the confirmation)',
   ]
     .filter((l) => l !== "")
     .join("\n");
@@ -345,6 +348,8 @@ export function parseDecision(raw: string): EmployeeDecision | null {
   // would otherwise become a start page.
   if (startUrl && /^https:\/\/\S+$/i.test(startUrl)) d.start_url = startUrl;
   if (finding) d.finding = finding;
+  const proof = prose(parsed.proof);
+  if (proof) d.proof = proof;
   if (needs) d.needs = needs;
   if (Array.isArray(parsed.missing)) {
     const missing = readMissingMaterials(parsed.missing);

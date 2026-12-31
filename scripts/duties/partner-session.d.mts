@@ -1,5 +1,5 @@
 export function attachmentUrl(origin: string, cardId: string, routePath: string): URL;
-export function chiefClaudeArgs(input: { model: string; cwd: string; job: { employee: { name: string } }; socket?: string }): string[];
+export function chiefClaudeArgs(input: { model: string; cwd: string; job: { employee: { name: string }; alert_turn?: boolean }; socket?: string }): string[];
 export function judgeClaudeArgs(model?: string): string[];
 export function chiefCodexArgs(output: string, socket?: string): string[];
 export function spawnCodex(
@@ -21,6 +21,8 @@ export function run(
     attachments?: { id: string; filename: string; path: string }[];
     /** Her agy and Codex switch as the Worker stamped it at the claim; anything but true is off. */
     backup_lanes_on?: boolean;
+    /** Set by the Worker when the card carries alert words: read tools and hand_to_chief only, no web search. */
+    alert_turn?: boolean;
     /** True once the Worker's free lanes had their turn: only then may the capped Claude API lane run (her order, 14 Dec 2026). */
   },
   ctx: { jobDir: string; workspace?: (tool: string, args: unknown, signal: AbortSignal) => Promise<unknown>; progress?: (line: string) => void },
@@ -39,8 +41,10 @@ export function run(
   },
 ): Promise<{ phase: string; status: string; reply?: string; model_unavailable?: boolean; routing?: string[]; reason?: string }>;
 
-type SeatAttempt = (opts: { cwd: string; prompt: string; resultPath: string; socket?: string; api?: boolean; onStart?: () => void }) => Promise<{ code: number; out: string; err: string; providerError?: string; toolsMissing?: string }>;
+type SeatAttempt = (opts: { cwd: string; prompt: string; resultPath: string; socket?: string; tools?: readonly string[]; api?: boolean; onStart?: () => void }) => Promise<{ code: number; out: string; err: string; providerError?: string; toolsMissing?: string }>;
 export const CHIEF_MCP_TOOLS: readonly string[];
+export const CHIEF_ALERT_TOOLS: readonly string[];
+export function chiefTools(job: { alert_turn?: boolean } | null): readonly string[];
 export function carriesSecret(text: string, env?: Record<string, string | undefined>): boolean;
 export function chiefToolCall(
   workspace: (tool: string, args: unknown, signal?: AbortSignal) => Promise<any>,

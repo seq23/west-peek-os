@@ -791,7 +791,7 @@ export async function reportRun(
       chiefProblemCode = problemCode;
     } else if (scrubInputs([
       report.reply ?? "", report.reason ?? "", ...report.remember,
-      ...report.asks.flatMap((ask) => [ask.words, ask.why ?? "", ask.wait?.who ?? "", ...ask.options]),
+      ...report.asks.flatMap((ask) => [ask.words, ask.why ?? "", ask.proof ?? "", ask.wait?.who ?? "", ask.wait?.card_id ?? "", ...ask.options]),
     ]).blocked) {
       chiefFailure = "The chief report contained material that could not be shared.";
       chiefProblemCode = "CHIEF_REPORT_PRIVACY_REJECTED";
