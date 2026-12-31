@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { PARTNERS, partnerByEmail } from "../../shared/registry/partners";
 import { AI_EMPLOYEE_ROSTER } from "../../shared/registry/aiEmployees";
-import { profileLineProblem, stripPersonalDetails, type StripOptions } from "../../shared/partners/profileFilter";
+import { stripPersonalDetails, type StripOptions } from "../../shared/partners/profileFilter";
 import { json, type RouteContext } from "../router";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 
@@ -19,12 +19,11 @@ import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
  * public. Seeded by `PUT /api/partner-profiles/:email` (scripts/ops/seed-partner-profile.mjs reads a
  * JSON file kept outside the repo), refreshed by the door on every email and by the sweep's tick.
  *
- * WHAT IT MAY HOLD. The partner's own projects and requests only. Every line passes
- * `profileLineProblem` (no LP names, deal terms or fund details) on the way IN and again on the way
- * OUT, with the LP names on record as extra forbidden words. A refused line is dropped whole and the
- * refusal is an event — never trimmed into something that looks clean. A THIRD PARTY'S personal details
- * (a name with an email or phone, an email address that is not the partner's) are the one thing cut
- * OUT rather than refused (`stripPersonalDetails`; owner, 9 Oct 2026): on the way in, on the way out,
+ * WHAT IT MAY HOLD. The partner's own projects and requests, LP names and fund words on a card
+ * included (owner, 31 Dec 2026: the old fund-word guard refused "LP diligence sheet" every few
+ * minutes; it is gone). A THIRD PARTY'S personal details (a name with an email or phone, an email
+ * address that is not the partner's) are the one thing cut
+ * OUT (`stripPersonalDetails`; owner, 9 Oct 2026): on the way in, on the way out,
  * and by every refresh, which rewrites a stored line clean.
  *
  * WHO READS IT. The router (`services/emailRouting.ts`: what he calls each site, which open card a
@@ -61,31 +60,10 @@ const KEEP: StripOptions = {
 /** The line as a profile may hold it: whitespace-clean, a third party's personal details cut out. */
 export const profileText = (s: unknown): string => clean(stripPersonalDetails(clean(s), KEEP));
 
-/** The LP names on record — extra forbidden words. Never throws: an unreadable table forbids nothing extra, the rules still hold. */
-async function lpNames(env: Env): Promise<string[]> {
-  try {
-    return ((await env.WP_OS_DB.prepare("SELECT legal_name FROM lp_record LIMIT 2000").all<{ legal_name: string }>()).results ?? []).map((r) => r.legal_name);
-  } catch {
-    return [];
-  }
-}
-
-/** The line, or null when it may not be kept. A refusal is recorded (without the words). */
-async function safe(env: Env, email: string, text: string, names: readonly string[], source: string): Promise<string | null> {
+/** The line as kept, or null when nothing is left. LP names and fund words on a card are fine here (owner, 31 Dec 2026: "the guard needs to fuckin relax it doesnt matter if an LP name is on a card"). */
+function safe(text: string): string | null {
   const t = profileText(text);
-  if (t.length < 3) return null;
-  const why = profileLineProblem(t, names);
-  if (!why) return t;
-  await appendEvent(env, {
-    eventType: "partner_profile.line_refused",
-    actorType: "system",
-    actorId: "partner_profile",
-    objectType: "partner_profile",
-    objectId: email,
-    firmScope: "west-peek",
-    payload: { source, why, chars: t.length },
-  }).catch(() => undefined);
-  return null;
+  return t.length < 3 ? null : t;
 }
 
 function aliasesOf(json: string | null | undefined): SiteAlias[] {
@@ -114,7 +92,6 @@ export async function loadProfile(env: Env, email: string | null | undefined, no
   if (!partner) return null;
   const e = partner.email.toLowerCase();
   try {
-    const names = await lpNames(env);
     const row = await env.WP_OS_DB.prepare("SELECT who, writes_like, usually_asks, aliases_json FROM partner_profile WHERE firm_scope = 'west-peek' AND partner_email = ?1")
       .bind(e)
       .first<{ who: string; writes_like: string; usually_asks: string; aliases_json: string }>();
@@ -130,14 +107,14 @@ export async function loadProfile(env: Env, email: string | null | undefined, no
     ).results ?? [];
     const ok = (s: string | null | undefined) => {
       const t = profileText(s);
-      return t && profileLineProblem(t, names) === null ? t : "";
+      return t;
     };
     return {
       email: e,
       who: ok(row?.who),
       writesLike: ok(row?.writes_like),
       usuallyAsks: ok(row?.usually_asks),
-      aliases: aliasesOf(row?.aliases_json).filter((a) => profileLineProblem(a.words.join(" "), names) === null),
+      aliases: aliasesOf(row?.aliases_json),
       workingOn: lines.filter((l) => l.kind === "WORKING_ON" && ok(l.body)).slice(0, 12).map((l) => ({ body: ok(l.body), cardId: l.card_id, lastActiveAt: l.last_active_at })),
       notes: lines.filter((l) => l.kind === "NOTE" && ok(l.body)).slice(0, 12).map((l) => ({ body: ok(l.body), at: l.created_at })),
     };
@@ -176,7 +153,6 @@ export async function profileBlockFor(env: Env, email: string | null | undefined
 export async function refreshWorkingOn(env: Env, email: string | null | undefined, now: Date = new Date()): Promise<number> {
   const e = await ensureProfile(env, email ?? "").catch(() => null);
   if (!e) return 0;
-  const names = await lpNames(env);
   const since = new Date(now.getTime() - WORKING_ON_DAYS * DAY_MS).toISOString();
   const cards =
     (
@@ -202,7 +178,7 @@ export async function refreshWorkingOn(env: Env, email: string | null | undefine
       host = null;
     }
     const name = candidateLabel({ title: c.title.replace(/^From [^:]+:\s*/, ""), property_host: host, request_json: c.request_json });
-    const body = await safe(env, e, `${c.state === "DONE" ? "finished" : "open"}: ${name}`.slice(0, 200), names, `card ${c.id}`);
+    const body = safe(`${c.state === "DONE" ? "finished" : "open"}: ${name}`.slice(0, 200));
     if (!body) continue;
     await env.WP_OS_DB.prepare(
       `INSERT INTO partner_profile_line (id, partner_email, firm_scope, kind, body, card_id, last_active_at)
@@ -214,7 +190,7 @@ export async function refreshWorkingOn(env: Env, email: string | null | undefine
     kept++;
   }
   await env.WP_OS_DB.prepare("DELETE FROM partner_profile_line WHERE firm_scope = 'west-peek' AND partner_email = ?1 AND kind = 'WORKING_ON' AND last_active_at < ?2").bind(e, since).run();
-  await scrubStored(env, e, names);
+  await scrubStored(env, e);
   return kept;
 }
 
@@ -223,12 +199,11 @@ export async function refreshWorkingOn(env: Env, email: string | null | undefine
  * carrying a third party's personal details is rewritten without them, and a line the fund rules now
  * refuse is removed. So a seeded or older line cannot keep what a newer rule takes out.
  */
-async function scrubStored(env: Env, e: string, names: readonly string[]): Promise<void> {
+async function scrubStored(env: Env, e: string): Promise<void> {
   const rows = (await env.WP_OS_DB.prepare("SELECT id, body FROM partner_profile_line WHERE firm_scope = 'west-peek' AND partner_email = ?1").bind(e).all<{ id: string; body: string }>()).results ?? [];
   for (const r of rows) {
     const t = profileText(r.body);
-    const why = t.length < 3 ? "nothing left" : profileLineProblem(t, names);
-    if (why) {
+    if (t.length < 3) {
       await env.WP_OS_DB.prepare("DELETE FROM partner_profile_line WHERE id = ?1").bind(r.id).run();
       continue;
     }
@@ -267,10 +242,9 @@ export function profileNotesIn(written: string): { notes: string[]; rest: string
 export async function recordProfileNotes(env: Env, email: string, notes: readonly string[]): Promise<number> {
   const e = await ensureProfile(env, email);
   if (!e) return 0;
-  const names = await lpNames(env);
   let kept = 0;
   for (const n of notes.slice(0, 10)) {
-    const body = await safe(env, e, n.slice(0, 600), names, "note");
+    const body = safe(n.slice(0, 600));
     if (!body) continue;
     await env.WP_OS_DB.prepare("INSERT INTO partner_profile_line (id, partner_email, firm_scope, kind, body) VALUES (?1, ?2, 'west-peek', 'NOTE', ?3)")
       .bind(`ppl_${crypto.randomUUID()}`, e, body)
@@ -316,26 +290,21 @@ export async function brainFactsOf(env: Env): Promise<string> {
   return row?.brain_md ?? "";
 }
 
-/** Write the profile's standing fields (a seed or an edit). Every field passes the filter or is refused whole. */
+/** Write the profile's standing fields (a seed or an edit). A field with nothing left after the personal-details cut is refused. */
 export async function writeProfile(env: Env, email: string, seed: ProfileSeed, now: Date = new Date()): Promise<{ ok: boolean; refused: string[] }> {
   const e = await ensureProfile(env, email);
   if (!e) return { ok: false, refused: ["not a partner"] };
-  const names = await lpNames(env);
   const refused: string[] = [];
   const field = async (label: string, v: string | undefined) => {
     if (v === undefined) return undefined;
-    const s = await safe(env, e, v.slice(0, 600), names, label);
+    const s = safe(v.slice(0, 600));
     if (s === null && clean(v)) refused.push(label);
     return s ?? "";
   };
   const who = await field("who", seed.who);
   const writes = await field("writes_like", seed.writes_like);
   const asks = await field("usually_asks", seed.usually_asks);
-  const aliases = (seed.aliases ?? []).filter((a) => {
-    const bad = profileLineProblem(`${a.host} ${(a.words ?? []).join(" ")}`, names);
-    if (bad) refused.push(`alias ${a.host}`);
-    return !bad;
-  });
+  const aliases = seed.aliases ?? [];
   await env.WP_OS_DB.prepare(
     `UPDATE partner_profile SET who = COALESCE(?2, who), writes_like = COALESCE(?3, writes_like), usually_asks = COALESCE(?4, usually_asks),
             aliases_json = CASE WHEN ?5 IS NULL THEN aliases_json ELSE ?5 END, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
@@ -345,10 +314,8 @@ export async function writeProfile(env: Env, email: string, seed: ProfileSeed, n
     .run();
   if (typeof seed.brain_md === "string" && seed.brain_md.trim()) {
     const lines = seed.brain_md.replace(/\r/g, "").split("\n");
-    const kept = lines.filter((l) => !l.trim() || profileLineProblem(l, names) === null);
-    if (kept.length < lines.length) refused.push(`${lines.length - kept.length} brain line(s)`);
     await env.WP_OS_DB.prepare("UPDATE partner_profile SET brain_md = ?1, brain_synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE firm_scope = 'west-peek'")
-      .bind(kept.join("\n").slice(0, BRAIN_MD_MAX))
+      .bind(lines.join("\n").slice(0, BRAIN_MD_MAX))
       .run();
   }
   if (seed.notes?.length) {
@@ -357,7 +324,7 @@ export async function writeProfile(env: Env, email: string, seed: ProfileSeed, n
     if (kept < before) refused.push(`${before - kept} note(s)`);
   }
   for (const w of seed.working_on ?? []) {
-    const body = await safe(env, e, w.body.slice(0, 200), names, "working_on");
+    const body = safe(w.body.slice(0, 200));
     if (!body) {
       refused.push("a working-on line");
       continue;
