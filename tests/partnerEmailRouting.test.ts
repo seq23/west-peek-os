@@ -9,7 +9,7 @@ import { handleReingestStoredEmail } from "../src/worker/services/webPropertyCha
 import { resolveStaleClarifications, readClarificationAnswer, siteCardDecision, withoutSignatures } from "../src/worker/services/emailRouting";
 import { loadProfile, profileBlockFor, refreshAllWorkingOn, refreshWorkingOn, writeProfile } from "../src/worker/services/partnerProfile";
 import { practicesForCard } from "../src/worker/services/partnerConstraints";
-import { profileLineProblem, stripPersonalDetails } from "../src/shared/partners/profileFilter";
+import { stripPersonalDetails } from "../src/shared/partners/profileFilter";
 import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
 import { threadReference } from "../src/shared/email/thread";
 import { WEB_PROPERTY_CHANGE_KIND } from "../src/shared/work/localJobs";
@@ -477,17 +477,8 @@ describe("the three incidents of 8–9 Oct 2026", () => {
   });
 });
 
-describe("partner profiles (0255): living, in D1, never LP or deal detail", () => {
-  it("the filter refuses LP names, deal terms, fund details and amounts — and keeps his own projects", () => {
-    expect(profileLineProblem("open: Top Barz entry page · voting.topbarz.xyz")).toBeNull();
-    expect(profileLineProblem("Runs West Peek Productions and the Top Barz contest at CultureCon")).toBeNull();
-    for (const bad of ["Talk to the LPs about Q4", "limited partner update", "capital call next week", "term sheet from Acme", "$2M pre-money", "carried interest split", "Fund II close", "secondaries pipeline", "#wpdealflow Acme Robotics", "raise 5m"]) {
-      expect(profileLineProblem(bad), bad).not.toBeNull();
-    }
-    expect(profileLineProblem("lunch with Northwind Family Office", ["Northwind Family Office"]), "an LP on record by name").not.toBeNull();
-  });
-
-  it("a write carrying fund detail is refused whole; an LP on record is refused by name", async () => {
+describe("partner profiles (0255): living, in D1; LP words on a card are kept (owner, 31 Dec 2026)", () => {
+  it("a write keeps LP and fund words; a line idle 30 days drops off", async () => {
     await env.WP_OS_DB.prepare("INSERT INTO lp_record (id, legal_name, lp_type, created_by) VALUES ('lp_test_1', 'Northwind Holdings', 'FAMILY_OFFICE', 'fu_sequoia_taylor')").run();
     const out = await writeProfile(env, SCOOTER, {
       who: "Managing Partner of West Peek; runs West Peek Productions (westpeekproductions.com) and the Top Barz contest (voting.topbarz.xyz).",
@@ -496,14 +487,12 @@ describe("partner profiles (0255): living, in D1, never LP or deal detail", () =
       notes: ["Prefers previews before anything goes live", "Northwind Holdings wants the deck"],
       working_on: [{ body: "Fund II close with the LPs" }, { body: "Top Barz entry page", at: new Date().toISOString() }, { body: "an old thing", at: new Date(Date.now() - 40 * 86_400_000).toISOString() }],
     });
-    expect(out.refused.length, "the LP note and the fund line were refused").toBeGreaterThanOrEqual(2);
+    expect(out.refused, "nothing is refused for naming an LP or a fund word").toEqual([]);
     const p = (await loadProfile(env, SCOOTER))!;
-    const everything = JSON.stringify(p);
-    expect(everything).not.toMatch(/Northwind|Fund II|LPs/);
     expect(p.who).toMatch(/Top Barz/);
-    expect(p.notes.map((n) => n.body)).toContain("Prefers previews before anything goes live");
+    expect(p.notes.map((n) => n.body)).toContain("Northwind Holdings wants the deck");
     expect(p.workingOn.map((w) => w.body), "a line idle for 30 days drops off").not.toContain("an old thing");
-    expect(p.workingOn.map((w) => w.body)).toContain("Top Barz entry page");
+    expect(p.workingOn.map((w) => w.body)).toContain("Fund II close with the LPs");
   });
 
   it("\"Porter, note: …\" is stored verbatim and opens nothing; every email refreshes \"working on now\"", async () => {
@@ -525,7 +514,6 @@ describe("partner profiles (0255): living, in D1, never LP or deal detail", () =
 
   it("a third party's personal details are cut out, the line kept: the production hire-search line keeps its context without the candidate", () => {
     expect(stripPersonalDetails(`finished: ${HIRE_TITLE}`, KEEP)).toBe(HIRE_KEPT);
-    expect(profileLineProblem(HIRE_KEPT), "the hire search itself is legitimate working-on context").toBeNull();
     expect(stripPersonalDetails("finished: Walker: follow up on Scooter's W39 hire-search reply — Jane Example's email", KEEP)).toBe("finished: Walker: follow up on Scooter's W39 hire-search reply");
     expect(stripPersonalDetails("open: write to Jane Doe <jane.doe@gmail.com> about the shoot", KEEP)).toBe("open: write to about the shoot");
     expect(stripPersonalDetails("open: email Jane Doe jane@x.com, then the deck", KEEP)).toBe("open: email, then the deck");
@@ -534,10 +522,9 @@ describe("partner profiles (0255): living, in D1, never LP or deal detail", () =
     for (const untouched of ["open: Top Barz entry page · voting.topbarz.xyz", "open: Top Barz W41 voting closes 2026-10-12", `send it from ${SCOOTER}`, "Scooter's email signature on westpeek.ventures"]) {
       expect(stripPersonalDetails(untouched, KEEP), untouched).toBe(untouched);
     }
-    expect(profileLineProblem(stripPersonalDetails("Talk to the LPs about Q4 — Jane Example's email", KEEP)), "an LP line is still refused whole").not.toBeNull();
   });
 
-  it("the hourly refresh writes the hire-search line without the candidate, rewrites a stored line clean, keeps Top Barz untouched and still refuses an LP card", async () => {
+  it("the hourly refresh writes the hire-search line without the candidate, rewrites a stored line clean, keeps Top Barz untouched and keeps an LP card", async () => {
     const card = (id: string, title: string) =>
       env.WP_OS_DB.prepare(
         "INSERT INTO work_card (id, title, description, owner_type, owner_id, state, priority, privacy_label, firm_scope, requested_by_email, created_by, kind) VALUES (?1, ?2, 'x', 'AI', 'aie_walker', 'DONE', 'NORMAL', 'INTERNAL', 'west-peek', ?3, 'test', NULL)",
@@ -553,7 +540,7 @@ describe("partner profiles (0255): living, in D1, never LP or deal detail", () =
     const body = async (where: string) => (await env.WP_OS_DB.prepare(`SELECT body FROM partner_profile_line WHERE partner_email = ?1 AND ${where}`).bind(SCOOTER).first<{ body: string }>())?.body ?? null;
     expect(await body("card_id = 'wc_t_hire_followup'")).toBe(HIRE_REFRESHED);
     expect(await body("card_id = 'wc_t_topbarz'")).toBe("finished: Top Barz voting page faster before Sunday");
-    expect(await body("card_id = 'wc_t_lp'"), "an LP card is still refused").toBeNull();
+    expect(await body("card_id = 'wc_t_lp'"), "an LP card is kept (owner, 31 Dec 2026)").toBe("finished: Send the LP letter to Northwind");
     expect(await body("id = 'ppl_t_old'"), "a stored line is rewritten clean").toBe("shoot with for Productions");
     const all = JSON.stringify((await env.WP_OS_DB.prepare("SELECT body FROM partner_profile_line WHERE partner_email = ?1").bind(SCOOTER).all()).results);
     expect(all).not.toMatch(/Jane|jane\.doe|gmail/);
@@ -565,7 +552,7 @@ describe("partner profiles (0255): living, in D1, never LP or deal detail", () =
     const block = await practicesForCard(env, id);
     expect(block).toMatch(/PARTNER PROFILE — Scooter/);
     expect(block).toMatch(/top barz.* = voting\.topbarz\.xyz/);
-    expect(block).not.toMatch(/Northwind|Fund II/);
+    expect(block, "LP words on his cards travel with the profile (owner, 31 Dec 2026); free lanes mask names in runAi").toMatch(/Fund II/);
     expect(await profileBlockFor(env, "stranger@example.com")).toBe("");
   });
 });
