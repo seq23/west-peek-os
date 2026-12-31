@@ -196,8 +196,8 @@ export async function refreshWorkingOn(env: Env, email: string | null | undefine
 
 /**
  * Every refresh (the door's and the hourly sweep's) also rewrites what is already stored: a line
- * carrying a third party's personal details is rewritten without them, and a line the fund rules now
- * refuse is removed. So a seeded or older line cannot keep what a newer rule takes out.
+ * carrying a third party's personal details is rewritten without them, and a line with nothing left
+ * is removed. So a seeded or older line cannot keep what a newer rule takes out.
  */
 async function scrubStored(env: Env, e: string): Promise<void> {
   const rows = (await env.WP_OS_DB.prepare("SELECT id, body FROM partner_profile_line WHERE firm_scope = 'west-peek' AND partner_email = ?1").bind(e).all<{ id: string; body: string }>()).results ?? [];

@@ -4,14 +4,14 @@
  * Production held "finished: Walker: follow up on Scooter's W39 hire-search reply — <a candidate's
  * full name>'s email, music-affinity criterion". The owner's ruling: what he last worked on is
  * legitimate context — the hire search stays — but a third party's name-with-contact, email address
- * or phone number never sits in a profile. So unlike the fund rules above (refused whole), these are
- * cut out and the rest of the line is kept:
+ * or phone number never sits in a profile. So these are cut out and the rest of
+ * the line is kept:
  *   • an email address that is not one the caller keeps (the partner's own), with a name written
  *     right before it ("Jane Doe <jane@x.com>", "Jane Doe (jane@x.com)", "Jane Doe jane@x.com");
  *   • a phone number;
  *   • "<Name>'s email / phone / number / mobile / cell / LinkedIn / address / contact" — unless the
  *     name is one the caller keeps (the partners, the AI employees).
- * Pure. `services/partnerProfile.ts` runs it before the fund rules on every write, every render and
+ * Pure. `services/partnerProfile.ts` runs it on every write, every render and
  * every refresh (the door's and the hourly sweep's), so a stored line is rewritten clean.
  */
 export interface StripOptions {
