@@ -7,6 +7,7 @@ import type { RouteContext } from "../router";
 import { appendEvent } from "../events";
 import { actorFromIdentity, authorize } from "./authorize";
 import { runAi } from "../ai/runAi";
+import { deckReadingLines } from "./deckReader";
 import { practicesForCard } from "./partnerConstraints";
 import { requestTask, runTask } from "./browserTask";
 import { searchQuestion } from "./liveSearch";
@@ -185,14 +186,8 @@ export async function companyKnowledge(env: Env, title: string, cardId?: string)
   if (reading && reading.state !== "READ") {
     // "nobody read the deck" is a different fact from "the deck said nothing" — say which.
     out.push(`Their deck (${reading.filename}) arrived but could NOT be read: ${reading.detail ?? "no reason recorded"}. Work from what else you can find and say the deck is unread.`);
-  } else if (reading?.applied_json) {
-    try {
-      const applied = JSON.parse(reading.applied_json) as { claims?: string[]; missing?: string[] };
-      if (applied.claims?.length) out.push(`Their deck (${reading.filename}, read ${String(reading.read_at).slice(0, 10)}) claims: ${applied.claims.slice(0, 12).join(" | ")}`);
-      if (applied.missing?.length) out.push(`The deck does not say: ${applied.missing.slice(0, 8).join(" | ")}`);
-    } catch {
-      /* an unreadable reading is simply not history */
-    }
+  } else if (reading) {
+    out.push(...deckReadingLines(reading));
   }
   return out;
 }

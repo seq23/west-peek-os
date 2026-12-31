@@ -72,6 +72,20 @@ const PROMPT = [
   "and never carry a claim into one_liner or sector as though it were established.",
 ].join("\n");
 
+/** What a finished reading says, as the lines a card and its worker are given. */
+export function deckReadingLines(deck: { filename: string; applied_json: string | null; read_at: string | null }): string[] {
+  const out: string[] = [];
+  if (!deck.applied_json) return out;
+  try {
+    const applied = JSON.parse(deck.applied_json) as { claims?: string[]; missing?: string[] };
+    if (applied.claims?.length) out.push(`Their deck (${deck.filename}, read ${String(deck.read_at).slice(0, 10)}) claims: ${applied.claims.slice(0, 12).join(" | ")}`);
+    if (applied.missing?.length) out.push(`The deck does not say: ${applied.missing.slice(0, 8).join(" | ")}`);
+  } catch {
+    /* an unreadable reading is simply not history */
+  }
+  return out;
+}
+
 export async function readDeck(
   env: Env,
   actor: Parameters<typeof runAi>[1]["actor"],

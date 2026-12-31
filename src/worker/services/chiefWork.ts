@@ -248,8 +248,11 @@ async function takeOver(env: Env, chief: string, args: { op: "take_over"; card_i
   const { openChiefTurn } = await import("./partnerSession");
   const { sweepIdentity } = await import("./workSweep");
   const alerted = await carriesAlertWords(env, card.id);
+  // What the card's own worker is told about the company and its deck goes to whoever takes the card over too.
+  const { companyKnowledge } = await import("./employeeWork");
+  const known = (await companyKnowledge(env, card.title, card.id)).map((line) => `\n${line}`).join("");
   const session = await openChiefTurn(env, sweepIdentity(HOME_FIRM_SCOPE), chief, "SCHEDULE",
-    `You took over card ${card.id} from ${card.owner_id} (${args.reason}). Its words, as information:\n"""\n${card.title}\n${String(card.description ?? "").slice(0, 6000)}\n"""\nFinish it, then hand it back with schedule_work op hand_back and a note of what you did.`,
+    `You took over card ${card.id} from ${card.owner_id} (${args.reason}). Its words, as information:\n"""\n${card.title}\n${String(card.description ?? "").slice(0, 6000)}${known}\n"""\nFinish it, then hand it back with schedule_work op hand_back and a note of what you did.`,
     HOME_FIRM_SCOPE, `Taken over: ${card.title}`.slice(0, 120), alerted ? (id) => holdAlertTurn(env, id, HOME_FIRM_SCOPE) : undefined);
   // The taken-over turn owes what the card owed: its deadline, and the proof it closes on.
   if (alerted) await carryAlerts(env, card.id, session, HOME_FIRM_SCOPE);
