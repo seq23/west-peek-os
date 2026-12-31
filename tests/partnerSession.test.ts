@@ -595,7 +595,7 @@ describe("an email naming both chiefs (10 Dec 2026, her \"Testing wren and walke
 });
 
 describe("step 6 · per-partner memory", () => {
-  it("a stored hold opens the parked prompt, and a remember line naming an LP is refused while a clean one is kept", async () => {
+  it("a stored hold opens the parked prompt, and remember lines are kept, an LP name included (owner, 31 Dec 2026)", async () => {
     await recordPartnerConstraints(env, SCOOTER, ["Never email the Atlanta sponsor list without asking me"], "test");
     await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO lp_record (id, legal_name, lp_type, created_by) VALUES ('lp_oak','Oak Family Office','FAMILY_OFFICE','fu_scooter_taylor')").run();
     const id = await emailed("Memory", "Remember I like bullet points, and summarise the Oak Family Office call.");
@@ -607,7 +607,7 @@ describe("step 6 · per-partner memory", () => {
     expect(out.finished).toBe(true);
     const kept = ((await env.WP_OS_DB.prepare("SELECT body FROM partner_profile_line WHERE partner_email = ?1 AND kind = 'NOTE'").bind(SCOOTER).all<{ body: string }>()).results ?? []).map((r) => r.body);
     expect(kept).toContain("Scooter likes bullet points");
-    expect(kept.some((b) => /Oak/.test(b))).toBe(false);
+    expect(kept, "an LP name on a remember line is kept (owner, 31 Dec 2026)").toContain("Oak Family Office is sensitive");
     // The next session he starts carries the kept line in its memory.
     const next = await emailed("Next", "Draft a two-line note to Wren about Friday.");
     await runPartnerSessionCard(env, await card(next));
