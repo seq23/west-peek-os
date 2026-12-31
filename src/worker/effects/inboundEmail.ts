@@ -12,7 +12,7 @@ import { notifyQuietly } from "../services/notifications";
 import { PREVIEW_PARTNER } from "../../shared/registry/partners";
 import { ASSIGNING_PARTNERS, EMAILED_TASK_LIMITS, addressIn, mailAuthority } from "../../shared/intake/partnerAuthority";
 import { decodeHeader, mailOf, oneBigMailAtATime, pdfAttachments, readMail, requestAttachments, type Mail } from "./mail";
-import { chiefFor, chiefsAsked, isChiefAddress } from "../../shared/intake/chiefCc";
+import { addressesIn, chiefFor, chiefsAsked, isChiefAddress } from "../../shared/intake/chiefCc";
 import { chiefThreadFollowUp, noteReplyOnCard, openChiefCcAsk } from "../services/chiefCcAsks";
 import { askWhichCard, withoutSignatures, type RouteAs } from "../services/emailRouting";
 import { profileNotesIn, recordProfileNotes, refreshWorkingOn } from "../services/partnerProfile";
@@ -24,7 +24,7 @@ import { EMAIL_TRIGGERS, INTAKE_MAILBOX, NO_TRIGGER_ROUTE, ROUTING_EMPLOYEE, sea
 import { applyReplyDecision } from "../services/packetReplyDecision";
 import { partnersOwnWords, writtenAndQuoted } from "../../shared/intake/replyBody";
 import { oneReadOf, type OneRead } from "../services/replyIntent";
-import { steerFromReply } from "../services/emailThread";
+import { joinCopiedReply, steerFromReply } from "../services/emailThread";
 import { fundDeckStart } from "../../shared/deck/start";
 
 /**
@@ -334,7 +334,7 @@ export interface InboundOptions {
 
 /** What a non-card handler in the door did with a message. */
 export interface DoorHandled {
-  by: "operating_control" | "chief_reminders" | "operations_paused" | "tlc_draft_reply" | "tlc_brand_reply" | "tlc_brand_reply_approval" | "tlc_send_pause" | "packet_decision" | "clarification" | "firm_self_test" | "firm_machine_mail" | "deck_start" | "unparseable" | "chief_sender" | "chief_thread";
+  by: "operating_control" | "chief_reminders" | "operations_paused" | "tlc_draft_reply" | "tlc_brand_reply" | "tlc_brand_reply_approval" | "tlc_send_pause" | "packet_decision" | "clarification" | "firm_self_test" | "firm_machine_mail" | "deck_start" | "unparseable" | "chief_sender" | "chief_thread" | "copied_reply";
   ref: string | null;
   detail: string;
 }
@@ -1301,9 +1301,24 @@ async function handleInboundEmailOnce(
       intake: INTAKE_MAILBOX,
       tagged: chiefsAsked({ written }).length > 0,
     });
-    if (!card) return false;
+    if (!card) return joinCopied();
     await linkStoredMessage(env, kept, card);
     options.onHandled?.({ by: "chief_thread", ref: card, detail: "filed on the open ask this thread already has" });
+    return true;
+  };
+  // A PARTNER'S REPLY TO SOMEBODY ELSE, WITH US ONLY COPIED, JOINS ITS THREAD'S CARD: no second card. Written to us, or
+  // tagging or copying a chief, it is an instruction and goes on down the normal path.
+  const joinCopied = async (): Promise<boolean> => {
+    if (!mail || asked.length > 0 || addressesIn(message.headers.get("to")).some((a) => isChiefAddress(a) || a === INTAKE_MAILBOX.toLowerCase())) return false;
+    const card = await joinCopiedReply(env, { fromHeader: message.headers.get("from"), subject, inReplyTo, references, raw: kept.text ?? "", mail, emlKey: kept.key }, authority.partnerAddress!);
+    if (!card) return false;
+    await linkStoredMessage(env, kept, card);
+    await appendEvent(env, {
+      eventType: "inbound_email.received", actorType: "system", actorId: "inbound_email", objectType: "inbound_email",
+      objectId: `${message.from}:${subject}`.slice(0, 200), firmScope,
+      payload: { from: sender, to: message.to, subject, triggers: [], routed: [], mailbox: INTAKE_MAILBOX, copied_reply_card: card },
+    });
+    options.onHandled?.({ by: "copied_reply", ref: card, detail: "filed on the card its thread is about; not an answer or an approval" });
     return true;
   };
   const ownAsk = async (cardId: string): Promise<void> => {

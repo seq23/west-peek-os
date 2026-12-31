@@ -3694,6 +3694,10 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
       await appendFinding(env, card.id, `${writer.email} asked for a preview first ("${body.slice(0, 40)}").`);
       continue;
     }
+    if (late.copied && (keyword.kind === "APPROVED" || keyword.kind === "FORCED" || keyword.kind === "PUBLISH")) {
+      await ack("Noted — written to someone else with this system copied. Nothing lands from it.");
+      continue;
+    }
     if (late.late && (keyword.kind === "APPROVED" || keyword.kind === "FORCED" || keyword.kind === "PUBLISH")) {
       // THE APPROVAL BINDS TO THE LATEST PREVIEW (#194). "approved" on the plan email, after the plan
       // was approved and while the preview waits, is recorded and acknowledged — and lands nothing.
@@ -3755,7 +3759,7 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
       continue;
     }
     if (atPreview && intent && !intent.changes) {
-      await ack(late.late ? "Noted — this answered the plan email. The preview still waits for your approval of it: reply to the preview email." : "Noted. The preview still waits for your word on it: reply to the preview email to land it.");
+      await ack(late.copied ? "Noted — written to someone else with this system copied. The preview still waits for a yes." : late.late ? "Noted — this answered the plan email. The preview still waits for your approval of it: reply to the preview email." : "Noted. The preview still waits for your word on it: reply to the preview email to land it.");
       continue;
     }
     await ack(`Carried into the next phase as your answer.${ccSaid ? ` ${ccSaid}` : ""}`);

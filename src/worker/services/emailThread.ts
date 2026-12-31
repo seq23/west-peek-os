@@ -13,7 +13,7 @@ import type { InstructionPiece } from "../../shared/work/instruction";
 import { answerBlock } from "./blocks";
 import { statedCut } from "./partnerWords";
 import { blockReplyDoor, PARTNER_ANSWER_MAX } from "../../shared/work/blocks";
-import { LATE_THREAD_NOTE_PREFIX, NEW_EMAIL_NOTE_PREFIX } from "../../shared/work/approvalReply";
+import { COPIED_REPLY_NOTE_PREFIX, LATE_THREAD_NOTE_PREFIX, NEW_EMAIL_NOTE_PREFIX } from "../../shared/work/approvalReply";
 import { mailOf, type Mail } from "../effects/mail";
 import { storeAttachments } from "./requestMaterials";
 import { hearVoiceNotes, recordFilesNotOpened, stopOnUnheardVoiceNotes, withVoiceNotes } from "./voiceNotes";
@@ -296,6 +296,81 @@ export async function replyThreadFromHeaders(
     if (survivor !== thread.object_id) thread = { ...thread, object_id: survivor };
   }
   return thread;
+}
+
+/**
+ * THE OPEN CARD BEHIND A THREAD THE WRITER WAS NEVER SENT. One partner answers the other on a thread about a job,
+ * with this system only copied. Every matcher above asks "which note did WE send THIS sender", so it found nothing
+ * and the email opened a second card. The evidence here, in order: our token; the SES id of a note sent to the other
+ * partner; the Message-ID of an email already filed on a card (the reply being answered). Never the subject.
+ */
+async function cardOfCopiedThread(env: Env, headers: { inReplyTo: string | null; references: string | null }, sender: string): Promise<string | null> {
+  const found: string[] = [];
+  for (const token of threadTokensIn(headers)) {
+    const row = await env.WP_OS_DB.prepare("SELECT object_id FROM email_thread WHERE token = ?1 AND object_type = 'work_card'").bind(token).first<{ object_id: string }>();
+    if (row) found.push(row.object_id);
+  }
+  for (const partner of PARTNERS) {
+    if (partner.email.toLowerCase() === sender) continue;
+    const sent =
+      (await env.WP_OS_DB.prepare("SELECT * FROM email_thread WHERE to_address = ?1 ORDER BY created_at DESC LIMIT 200").bind(partner.email.toLowerCase()).all<EmailThreadRow>()).results ?? [];
+    const hit = threadForSesIds(headers, sent);
+    if (hit?.object_type === "work_card") found.push(hit.object_id);
+  }
+  const ids = (value: string | null) => [...(value ?? "").matchAll(/<([^<>\s]+)>/g)].map((m) => m[1]!);
+  for (const id of [...ids(headers.inReplyTo), ...ids(headers.references).reverse()]) {
+    const row = await env.WP_OS_DB.prepare("SELECT work_card_id FROM inbound_message WHERE message_id = ?1 AND work_card_id IS NOT NULL").bind(id).first<{ work_card_id: string }>();
+    if (row) found.push(row.work_card_id);
+  }
+  for (const id of found) {
+    const card = await survivorOf(env, id);
+    const open = await env.WP_OS_DB.prepare("SELECT 1 AS open FROM work_card WHERE id = ?1 AND state NOT IN ('DONE', 'CANCELLED')").bind(card).first();
+    if (open) return card;
+  }
+  return null;
+}
+
+/**
+ * FILE A COPIED REPLY ON THE CARD ITS THREAD IS ABOUT, and nothing more. The words were written to somebody else, so
+ * they never answer the card's block, never approve or force anything, and do not wake a waiting card (a wake would
+ * turn the approver's next "approved" into a note). Returns the card, or null when this is not that case: the writer
+ * was sent this thread themselves (the ordinary reply door reads it), or no open card is behind it.
+ */
+export async function joinCopiedReply(
+  env: Env,
+  message: { fromHeader: string | null; subject: string; inReplyTo: string | null; references: string | null; raw: string; mail: Mail; emlKey: string | null },
+  partnerEmail: string,
+): Promise<string | null> {
+  const sender = partnerEmail.toLowerCase();
+  const partner = partnerByEmail(sender);
+  if (!partner || (!message.inReplyTo && !message.references)) return null;
+  const own = await replyThreadFromHeaders(env, message);
+  if (own && own.to_address.toLowerCase() === sender) return null;
+  const cardId = await cardOfCopiedThread(env, message, sender);
+  if (!cardId) return null;
+  const card = await env.WP_OS_DB.prepare("SELECT firm_scope FROM work_card WHERE id = ?1").bind(cardId).first<{ firm_scope: string }>();
+  if (!card) return null;
+  const kept = await storeAttachments(env, { cardId, raw: message.raw, mail: message.mail, emlKey: message.emlKey, firmScope: card.firm_scope, source: "REPLY" });
+  const split = writtenAndQuoted(`\r\n\r\n${message.mail.text}`, { inReplyTo: message.inReplyTo, references: message.references, subject: message.subject });
+  const written = [(split.applied ? partnersOwnWords(split.written) : split.written).trim(), kept.stored.length ? `Attached: ${kept.stored.join(", ")}` : ""].filter(Boolean).join("\n");
+  if (written) {
+    const body = `${COPIED_REPLY_NOTE_PREFIX}${written.slice(0, 3800)}`;
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM work_card_note WHERE work_card_id = ?2 AND body = ?4)",
+    )
+      .bind(`wcn_${crypto.randomUUID()}`, cardId, partner.firmUserId, body, card.firm_scope)
+      .run();
+  }
+  await appendEvent(env, {
+    eventType: "work_card.copied_reply_filed",
+    actorType: "firm_user",
+    actorId: partner.firmUserId,
+    objectType: "work_card",
+    objectId: cardId,
+    firmScope: card.firm_scope,
+    payload: { said: written.slice(0, 400), stored: message.emlKey },
+  });
+  return cardId;
 }
 
 /**
