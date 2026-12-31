@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
+import { handleRequest } from "../src/worker/index";
+import { PARTNERS } from "../src/shared/registry/partners";
 import { claimRun, parkRun } from "../src/worker/ai/subscriptionSeats";
-import { GITHUB_FALLBACK_SECONDS, LOCAL_JOB_KINDS, LOCAL_JOB_LANES, MAC_FALLBACK_SECONDS, jobLane, laneCondition } from "../src/shared/work/localJobs";
+import { GITHUB_FALLBACK_SECONDS, LOCAL_JOB_KINDS, LOCAL_JOB_LANES, MAC_FALLBACK_SECONDS, jobLane, laneCondition, type ClaimLane } from "../src/shared/work/localJobs";
 
 /*
  * WHICH MACHINE RUNS A JOB IS DECIDED BY ITS KIND, NEVER BY A RACE (owner, 14 Dec 2026: "we need to decide what
@@ -22,7 +24,7 @@ const park = async (kind: string, minutesAgo = 0, phase: string | undefined = ki
   if (minutesAgo) await t.db.prepare("UPDATE subscription_seat_run SET created_at = ? WHERE id = ?").bind(new Date(Date.now() - minutesAgo * 60_000).toISOString(), id).run();
   return id;
 };
-const claim = (device: string, lane: "github" | "mac" | null) => claimRun(env(), device, ["claude_code"], new Date(), ["LOCAL_JOB"], false, lane);
+const claim = (device: string, lane: ClaimLane | null) => claimRun(env(), device, ["claude_code"], new Date(), ["LOCAL_JOB"], false, lane);
 
 describe("every job kind names where it runs", () => {
   it("each kind has a lane from the two lanes", () => {
@@ -105,5 +107,38 @@ describe("a phase that pushes runs on the Mac", () => {
     const id = await park("WEB_PROPERTY_CHANGE", 0, undefined);
     expect(await claim("mac-jobs", "mac")).toBeNull();
     expect((await claim("gh-runner-jobs", "github"))?.id).toBe(id);
+  });
+});
+
+/*
+ * A LANDING RUNS BESIDE A CHIEF'S SESSION (31 Dec 2026). The Mac runs one job at a time, so a session waiting for a pull
+ * request to merge held the slot that pull request's LAND needed. While it runs a session the Mac asks by `mac-land`.
+ */
+describe("while the Mac runs a chief's session it can take a LAND and nothing else", () => {
+  it("the LAND is claimed beside the session that is still claimed", async () => {
+    const session = await park("PARTNER_SESSION");
+    expect((await claim("mac-jobs", "mac"))?.id).toBe(session);
+    const land = await park("WEB_PROPERTY_CHANGE", 0, "LAND");
+    expect((await claim("mac-jobs", "mac-land"))?.id).toBe(land);
+    const { results } = await t.db.prepare("SELECT status FROM subscription_seat_run").all<{ status: string }>();
+    expect(results.map((r) => r.status)).toEqual(["CLAIMED", "CLAIMED"]);
+  });
+  it("a second session, a BUILD, a long-waiting PLAN and a question stay queued", async () => {
+    await park("PARTNER_SESSION", 600, "SESSION");
+    await park("WEB_PROPERTY_CHANGE", 600, "BUILD");
+    await park("WEB_PROPERTY_CHANGE", 600, "PLAN");
+    await parkRun(env(), { seat: "claude_code", purpose: "p", prompt: "x", modelAccess: "PUBLIC_MODEL_APPROVED" });
+    expect(await claimRun(env(), "mac-jobs", ["claude_code"], new Date(), ["LOCAL_JOB", "ANSWER"], false, "mac-land")).toBeNull();
+  });
+  it("the claim route takes the lane by name and refuses one it does not know", async () => {
+    const ask = (lane: string) => handleRequest(new Request("https://fixture.example/api/subscription-seats/claim", {
+      method: "POST", headers: { "x-wpos-dev-user": PARTNERS[0]!.email, "content-type": "application/json" },
+      body: JSON.stringify({ device_id: "mac-jobs", seats: ["claude_code"], kinds: ["LOCAL_JOB"], lane }),
+    }), env());
+    const land = await park("WEB_PROPERTY_CHANGE", 0, "LAND");
+    expect((await ask("mac-anything")).status).toBe(400);
+    const res = await ask("mac-land");
+    expect(res.status).toBe(200);
+    expect((await res.json() as { run: { id: string } | null }).run?.id).toBe(land);
   });
 });
