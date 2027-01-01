@@ -145,7 +145,7 @@ export async function recordRepoFacts(
   repo: string,
   facts: { host?: string | null; pagesHost?: string | null; secretNames?: readonly string[] | null; githubRepo?: string | null; constraints?: readonly string[] | null },
 ): Promise<void> {
-  const row = await env.WP_OS_DB.prepare("SELECT id, host, seeded FROM web_property_registry WHERE repo = ?1 ORDER BY seeded DESC, position ASC LIMIT 1").bind(repo).first<{ id: string; host: string | null; seeded: number }>();
+  const row = await env.WP_OS_DB.prepare("SELECT id, host, seeded, words_json, aliases_json FROM web_property_registry WHERE repo = ?1 ORDER BY seeded DESC, position ASC LIMIT 1").bind(repo).first<Pick<RegistryRow, "id" | "host" | "seeded" | "words_json" | "aliases_json">>();
   if (!row) return;
   if (facts.secretNames) {
     const names = [...new Set(facts.secretNames.map((n) => String(n).trim()).filter((n) => /^[A-Z][A-Z0-9_]{2,}$/.test(n)))].sort();
@@ -163,13 +163,23 @@ export async function recordRepoFacts(
   if (facts.githubRepo && row.seeded !== 1) {
     await env.WP_OS_DB.prepare("UPDATE web_property_registry SET github_repo = COALESCE(github_repo, ?2), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1").bind(row.id, facts.githubRepo).run();
   }
-  // The host, only for a row that has none yet and is not seeded — and only if nobody else holds it.
-  if (facts.host && row.seeded !== 1 && !row.host) {
-    const host = facts.host.toLowerCase();
-    const taken = await env.WP_OS_DB.prepare("SELECT 1 AS x FROM web_property_registry WHERE lower(host) = ?1 LIMIT 1").bind(host).first<{ x: number }>();
-    if (!taken) {
-      await env.WP_OS_DB.prepare("UPDATE web_property_registry SET host = ?2, words_json = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1")
-        .bind(row.id, host, JSON.stringify([...new Set([repo.toLowerCase(), `the ${repo.toLowerCase()} repo`, `${repo.toLowerCase()} repo`, `the ${host} site`, host])]))
+  /*
+   * The host the repo declares, never on a seeded row and only if no other row holds it (as its host or an alias).
+   * A SITE THAT MOVED KEEPS ITS OLD ADDRESS AS AN ALIAS (30 Dec 2026), so an email naming either still finds it.
+   */
+  const host = facts.host?.trim().toLowerCase();
+  if (host && host !== row.host?.toLowerCase()) {
+    const taken = await env.WP_OS_DB.prepare(
+      "SELECT 1 AS x FROM web_property_registry WHERE id <> ?2 AND (lower(host) = ?1 OR EXISTS (SELECT 1 FROM json_each(aliases_json) WHERE lower(value) = ?1)) LIMIT 1",
+    )
+      .bind(host, row.id)
+      .first<{ x: number }>();
+    const name = repo.toLowerCase();
+    const words = [...new Set([...(row.host ? list(row.words_json) : []), name, `the ${name} repo`, `${name} repo`, `the ${host} site`, host])];
+    const aliases = [...new Set([...list(row.aliases_json), ...(row.host ? [row.host.toLowerCase()] : [])])].filter((a) => a.toLowerCase() !== host);
+    if (row.seeded !== 1 && !taken) {
+      await env.WP_OS_DB.prepare("UPDATE web_property_registry SET host = ?2, words_json = ?3, aliases_json = ?4, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1")
+        .bind(row.id, host, JSON.stringify(words), JSON.stringify(aliases))
         .run();
     }
   }

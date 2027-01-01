@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
+import { handleRequest } from "../src/worker/index";
+import { PARTNERS } from "../src/shared/registry/partners";
 import { claimRun, parkRun } from "../src/worker/ai/subscriptionSeats";
-// @ts-expect-error the claimer is plain JavaScript with no type file
-import { withLandingLane as lane } from "../scripts/claimer/local-job-claimer.mjs";
-import { CLAIM_LANES, GITHUB_FALLBACK_SECONDS, LOCAL_JOB_KINDS, LOCAL_JOB_LANES, MAC_FALLBACK_SECONDS, jobLane, laneCondition, type ClaimLane } from "../src/shared/work/localJobs";
+import { GITHUB_FALLBACK_SECONDS, LOCAL_JOB_KINDS, LOCAL_JOB_LANES, MAC_FALLBACK_SECONDS, jobLane, laneCondition, type ClaimLane } from "../src/shared/work/localJobs";
 
 /*
  * WHICH MACHINE RUNS A JOB IS DECIDED BY ITS KIND, NEVER BY A RACE (owner, 14 Dec 2026: "we need to decide what
@@ -13,8 +13,6 @@ import { CLAIM_LANES, GITHUB_FALLBACK_SECONDS, LOCAL_JOB_KINDS, LOCAL_JOB_LANES,
  * has waited GITHUB_FALLBACK_SECONDS (GitHub down). A `mac` kind that names `githubAfterSeconds` goes the other way
  * too. A claimer that names no lane is unfiltered.
  */
-type Run = { id: string };
-const withLandingLane = lane as <T>(job: Promise<T>, o: { claimLanding: () => Promise<Run | null>; work: (run: Run) => Promise<void>; everyMs: number; log?: (line: string) => void }) => Promise<T>;
 let t: TestDb;
 const env = (): Env => makeTestEnv(t.db, {});
 beforeAll(async () => { t = await createTestDb(); });
@@ -113,48 +111,41 @@ describe("a phase that pushes runs on the Mac", () => {
 });
 
 /*
- * AN APPROVED PUBLISH NEVER WAITS BEHIND A SESSION (1 Jan 2027). A landing sat queued while the Mac's one slot was held by
- * a chief's session that was only asking whether it had landed.
+ * A LANDING RUNS BESIDE A CHIEF'S SESSION (31 Dec 2026). The Mac runs one job at a time, so a session waiting for a pull
+ * request to merge held the slot that pull request's LAND needed. While it runs a session the Mac asks by `mac-land`.
  */
-describe("a landing has its own lane on the Mac", () => {
-  it("asked for while another job runs, it is the landing that is given, and never anything else", async () => {
+describe("while the Mac runs a chief's session it can take a LAND and nothing else", () => {
+  it("the LAND is claimed beside the session that is still claimed", async () => {
+    const session = await park("PARTNER_SESSION");
+    expect((await claim("mac-jobs", "mac"))?.id).toBe(session);
+    const land = await park("WEB_PROPERTY_CHANGE", 0, "LAND");
+    expect((await claim("mac-jobs", "mac-land"))?.id).toBe(land);
+    const { results } = await t.db.prepare("SELECT status FROM subscription_seat_run").all<{ status: string }>();
+    expect(results.map((r) => r.status)).toEqual(["CLAIMED", "CLAIMED"]);
+  });
+  it("a second session, a BUILD, a long-waiting PLAN and a question stay queued", async () => {
+    await park("PARTNER_SESSION", 600, "SESSION");
+    await park("WEB_PROPERTY_CHANGE", 600, "BUILD");
+    await park("WEB_PROPERTY_CHANGE", 600, "PLAN");
+    await parkRun(env(), { seat: "claude_code", purpose: "p", prompt: "x", modelAccess: "PUBLIC_MODEL_APPROVED" });
+    expect(await claimRun(env(), "mac-jobs", ["claude_code"], new Date(), ["LOCAL_JOB", "ANSWER"], false, "mac-land")).toBeNull();
+  });
+  // Approved by a partner, short, and what it waits behind can hold the Mac for hours (1 Jan 2027).
+  it("on the ordinary claim a LAND goes ahead of an older session and an older build", async () => {
     await park("PARTNER_SESSION", 20);
     await park("WEB_PROPERTY_CHANGE", 15, "BUILD");
-    expect(await claim("mac-jobs", "mac_landing"), "no landing is queued").toBeNull();
-    const landing = await park("WEB_PROPERTY_CHANGE", 0, "LAND");
-    expect((await claim("mac-jobs", "mac_landing"))?.id).toBe(landing);
-    expect(await claim("mac-jobs", "mac_landing")).toBeNull();
+    const land = await park("WEB_PROPERTY_CHANGE", 0, "LAND");
+    expect((await claim("mac-jobs", "mac"))?.id).toBe(land);
   });
-  it("on the ordinary claim it goes ahead of an older session and an older build", async () => {
-    await park("PARTNER_SESSION", 20);
-    await park("WEB_PROPERTY_CHANGE", 15, "BUILD");
-    const landing = await park("WEB_PROPERTY_CHANGE", 0, "LAND");
-    expect((await claim("mac-jobs", "mac"))?.id).toBe(landing);
-  });
-  it("the claim route takes the word the claimer sends, and refuses one it does not know", () => {
-    expect([...CLAIM_LANES]).toEqual(["github", "mac", "mac_landing"]);
-    expect(laneCondition("mac_landing", new Date().toISOString())).toContain("'WEB_PROPERTY_CHANGE:LAND'");
-  });
-  it("the claimer runs a landing beside the job that is running, and ends only when both have", async () => {
-    const order: string[] = [];
-    let endSession = () => {};
-    const session = new Promise<void>((r) => { endSession = r; }).then(() => { order.push("session ended"); });
-    const queue = [{ id: "landing" }];
-    await withLandingLane(session, {
-      everyMs: 5,
-      claimLanding: async () => queue.shift() ?? null,
-      work: async (run) => { order.push(`${run.id} started`); endSession(); await new Promise((r) => setTimeout(r, 20)); order.push(`${run.id} ended`); },
-    });
-    expect(order).toEqual(["landing started", "session ended", "landing ended"]);
-  });
-  it("a claim that fails is said and asked again; the running job is not disturbed", async () => {
-    const said: string[] = [];
-    let asked = 0;
-    let end = () => {};
-    const job = new Promise<string>((r) => { end = () => r("its own result"); });
-    const out = await withLandingLane(job, { everyMs: 5, log: (l) => said.push(l), work: async () => {}, claimLanding: async () => { asked += 1; if (asked === 1) throw new Error("offline"); end(); return null; } });
-    expect(out).toBe("its own result");
-    expect(asked).toBe(2);
-    expect(said).toEqual(["landing lane: offline"]);
+  it("the claim route takes the lane by name and refuses one it does not know", async () => {
+    const ask = (lane: string) => handleRequest(new Request("https://fixture.example/api/subscription-seats/claim", {
+      method: "POST", headers: { "x-wpos-dev-user": PARTNERS[0]!.email, "content-type": "application/json" },
+      body: JSON.stringify({ device_id: "mac-jobs", seats: ["claude_code"], kinds: ["LOCAL_JOB"], lane }),
+    }), env());
+    const land = await park("WEB_PROPERTY_CHANGE", 0, "LAND");
+    expect((await ask("mac-anything")).status).toBe(400);
+    const res = await ask("mac-land");
+    expect(res.status).toBe(200);
+    expect((await res.json() as { run: { id: string } | null }).run?.id).toBe(land);
   });
 });

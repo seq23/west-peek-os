@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { RouteContext } from "../router";
 import { json } from "../router";
+import { CLAIM_LANES } from "../../shared/work/localJobs";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import {
   HEARTBEAT_FRESH_MS,
@@ -22,7 +23,6 @@ import {
 import { readRefs } from "../ai/seatAttachments";
 import { backupLanesOn } from "../ai/backupLanes";
 import { carriesAlertWords } from "./alertMarks";
-import { CLAIM_LANES } from "../../shared/work/localJobs";
 
 /**
  * THE THREE ROUTES THE CLAIMER ON HER MAC SPEAKS, AND NOTHING ELSE.
@@ -144,7 +144,7 @@ const claimSchema = z.object({
    * before search is never handed a search row — it would answer from memory.
    */
   can_search: z.boolean().optional(),
-  /** 14 Dec 2026: which local jobs this machine takes (src/shared/work/localJobs.ts runsOn and CLAIM_LANES). */
+  /** 14 Dec 2026: "github", "mac" or "mac-land" — which local jobs this machine takes (src/shared/work/localJobs.ts runsOn). */
   lane: z.enum(CLAIM_LANES).optional(),
 });
 

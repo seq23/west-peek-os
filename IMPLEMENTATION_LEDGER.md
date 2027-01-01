@@ -3,21 +3,33 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
-## An approved publish gets its review and its own lane; a missing item is listed once (2027-01-01)
+## A landing gets the review it is missing, and does not wait behind a build (2027-01-01)
 
-- A landing that `land` stops only for a fresh review now starts one (`scripts/lib/pr-fresh-review.mjs`): a model turn
-  that did not build the change reads that exact commit. A PASS is posted through `~/bin/pass-line` and `land --check`
-  is read again. Findings are posted as `VERDICT: fail` and the card stops as `LAND_REVIEW_FAILED`. An existing failing
-  review for that commit, including one posted while the turn runs, prevents an automatic sign-off. An unsuccessful
-  or malformed review turn posts no ruling. A first launch keeps its separate review stop.
-- A job over several repos now writes its lines and gets its reviews for every repo before any of them lands.
-- The LAND ceiling is 60 minutes (it was 40); the review may take 15 of them.
-- The Mac claims a landing beside a running build or session, and first on an ordinary claim (`docs/LOCAL_JOBS_LANES.md`).
-- A build that copies a missing item back as "item — where" is matched to the card's own item, so the preview email
-  lists it once. The renderer also shows one entry when the stored list already contains both versions.
+- A landing that `land` stops only for a fresh review starts one (`scripts/lib/pr-fresh-review.mjs`): a model turn that
+  did not build the change reads the diff of that exact commit. A PASS is posted through `~/bin/pass-line` and
+  `land --check` is read again; findings are posted as `VERDICT: fail` and the card stops as `LAND_REVIEW_FAILED`. An
+  existing failing review of that commit stands, including one posted while the turn runs. An unsuccessful or
+  unreadable turn, or a diff that cannot be read, posts nothing.
+- NOT ARRANGED: a change the review gate protects (`.github/` and the like) is left for a person's review, whatever a
+  model would say. A first launch keeps its own stop.
+- The review turn can read the diff and the page and write its result file, nothing else: no push, commit, `gh`, `land`
+  or other file. A job whose words are private posts its findings on the card, never on the public pull request.
+- A job over several repos writes its lines and gets its reviews for every repo before any of them lands. The LAND
+  ceiling is 60 minutes (it was 40) and one review may take 15, so a job over four repos may not finish its reviews in
+  one run; passes already posted are kept, so the next run gets further.
+- A queued LAND is now claimed beside a running build too (it was only beside a chief's session), and first on an
+  ordinary claim (`docs/LOCAL_JOBS_LANES.md`).
 - PROVEN with synthetic pull requests, reports and local D1 in `tests/porterPrLandLines.test.ts`,
-  `tests/localJobLanes.test.ts`, `tests/missingMaterials.test.ts` and `tests/stuckAlarm.test.ts`. UNPROVEN: a live review
-  turn, a live PASS comment and a live landing beside a session.
+  `tests/localJobLanes.test.ts` and `tests/claimerPackages.test.ts`, and one real model turn held to the review's
+  permissions on a synthetic checkout. UNPROVEN: a live review of a real pull request, a live PASS comment and a live
+  landing beside a build.
+
+## Partner receipts, previews, and email links (2027-01-01)
+
+- A late first read keeps the asks on a finished card and settles the receipt without sending it.
+- A finished green preview's link always goes out at once (her ruling 1 Jan 2027: "all links get sent"), with a plain subject naming the job; changes said while it built are queued and rebuilt. Only the rebuilt preview asks for approval, and a reply to the earlier preview cannot approve it.
+- Executive email formatting preserves web URLs, including numeric query values, while bolding figures in the surrounding text.
+- PROVEN locally with synthetic requests and rendered email. Production delivery is UNPROVEN.
 
 ## Chief helper result receipts (2026-12-30)
 
@@ -54,6 +66,15 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
   turn on the old code reached none. Covered by `tests/chiefRunner.test.ts`. UNPROVEN on a live Wren or Walker turn:
   none has failed over since this change.
 - Docs read: https://learn.chatgpt.com/docs/config-file/config-reference
+
+## A site's new address is noticed and kept (2026-12-30)
+
+- An emailed site change that names a registered site and writes an address no registry row holds keeps that address on
+  the request (`property_conflict`). "Got it" names both, and the PLAN job carries a `PROPERTY_CHECK` line to settle it.
+- When a repo declares a new host, an unseeded registry row takes it and keeps the old one as an alias, unless another
+  row holds it. Jobs opened under the old address still find their site. Seeded rows stay immutable.
+- PROVEN on a local D1 by `tests/webPropertyChange.test.ts` and `tests/openRepoDoor.test.ts`, and by the duty's
+  `--self-test`. UNPROVEN on a live email or a live moved site.
 
 ## Keep unfinished session cards and original founder decks visible (2026-12-30)
 
@@ -9446,3 +9467,10 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   on Claude, agy and the tool probe. If the alert check fails, the turn is treated as an alert turn (fewer tools, never more).
 - Chief reports screen `proof` and the wait's `card_id` for secrets. Hand-on carries the alert; no close without proof.
 - Tests: tests/alertTurnLimits, chiefBackupLane, chiefRunner, alertRing, subscriptionSeats (103 pass). Live: UNPROVEN.
+
+## A landing runs beside a chief's session on the Mac (2026-12-31)
+
+- The Mac's job lane ran one job at a time, so a session waiting for a pull request to merge held the slot its queued
+  LAND needed. While a PARTNER_SESSION runs, the claimer now also claims a LAND, and only a LAND (claim lane `mac-land`).
+- PROVEN by `tests/claimerPackages.test.ts` (the real claimer, stand-in duties) and `tests/localJobLanes.test.ts` (local
+  D1). UNPROVEN: a real landing beside a real session.
