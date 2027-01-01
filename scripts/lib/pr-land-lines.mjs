@@ -68,6 +68,13 @@ export function sortCodes(codes) {
   return { builder, reviewer, other };
 }
 
+/** What a green BUILD reports when `land --check` lists a code only a fresh reviewer clears; null when it lists none. Pure. */
+export function reviewNeededLine(number, output) {
+  const { reviewer } = sortCodes(parseLandCheck(output).codes);
+  if (!reviewer.length) return null;
+  return `PR #${number} needs a fresh reviewer's PASS before it can land (${reviewer.map((c) => c.code).join(", ")}): ${reviewer[0].why.slice(0, 400)}`;
+}
+
 /** Null when `lines` carries every line the codes ask for, in land's form; otherwise what is wrong. Pure. */
 export function landLinesProblem(lines, codes) {
   const l = lines && typeof lines === "object" && !Array.isArray(lines) ? lines : {};

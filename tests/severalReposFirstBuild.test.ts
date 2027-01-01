@@ -190,3 +190,55 @@ describe("a web property change re-planned from one repo to two", () => {
     expect(unknown, "a gh call the stand-in does not answer").toBe("");
   });
 });
+
+describe("a green build says at once that its pull request waits on a reviewer (31 Dec 2026)", () => {
+  const REPO = "review-fixture";
+  const landLog = path.join(root, "land.log");
+  /** A stand-in ~/bin/land: logs its arguments, prints the given codes in land's own list, and exits. */
+  function stubLand(codes: string[], exit: number) {
+    mkdirSync(path.join(home, "bin"), { recursive: true });
+    const out = codes.map((c, i) => `  ${i + 1}. [${c}] PR #7 is stopped by ${c}`).join("\n");
+    writeFileSync(path.join(home, "bin", "land"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(landLog)}, process.argv.slice(2).join(" ") + "\\n");\nconsole.log(${JSON.stringify(out)});\nprocess.exit(${exit});\n`);
+    chmodSync(path.join(home, "bin", "land"), 0o755);
+  }
+  async function build(id: string, over: Record<string, unknown> = {}) {
+    const duty = (await import("../scripts/duties/web-property-change.mjs")) as unknown as { run: (job: unknown, ctx: unknown) => Promise<Record<string, any>> };
+    const { SELF_REVIEW_CHECKS } = await import("../scripts/lib/pr-self-review.mjs");
+    process.env.FIXTURE_CHECKS = JSON.stringify(SELF_REVIEW_CHECKS.map((c: { key: string }) => c.key));
+    if (!existsSync(path.join(home, "GitHub", REPO))) repoUnderHome(REPO);
+    rmSync(landLog, { force: true });
+    const said: string[] = [];
+    const job = { card: { id, created_at: CARD.created_at }, card_kind: "web_property_change", phase: "BUILD", model: "fixture-model", request: "Make a /nye page.", reading: { privacy: null }, target_repo: REPO, github_repo: `seq23/${REPO}`, ...over };
+    const report = await duty.run(job, { env: {}, jobDir: path.join(root, `job-${id}`), progress: (line: string) => said.push(line) });
+    expect(report, said.slice(-15).join("\n")).toMatchObject({ phase: "BUILD", status: "ok", check_state: "GREEN" });
+    expect(new Set(readFileSync(landLog, "utf8").trim().split("\n")), "read-only: --check and nothing else").toEqual(new Set(["--check 7"]));
+    return { report, said };
+  }
+
+  it("REVIEW_REQUIRED is on the BUILD report, beside a line the builder can still write, and the build stays ok", async () => {
+    stubLand(["OUTCOME_UNDECLARED", "REVIEW_REQUIRED"], 1);
+    const { report } = await build("wc_rv1needsreview");
+    expect(report.review_needed).toMatch(/^PR #7 needs a fresh reviewer's PASS before it can land \(REVIEW_REQUIRED\): PR #7 is stopped by REVIEW_REQUIRED$/);
+  });
+
+  it("nothing is said when land asks for no reviewer; an unread check is logged as unread and stops nothing", async () => {
+    stubLand(["OUTCOME_UNDECLARED"], 1);
+    expect((await build("wc_rv2needsreview")).report).not.toHaveProperty("review_needed");
+    stubLand([], 75);
+    const { report, said } = await build("wc_rv3needsreview");
+    expect(report).not.toHaveProperty("review_needed");
+    expect(said.join("\n")).toMatch(/whether PR #7 needs a review was not read: land --check exit 75/);
+  });
+
+  it("a several-repo job names each repo, the one built now and the one re-observed", async () => {
+    stubLand(["REVIEW_REQUIRED"], 1);
+    const other = `${REPO}-two`;
+    repoUnderHome(other);
+    const part = (repo: string, pr: unknown) => ({ repo, github_repo: `seq23/${repo}`, property_host: "example.invalid", sites: ["."], ask: "the page", pr });
+    const { report } = await build("wc_rv4needsreview", { parts: [part(REPO, null), part(other, { url: `https://github.com/seq23/${other}/pull/7`, number: 7, check_state: "GREEN" })] });
+    expect(report.proof).toContain("re-observed");
+    const [built, seen] = report.review_needed.split(" · ");
+    expect(built).toMatch(/^review-fixture: PR #7 needs a fresh reviewer's PASS/);
+    expect(seen).toMatch(/^review-fixture-two: PR #7 needs a fresh reviewer's PASS/);
+  });
+});
