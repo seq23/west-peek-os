@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
-import { joinCopiedReply } from "../src/worker/services/emailThread";
+import { joinCopiedReply, standingSteer } from "../src/worker/services/emailThread";
+import { unansweredReplies } from "../src/worker/services/productions";
+import { trailFor } from "../src/worker/services/handOff";
+import { firstReadOf } from "../src/worker/services/firstReadDecides";
 import { stripLateThreadPrefix } from "../src/shared/work/approvalReply";
 import { sendUnderstoodReplies, type SeatRead } from "../src/worker/services/partnerUnderstood";
 import { firstRead } from "./helpers/aiShapes";
@@ -241,6 +244,18 @@ describe("copied words are a note to the first read too", () => {
     expect((await state()).landNow).toEqual([]);
   });
 
+  it("is no instruction to a hand-off, a hire search or a productions search, and no reply to the card", async () => {
+    await live();
+    const words = "Only agencies in Austin from now on.";
+    await mail(SEQUOIA, SCOOTER, OS, words, { "in-reply-to": `<${HIS_CHANGES}>`, references: FORMS[0][1] });
+    const steer = await env.WP_OS_DB.prepare("SELECT card_kind, body FROM work_steer WHERE from_card_id = ?1").bind(CARD).first<{ card_kind: string; body: string }>();
+    expect(steer!.body).toContain(words);
+    expect(await standingSteer(env, steer!.card_kind)).toEqual([]);
+    expect((await unansweredReplies(env, CARD)).words).toEqual([]);
+    const trail = await trailFor(env, { id: CARD, created_at: "2026-01-01T00:00:00.000Z", title: "t" }, { email: SEQUOIA, firstName: "Sequoia", firmUserId: "fu_sequoia_taylor" } as never, "job");
+    expect(trail.map((e) => e.said)).not.toContain(`"${words}"`);
+    expect(await firstReadOf(env, CARD)).toEqual({ state: "ABSENT", messageId: null });
+  });
   it("stays quiet on a copied thank-you", async () => {
     await live();
     await mail(SEQUOIA, SCOOTER, OS, "Thank you, this is lovely.", { "in-reply-to": `<${HIS_CHANGES}>`, references: FORMS[0][1] });
