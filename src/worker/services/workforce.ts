@@ -1,3 +1,4 @@
+import { firmDepartmentOf } from "../../shared/registry/departments";
 import { z } from "zod";
 import type { Env } from "../env";
 import type { RouteContext } from "../router";
@@ -168,7 +169,7 @@ export async function listLounge(env: Env): Promise<{ employees: LoungeEmployee[
       id: e.id,
       name: e.name,
       role: e.role,
-      department: e.department ?? e.layer,
+      department: firmDepartmentOf(e.id)?.name ?? e.department ?? e.layer,
       avatar_initials: e.avatar_initials ?? e.name.slice(0, 2).toUpperCase(),
       brief: e.brief ?? e.role,
       // Read from the registry rather than the row: bio and face are reference data about the

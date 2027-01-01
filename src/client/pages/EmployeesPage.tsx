@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, useApi, type MeResponse } from "../lib/api";
 import { PREVIEW_PARTNER } from "@shared/registry/partners";
+import { firmDepartmentOf } from "@shared/registry/departments";
 import { personaFor } from "@shared/registry/aiEmployeePersonas";
 import { chiefSessionFor } from "@shared/work/chiefOfStaff";
 import type { PartnerSessionReport } from "@shared/work/localJobs";
@@ -331,9 +332,10 @@ function EmployeeDetailPanel({ id, me, onChanged }: { id: string; me: MeResponse
         {d.employee.name} — {d.employee.role} <span className={statusBadge(d.employee.status)}>{d.employee.status}</span>
       </h3>
       <p className="muted small">
-        {d.profile?.department ?? "unassigned department"} · prompt {d.employee.prompt_version}
+        {firmDepartmentOf(id)?.name ?? "unassigned department"} · prompt {d.employee.prompt_version}
         {d.profile?.manager_employee_id ? ` · reports to ${d.profile.manager_employee_id}` : ""}
       </p>
+      {firmDepartmentOf(id) && <p className="muted small" data-testid="employee-department-result">Answers for: {firmDepartmentOf(id)!.result}.</p>}
 
       {isMp && chiefSessionFor(id)?.principal.firmUserId === me.id && (
         <>
