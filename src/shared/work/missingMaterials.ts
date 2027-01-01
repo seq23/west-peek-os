@@ -47,46 +47,14 @@ export function readMissingMaterials(v: unknown): MissingMaterial[] {
   return out.slice(0, 40);
 }
 
-/** One wording for comparing: case, quotes, dashes and spacing set aside. */
-const plain = (t: string): string => t.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[^\p{L}\p{N}'.]+/gu, " ").trim();
-
-/**
- * THE ITEM A BUILDER MEANT (1 Jan 2027). The prompt shows each item as "item — where" (`missingBeforeBlock`, which cuts
- * the two at 200 and 160 characters) and asks for it back word for word, so a builder can return that whole line as the
- * item. It is the same item: read as new, the original counted as dropped, was put back, and the email asked for one
- * file twice. Null when `item` is no known item. Pure.
- */
-export function knownMissing(item: string, known: readonly MissingMaterial[]): MissingMaterial | null {
-  const said = plain(item);
-  // A stored item is cut at 300 (`readMissingMaterials`), so the line it came from is compared cut there too.
-  const lines = (k: MissingMaterial) => [`${k.item} — ${k.where}`, `${k.item.slice(0, 200)} — ${k.where.slice(0, 160)}`].map((l) => plain(l.slice(0, 300)));
-  // The whole line first: a list that already holds the item twice has the long copy under its own name too.
-  return known.find((k) => lines(k).includes(said)) ?? known.find((k) => plain(k.item) === said) ?? null;
-}
-
-/** The list with every item as it was first listed, each once. The same item for two places stays two. Pure. */
-export function eachMissingOnce(items: readonly MissingMaterial[], known: readonly MissingMaterial[] = []): MissingMaterial[] {
-  const all = [...known, ...items];
-  const out = new Map<string, MissingMaterial>();
-  for (const m of items) {
-    const first = knownMissing(m.item, all) ?? m;
-    // Its own name: the place it gave stands. The whole line as the name: the place is already in the line.
-    const one = plain(first.item) === plain(m.item) ? { item: first.item, where: m.where } : first;
-    const key = `${plain(one.item)}|${plain(one.where)}`;
-    if (!out.has(key)) out.set(key, one);
-  }
-  return [...out.values()];
-}
-
 /** The email section. Null when nothing is missing, so a card without a gap renders exactly as before. */
 export function missingMaterialsSection(items: readonly MissingMaterial[], stage: "ASK" | "STILL"): { label: string; bullets: string[] } | null {
   if (items.length === 0) return null;
-  const visible = stage === "STILL" ? eachMissingOnce(items) : items;
   return {
     label: stage === "ASK" ? "Missing materials — please send these" : "Still missing",
     bullets: [
       // Plain bullets: the email renderer bullets them, and strips a leading number anyway.
-      ...visible.map((m) => `${m.item} — for ${m.where}`),
+      ...items.map((m) => `${m.item} — for ${m.where}`),
       stage === "ASK" ? HOW_TO_SEND_MATERIALS : `These went out as marked placeholders. ${HOW_TO_SEND_MATERIALS}`,
     ],
   };

@@ -260,7 +260,7 @@ import { approvalReply, cleanPreviewUrls, currentPreviewLine, pagePathsFrom, wit
 import type { ActionAsk, ExecEmailInput } from "../../shared/email/execEmail";
 import { reAskEmail } from "../../shared/work/blocks";
 import { porterContext } from "./porterContext";
-import { eachMissingOnce, knownMissing, type MissingMaterial } from "../../shared/work/missingMaterials";
+import type { MissingMaterial } from "../../shared/work/missingMaterials";
 import { pullRead, pullState } from "../effects/githubPullState";
 
 /** The `block_context` of a card whose stop met a landing that is live in part, or that nobody could read. */
@@ -2272,20 +2272,18 @@ export async function applyReport(
   // 15 Nov 2026 (wc_c548d043): filled ONLY when material for it arrived — never because the build stopped listing it.
   let stillMissing: MissingMaterial[] | null = null;
   if (report.phase === "BUILD") {
-    const beforeItems = eachMissingOnce(await missingFor(env, card.id));
-    // The builder copies the line it was shown, "item — where": that is the card's own item, never a new one.
-    const listed = report.missing_materials ? eachMissingOnce(report.missing_materials, beforeItems) : null;
+    const beforeItems = await missingFor(env, card.id);
     const before = beforeItems.map((m) => m.item);
-    const after = listed ? listed.map((m) => m.item) : before;
+    const after = report.missing_materials ? report.missing_materials.map((m) => m.item) : before;
     const since = [row.preview_emailed_at, row.plan_filed_at].filter((x): x is string => Boolean(x)).sort().pop() ?? "";
     const newFiles = (await attachmentsFor(env, card.id)).filter((a) => (a.created_at ?? "") > since).map((a) => a.filename);
     const driveChanged = Boolean(report.materials && row.materials_fingerprint && report.materials !== row.materials_fingerprint);
     const hisWords = [row.rebuilt_for ?? "", card.block_answer ?? ""].join("\n");
-    const { filled, refused } = filledByBuild(before, after, (report.filled_materials ?? []).map((c) => ({ ...c, item: knownMissing(c.item, beforeItems)?.item ?? c.item })), { hisWords, newFiles, driveChanged });
+    const { filled, refused } = filledByBuild(before, after, report.filled_materials ?? [], { hisWords, newFiles, driveChanged });
     if (refused.length) await appendFinding(env, card.id, `Not counted as filled in (the material named for it did not arrive): ${refused.map((r) => `${r.item} (from "${r.from.slice(0, 80)}")`).join("; ")}.`);
     const kept = beforeItems.filter((m) => !after.includes(m.item) && !filled.includes(m.item));
     const visible = report.visible_placeholders ?? [];
-    stillMissing = [...(listed ?? beforeItems.filter((m) => after.includes(m.item))), ...kept];
+    stillMissing = [...(report.missing_materials ?? beforeItems.filter((m) => after.includes(m.item))), ...kept];
     // The page itself still shows placeholders the lists omit: they are named, so the count is never 0 over them.
     if (!stillMissing.length && visible.length) stillMissing = [...new Set(visible)].slice(0, 12).map((v) => ({ item: v, where: "on the preview page" }));
     if (kept.length) await appendFinding(env, card.id, `Still missing, though this build stopped listing ${kept.length === 1 ? "it" : "them"} (no material arrived for ${kept.length === 1 ? "it" : "them"}): ${kept.map((m) => m.item).join("; ")}.`);
