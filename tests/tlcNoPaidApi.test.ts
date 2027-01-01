@@ -9,6 +9,8 @@ import { handleRequest } from "../src/worker/index";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { cardPaidApiBarred, modelRow, paidApiBarred } from "../src/shared/ai/seatOrder";
 import ORDER from "../src/shared/ai/modelOrder.json";
+// The order file carries $comment strings beside its lanes, which the helper's type does not name.
+const TABLE = ORDER as unknown as Parameters<typeof chiefSeats>[0];
 import { chiefSeats, macLanes } from "../scripts/lib/model-roles.mjs";
 
 /*
@@ -121,8 +123,8 @@ describe("the rule itself, and repo work", () => {
   });
 
   it("a session job barred from the API is offered no API seat", () => {
-    expect(chiefSeats(ORDER, true, false)).toContain("claude_api");
-    const barred = chiefSeats(ORDER, true, true);
+    expect(chiefSeats(TABLE, true, false)).toContain("claude_api");
+    const barred = chiefSeats(TABLE, true, true);
     expect(barred).not.toContain("claude_api");
     expect(barred.length).toBeGreaterThan(0);
   });

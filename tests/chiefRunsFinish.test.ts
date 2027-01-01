@@ -887,5 +887,5 @@ it("save_ask keeps what a wait is for and which card it watches", async () => {
   const saved = await saveAsk(runId, { words: "Follow the repair card", status: "WAITING", why: "landing",
     wait: { who: "the repair", until: new Date(Date.now() + 3600_000).toISOString(), card_id: "wc_repair", on: "our_work" } });
   expect(saved.body.ok).toBe(true);
-  expect((await sessionRow(id)).report.asks![0]!.wait).toMatchObject({ card_id: "wc_repair", on: "our_work" });
+  expect(((await sessionRow(id)).report.asks![0] as { wait?: unknown }).wait).toMatchObject({ card_id: "wc_repair", on: "our_work" });
 });
