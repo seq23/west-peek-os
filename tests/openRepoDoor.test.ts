@@ -190,6 +190,19 @@ describe("the open repo registry (0253)", () => {
   });
 });
 
+describe("the repo a run names in its report", () => {
+  it("is used only when it is the job's own repo: any other text never reaches the card", async () => {
+    await env.WP_OS_DB.prepare("INSERT INTO work_card (id, title, kind, state, owner_id, requested_by_email, firm_scope, created_by) VALUES ('wc_repo_name', 'Sample change', 'WEB_PROPERTY_CHANGE', 'OPEN', 'aie_porter', 'sequoia@westpeek.ventures', 'west-peek', 'fu_sequoia_taylor')").run();
+    const absorb = (repo: string) =>
+      absorbRepoReport(env, { id: "wc_repo_name", firm_scope: "west-peek", requested_by_email: null } as never, { target_repo: "sample-site" } as never, { phase: "BUILD", status: "ok", repo_facts: { repo, runbook_generated: true } } as never);
+    const description = async () => (await env.WP_OS_DB.prepare("SELECT description FROM work_card WHERE id = 'wc_repo_name'").first<{ description: string | null }>())!.description ?? "";
+    await absorb("sample-site and a private sentence");
+    expect(await description()).toBe("");
+    await absorb("sample-site");
+    expect(await description()).toContain("sample-site had no RUNBOOK.md");
+  });
+});
+
 describe("a registered site that moved", () => {
   const rowOf = async (repo: string) => (await env.WP_OS_DB.prepare("SELECT host, words_json, aliases_json FROM web_property_registry WHERE repo = ?1").bind(repo).first<{ host: string | null; words_json: string; aliases_json: string }>())!;
   const add = (repo: string, host: string, aliases: string[] = []) =>

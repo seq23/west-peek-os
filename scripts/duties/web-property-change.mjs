@@ -2113,8 +2113,11 @@ async function reviewForLanding({ job, names, jobDir, packageDir, ctx, progress,
       // Deal terms or fund figures in the job's words or the partner's files make it private. Only those are read here: the
       // reviewer's standing instructions name money themselves, and the job folder holds the diff as a .patch, which the
       // material reader cannot open. Either would call every pass private.
-      const asked = [job.request ?? job.ask, job.plan?.text].filter(Boolean).join("\n");
-      const priv = routeFor({ kind: job.card_kind, phase: "LAND", prompt: asked, materialDirs: [packageDir].filter(existsSync), privateModelOnly: job.private_model_only === true }).private;
+      const shared = Array.isArray(job.drive_files) ? job.drive_files : [];
+      const asked = [job.card?.title, job.request ?? job.ask, job.plan?.text, JSON.stringify(job.plan?.answers ?? []), ...shared.flatMap((f) => [f.title, f.text])].filter(Boolean).join("\n");
+      // A SOURCE NOBODY COULD READ MAY HOLD THE FIGURES: a shared file with no text, or a Drive folder that never arrived.
+      const unread = shared.some((f) => !f.text) || Boolean(job.drive?.folder_id && !existsSync(path.join(packageDir, "drive")));
+      const priv = routeFor({ kind: job.card_kind, phase: "LAND", prompt: asked, materialDirs: [packageDir].filter(existsSync), privateModelOnly: unread || job.private_model_only === true }).private;
       const r = await runReview({ job, prompt, model: job.model, cwd: names.worktree, addDirs, jobDir, materialDirs: [jobDir, packageDir], signal, onLine: progress, claudeOnly: true, claudeArgs });
       writeFileSync(path.join(jobDir, `claude-LAND-review-${number}.out`), `${r.out}\n--- stderr ---\n${r.err}`);
       const text = r.code === 0 && !signal.aborted && existsSync(outPath) ? readFileSync(outPath, "utf8") : null;

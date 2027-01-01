@@ -1,3 +1,5 @@
+import { COPIED_LINE } from "../src/worker/services/infoYesNotice";
+import { sendOrPreview } from "../src/worker/services/previewApproval";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
@@ -20,6 +22,11 @@ vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteS
  * "Preview ready" email to Scooter, who replied "changes: …"; Sequoia then wrote to Scooter with os@ on cc. No note on
  * that thread was ever sent to her, so no matcher found it and a second card opened for her chief.
  */
+vi.mock("../src/worker/services/previewApproval", async (orig) => {
+  const real = await orig<typeof import("../src/worker/services/previewApproval")>();
+  return { ...real, sendOrPreview: vi.fn(real.sendOrPreview) };
+});
+
 const SCOOTER = "scooter@westpeek.ventures";
 const SEQUOIA = "sequoia@westpeek.ventures";
 const OS = "os@joinwestpeek.com";
@@ -361,5 +368,27 @@ describe("a copied email lands nothing unless its sender was sent the preview", 
     expect((await cards()).length).toBe(1);
     const desk = await all<{ title: string }>("SELECT title FROM notification");
     expect(desk.map((d) => d.title)).toContain("A copied email was filed as a note, with no job to put it on");
+  });
+
+  const toldOnce = () => vi.mocked(sendOrPreview).mock.calls.map((c) => c[1]).filter((m) => m.email.tldr === COPIED_LINE).map((m) => m.to);
+
+  it("the partner who only copied os@ is told once per thread, and gets no card", async () => {
+    await env.WP_OS_DB.prepare("DELETE FROM email_thread").run();
+    vi.mocked(sendOrPreview).mockClear();
+    await mail(SEQUOIA, SCOOTER, OS, "Please build a signup page for the spring dinner.", { subject: "Spring dinner", "message-id": "<first@mail.gmail.com>" });
+    await mail(SEQUOIA, SCOOTER, OS, "And make it blue.", { subject: "Re: Spring dinner", "in-reply-to": "<first@mail.gmail.com>", references: "<first@mail.gmail.com>" });
+    expect(toldOnce()).toEqual([SEQUOIA]);
+    expect((await cards()).length).toBe(1);
+  });
+
+  it("nobody else is told: a machine, an outsider, mail written to os@, or a copy that joins a job", async () => {
+    vi.mocked(sendOrPreview).mockClear();
+    await mail(SCOOTER, SEQUOIA, OS, "approved", { "in-reply-to": TOKEN, references: TOKEN });
+    await env.WP_OS_DB.prepare("DELETE FROM email_thread").run();
+    await mail(SEQUOIA, SCOOTER, OS, "I am away.", { subject: "Away", "auto-submitted": "auto-replied" });
+    await mail(SEQUOIA, SCOOTER, OS, "Weekly list.", { subject: "List", precedence: "bulk" });
+    await mail("stranger@example.com", SCOOTER, OS, "Please build me a page.", { subject: "Page" });
+    await mail(SEQUOIA, OS, "", "Please build a signup page.", { subject: "Direct" });
+    expect(toldOnce()).toEqual([]);
   });
 });

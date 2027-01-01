@@ -373,6 +373,19 @@ describe("the landing's review through the real programs' doors", () => {
     expect(r.passed).not.toContain("fund");
   }, 30_000);
 
+  const figures = "Show the fund size and the management fee.";
+  it.each([
+    ["the card title", { card: { id: "wc_sample", title: figures } }],
+    ["a partner's answer", { plan: { text: "a sample plan", answers: [figures] } }],
+    ["a shared document", { drive_files: [{ title: "Sample notes", url: "https://docs.example/1", shared_by: null, text: figures }] }],
+    ["a shared file nobody could read", { drive_files: [{ title: "Sample sheet", url: "https://docs.example/2", shared_by: null, text: null }] }],
+    ["a Drive folder that never arrived", { drive: { folder_id: "folder_sample" } }],
+  ])("private words or an unread source in %s keep the review notes off the pull request", async (_where, job) => {
+    const r = await land({ verdict: "FAIL", engineering: "PASS", looked_at: "the whole diff", findings: [{ finding: "The sample fund figure is on the page", blocking: true }] }, 0, { job });
+    expect(r.commented).toContain("It does not pass; findings are on the card.");
+    expect(r.commented).not.toContain("fund figure");
+  }, 30_000);
+
   it("a job the script itself routes as private (fund figures in the request) keeps its findings off the pull request too", async () => {
     const r = await land({ verdict: "FAIL", engineering: "PASS", looked_at: "the whole diff", findings: [{ finding: "The sample fund figure is on the page", blocking: true }] }, 0, { job: { request: "Show the fund size and the management fee." } });
     expect(r.commented).toContain("It does not pass; findings are on the card.");

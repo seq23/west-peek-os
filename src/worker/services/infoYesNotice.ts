@@ -86,6 +86,44 @@ async function waitingOnIt(env: Env, input: { headers: Headers; from: string; su
   return `work_card:${thread.object_id}`;
 }
 
+/** A machine wrote it (an auto-reply, a list, a bulk send): it is never written back to. */
+function isAutomatedMail(headers: Headers): boolean {
+  const auto = (headers.get("auto-submitted") ?? "").trim();
+  return Boolean((auto && !/^no$/i.test(auto)) || headers.has("x-autoreply") || headers.has("x-autorespond") || /\b(?:bulk|list|junk|auto_reply)\b/i.test(headers.get("precedence") ?? ""));
+}
+
+export const COPIED_LINE = `You only copied ${INTAKE_MAILBOX} on this, so nothing was done with it. To make it a job, send it to ${INTAKE_MAILBOX}.`;
+const COPIED_SUBJECT = "Nothing was done: you only copied the OS";
+export const COPIED_EVENT = "inbound_email.copied_ask_answered";
+
+/**
+ * A PARTNER WHO ONLY COPIED os@, ON MAIL THAT IS ABOUT NO JOB, IS TOLD ONCE PER THREAD (1 Jan 2027). The copy stays a
+ * note: nothing here makes a job or reads what the mail says. Only the authenticated partner the mail is from is
+ * written to, never a machine. The caller has already established that the system was only copied and no job took it.
+ */
+export async function tellPartnerCopiedNotWorked(env: Env, input: { headers: Headers; partner: string }): Promise<"sent" | "not_sent" | "nothing"> {
+  const { headers, partner } = input;
+  if (addressIn(headers.get("from")) !== partner.toLowerCase() || isAutomatedMail(headers)) return "nothing";
+  // The thread's first message: every later copy on it finds the same claim.
+  const idIn = (name: string) => /<([^<>\s]+)>/.exec(headers.get(name) ?? "")?.[1] ?? "";
+  const thread = (idIn("references") || idIn("in-reply-to") || idIn("message-id")).slice(0, 900);
+  if (!thread || (await operatingStopped(env))) return "nothing";
+  const actor = { objectType: YES_NOTICE_OBJECT, objectId: thread, firmScope: "west-peek" };
+  const won = await claimEvent(env, `evt_claim_copied_ask_${thread}`, { eventType: COPIED_EVENT, actorType: "system", actorId: "inbound_email", ...actor, payload: { to: partner } });
+  if (!won) return "nothing";
+  const out = await sendOrPreview(env, {
+    kind: "request_unplaced",
+    to: partner,
+    cardAsked: null,
+    ...actor,
+    actorId: "inbound_email",
+    events: { sent: "inbound_email.copied_ask_emailed", notSent: "inbound_email.copied_ask_not_emailed" },
+    email: { employee: "Porter", what: "you only copied the OS", tldr: COPIED_LINE, sections: [], laidOut: { subject: COPIED_SUBJECT, text: COPIED_LINE, html: `<p>${COPIED_LINE}</p>` } },
+  });
+  if (!out.sent) console.error("the copied-only line did not go", out.reason);
+  return out.sent ? "sent" : "not_sent";
+}
+
 /** Called by the info mailbox's sweep, after the message has been worked as ordinary mail. */
 export async function tellPartnerYesNotCounted(env: Env, input: { headers: Headers; raw: string; own: string }): Promise<"sent" | "not_sent" | "nothing"> {
   const { headers, raw, own } = input;
@@ -94,8 +132,7 @@ export async function tellPartnerYesNotCounted(env: Env, input: { headers: Heade
   const authority = mailAuthority({ fromHeader: headers.get("from"), authenticationResults: headers.get("authentication-results"), fromFirmMailbox: true });
   const partner = authority.isAssignment ? authority.partnerAddress : null;
   if (!partner || addressIn(headers.get("from")) !== partner) return "nothing";
-  const auto = (headers.get("auto-submitted") ?? "").trim();
-  if ((auto && !/^no$/i.test(auto)) || headers.has("x-autoreply") || headers.has("x-autorespond") || /\b(?:bulk|list|junk|auto_reply)\b/i.test(headers.get("precedence") ?? "")) return "nothing";
+  if (isAutomatedMail(headers)) return "nothing";
   // Sent to os@ as well: that copy is the one that counts.
   if (`${headers.get("to") ?? ""} ${headers.get("cc") ?? ""}`.toLowerCase().includes(INTAKE_MAILBOX)) return "nothing";
   const key = (headers.get("message-id") ?? "").trim().replace(/^<|>$/g, "").trim().slice(0, 998);

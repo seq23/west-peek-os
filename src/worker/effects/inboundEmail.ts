@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { workSweepDueNow } from "../services/sweepNow";
+import { tellPartnerCopiedNotWorked } from "../services/infoYesNotice";
 import { applyChiefControlEmail, holdMailForResume, operatingStopped } from "../services/chiefControls";
 import { firmMachineMailNeedsNoCard, isFirmOwnSender, isFirmSelfTest } from "../../shared/intake/firmSelfTest";
 import { readInbound } from "../services/inboundRead";
@@ -1372,6 +1373,8 @@ async function handleInboundEmailOnce(
             title: "A copied email was filed as a note, with no job to put it on",
             body: `From ${sender}, subject "${subject.slice(0, 120)}". The system was only copied, so nothing was acted on. To make it a job, send it to ${INTAKE_MAILBOX} directly.`,
             objectId: `${sender}:${subject}` });
+          // A line that cannot be sent never stops the note being filed.
+          await tellPartnerCopiedNotWorked(env, { headers: message.headers, partner: sender }).catch((e) => console.error("the copied-only line failed", e));
         }
         await appendEvent(env, {
           eventType: "inbound_email.received", actorType: "system", actorId: "inbound_email", objectType: "inbound_email",
