@@ -388,7 +388,7 @@ export const gotItKey = (inboundMessageId: string): string => `got_it:${inboundM
 export const tokenForKey = async (key: string): Promise<string> => `wpt_${(await sha256Hex(key)).slice(0, 32)}`;
 
 /** Was this token a copied email's "filed as a note" notice? It is the Got it key of a copied email, so nothing new is stored. */
-async function isCopiedNotice(env: Env, token: string): Promise<boolean> {
+export async function isCopiedNotice(env: Env, token: string): Promise<boolean> {
   const rows =
     (await env.WP_OS_DB.prepare("SELECT id FROM inbound_message WHERE json_extract(mail_authority_json, '$.copied_to') IS NOT NULL ORDER BY received_at DESC LIMIT 500").all<{ id: string }>()).results ?? [];
   for (const row of rows) if ((await tokenForKey(gotItKey(row.id))) === token) return true;

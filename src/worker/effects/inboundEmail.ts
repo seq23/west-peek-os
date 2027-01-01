@@ -24,7 +24,7 @@ import { EMAIL_TRIGGERS, INTAKE_MAILBOX, isSystemAddress, NO_TRIGGER_ROUTE, ROUT
 import { applyReplyDecision } from "../services/packetReplyDecision";
 import { partnersOwnWords, writtenAndQuoted } from "../../shared/intake/replyBody";
 import { oneReadOf, type OneRead } from "../services/replyIntent";
-import { joinCopiedReply, replyThreadFromHeaders, steerFromReply } from "../services/emailThread";
+import { isCopiedNotice, joinCopiedReply, replyThreadFromHeaders, steerFromReply } from "../services/emailThread";
 import { fundDeckStart } from "../../shared/deck/start";
 
 /**
@@ -1350,7 +1350,8 @@ async function handleInboundEmailOnce(
     const reply = { fromHeader: message.headers.get("from"), subject, inReplyTo, references };
     const thread = await replyThreadFromHeaders(env, reply);
     const threadCardId = thread?.object_type === "work_card" ? thread.object_id : null;
-    const sentThePreview = threadCardId
+    // A copy written on our "filed as a note" notice stays a note, even from that person: the notice asks for it to us.
+    const sentThePreview = threadCardId && !(await isCopiedNotice(env, thread!.token))
       ? Boolean(await env.WP_OS_DB.prepare("SELECT 1 AS yes FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND sent = 1 AND lower(sent_to) = ?2 LIMIT 1")
         .bind(threadCardId, sender).first())
       : false;
