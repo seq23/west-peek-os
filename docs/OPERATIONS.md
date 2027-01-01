@@ -178,6 +178,13 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   reply abandons a live run and parks one new run with his words above the brief ("Changed course:
   …"). The partner's holds and profile (`practicesForCard`) open every prompt; "remember" lines go
   through `recordProfileNotes`, which refuses LP names. Each attempt uses its own private working folder.
+- **What the earlier turns were doing** (1 Jan 2027, `services/chiefMemory.ts`; off until
+  `owner_operating_control.chief_memory` is 1). At the claim, a Wren or Walker turn is handed a note of at most
+  8,000 characters: each open item tried in the last 14 days, what was asked, done and waited on, and each tool step,
+  with a step that has no result marked as such. Nothing new is stored: it is read from the run rows, the action log
+  and the card's saved asks, so a killed turn has already left it. A store that cannot be read says NOT READ. Private
+  and alert cards lend no words to other turns, the other partner sees only their own items, and an alert turn gets no
+  note. The Worker's own free-lane draft gets none. `readMatters` is the read the work queue can use.
 - **A chief’s browser lane** (`scripts/chiefs/browser.mjs`, the West Peek OS twin of Simone’s browser in
   Boss OS). Each chief has its own headless Chrome profile at `~/.west-peek-os/chiefs/<chief>/chrome`, driven
   only through `browser_open`, `browser_read` and `browser_act` from the locked session above (dontAsk, no

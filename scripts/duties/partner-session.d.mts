@@ -23,6 +23,8 @@ export function run(
     backup_lanes_on?: boolean;
     /** Set by the Worker when the card carries alert words: read tools and hand_to_chief only, no web search. */
     alert_turn?: boolean;
+    /** What the chief's earlier turns were doing (services/chiefMemory.ts); present only while its switch is on. */
+    handoff?: string;
     /** True once the Worker's free lanes had their turn: only then may the capped Claude API lane run (her order, 14 Dec 2026). */
   },
   ctx: { jobDir: string; workspace?: (tool: string, args: unknown, signal: AbortSignal) => Promise<unknown>; progress?: (line: string) => void },

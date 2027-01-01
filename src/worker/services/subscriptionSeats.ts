@@ -194,6 +194,14 @@ export async function handleSubscriptionSeatClaim(ctx: RouteContext): Promise<Re
       const alert = await carriesAlertWords(ctx.env, run.work_card_id).catch(() => true);
       if (alert) job = { ...(job as Record<string, unknown>), alert_turn: true };
     }
+    // WHAT THE EARLIER TURNS WERE DOING (1 Jan 2027, chiefMemory.ts; off by default). Read at the claim, so a run
+    // queued again after a dead try, on the Mac or on GitHub, carries it. An alert turn gets none: its card carries
+    // words from outside.
+    if (job && typeof job === "object" && run.task_class === "partner-session" && (job as { alert_turn?: boolean }).alert_turn !== true) {
+      const { handoffFor } = await import("./chiefMemory");
+      const handoff = await handoffFor(ctx.env, run);
+      if (handoff) job = { ...(job as Record<string, unknown>), handoff };
+    }
   }
 
   return json({
