@@ -675,3 +675,41 @@ describe("what the firm already knows is never asked", () => {
     expect(await practicesForCard(env, cardId)).not.toContain("Unclear.");
   });
 });
+
+/* #974 review, 1 Jan 2027: an instruction the model read correctly vanished, listed neither as an ask nor as a note. */
+describe("every line under his numbered list ends up as an ask or a note", () => {
+  const LIST = ["1. Rename the first button.", "2. Move the calendar up."];
+  const read = (under: string[], asks: string[]) =>
+    understand(env, { subject: "d", written: [...LIST, "", ...under].join("\n"), read: [readerSaying("CLAUDE", firstRead({ asks }))], employeeId: null, firmScope: "west-peek" });
+  const listed = (out: Awaited<ReturnType<typeof read>>) => [...out.asks, ...out.noted, ...out.brief.holds, ...out.brief.questions].join(" ");
+
+  it("two bullets where the reader quoted one: the other bullet is noted", async () => {
+    const out = await read(["- Make the logo bigger and bolder", "- Swap the hero photo for the new one"], ["Make the logo bigger and bolder"]);
+    expect(out.asks).toContain("Make the logo bigger and bolder");
+    expect(out.noted).toEqual(["Swap the hero photo for the new one"]);
+  });
+
+  it.each([
+    ["two asks in one sentence", "Please make the logo bigger on every page and take down the old schedule page.", ["make the logo bigger on every page", "take down the old schedule page"]],
+    ["a condition before the quote", "If the sponsor signs off, add their logo to the top banner.", ["add their logo to the top banner"]],
+    ["a limit after the quote", "Swap the hero photo for the new one but only on the Memphis page.", ["Swap the hero photo for the new one"]],
+    ["a long lead-in", "I would really like you to make the logo bigger.", ["make the logo bigger"]],
+    ["a short sentence", "Add captions.", ["Add captions."]],
+  ])("%s: his whole sentence is the ask, once", async (_name, line, quotes) => {
+    const out = await read([line], quotes);
+    expect(out.asks.slice(2)).toEqual([line]);
+    expect(out.noted).toEqual([]);
+  });
+
+  it("a lead line over bullets is not listed again as a note, and a short or one-word bullet the reader skipped is noted", async () => {
+    const out = await read(["A couple more from today:", "- Make the logo bigger and bolder", "- Add captions", "- Favicon"], ["Make the logo bigger and bolder"]);
+    expect(out.asks.slice(2)).toEqual(["A couple more from today: Make the logo bigger and bolder"]);
+    expect(out.noted).toEqual(["Add captions", "Favicon"]);
+    for (const word of "Make the logo bigger and bolder Add captions Favicon".split(" ")) expect(listed(out)).toContain(word);
+  });
+
+  it("with no numbered list, a short sentence the reader read as an ask is kept", async () => {
+    const out = await understand(env, { subject: "d", written: "Add captions.", read: [readerSaying("CLAUDE", firstRead({ asks: ["Add captions."] }))], employeeId: null, firmScope: "west-peek" });
+    expect(out.asks).toEqual(["Add captions."]);
+  });
+});

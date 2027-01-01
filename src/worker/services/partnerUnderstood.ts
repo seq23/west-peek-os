@@ -553,10 +553,38 @@ const BEFORE_BUILDING = /^(?:before (?:building|you build|you start|starting|we 
 const CLARIFY_FIRST = /\?|^(?:before (?:building|you build|you start|starting|we build|going)|let'?s (?:clarify|confirm|talk)|can you (?:confirm|clarify|tell)|please (?:confirm|clarify)|what (?:can|is|are|do)|which\b|how (?:do|does|should|will))/i;
 const LATER = /\b(?:ideas? for later|for later|not (?:part of )?this round|parking lot|someday)\b/i;
 
+/** One sentence or one bullet of a paragraph, as he wrote it. */
+interface Unit { text: string; bullet: boolean }
 /** His numbered items and the paragraphs around them, in the order he wrote them. */
-type ListPart = { item: string } | { para: string };
-/** How one paragraph outside his numbered list reads: the asks in it, and the words of any question in it. */
-type ParaRead = (para: string) => { asks: string[]; question: string | null };
+type ListPart = { item: string } | { para: string; units: Unit[] };
+/** How one paragraph outside his numbered list reads: the asks in it, any question in it, and the units the asks came from. */
+type ParaRead = (para: string, units: readonly Unit[]) => { asks: string[]; question: string | null; used: Unit[] };
+
+/** Each bullet of his stands on its own, and so does each sentence. Lines a mail client wrapped are already joined. */
+const unitsOf = (lines: readonly string[]): Unit[] =>
+  lines.flatMap((line) => {
+    const bullet = /^\s*[-*•]\s+/.test(line);
+    return line.replace(/^\s*[-*•]\s+/, "").split(/(?<=[.!?])\s+(?=[A-Z0-9"“(])/).map((t) => ({ text: t.replace(/\s+/g, " ").trim(), bullet })).filter((u) => u.text);
+  });
+
+/** Words only, so a quote is found in his sentence whatever the punctuation around it. Pure. */
+const wordsKey = (s: string): string => ` ${norm(s).replace(/[.!?,;:()\-–—•*]+/g, " ").replace(/\s+/g, " ").trim()} `;
+
+/** The units a quote of his came from: the ones holding all of it, else every one it runs across. Pure. */
+function unitsHolding(units: readonly Unit[], quote: string): Unit[] {
+  const q = wordsKey(quote);
+  const whole = units.filter((u) => wordsKey(u.text).includes(q));
+  if (whole.length) return [whole[0]!];
+  const keys = units.map((u) => wordsKey(u.text).trim());
+  const at = ` ${keys.join(" ")} `.indexOf(q);
+  if (at < 0) return units.filter((u) => q.includes(wordsKey(u.text)));
+  let start = 0;
+  return units.filter((_, i) => {
+    const from = start;
+    start += keys[i]!.length + 1;
+    return from < at + q.length - 1 && from + keys[i]!.length > at;
+  });
+}
 
 /** Null when the email has no numbered list. Pure. */
 function listParts(words: string): ListPart[] | null {
@@ -588,7 +616,7 @@ function listParts(words: string): ListPart[] | null {
       const flat = para.replace(/\s+/g, " ").trim();
       // A heading standing alone over a numbered list belongs to each item of that list.
       heading = lines.length === 1 && /^\s*\d+[.)]\s+/.test(paras[i + 1] ?? "") ? headingOf(flat) : null;
-      if (!heading) parts.push({ para: flat });
+      if (!heading) parts.push({ para: flat, units: unitsOf(lines) });
     }
   }
   return parts.some((p) => "item" in p) ? parts : null;
@@ -601,13 +629,16 @@ function askList(parts: readonly ListPart[], read: ParaRead): { asks: string[]; 
   const noted: string[] = [];
   for (const part of parts) {
     if ("item" in part) { asks.push(part.item); continue; }
-    const got = read(part.para);
-    asks.push(...got.asks);
+    const got = read(part.para, part.units);
+    asks.push(...got.asks.filter((a) => !asks.includes(a)));
     if (got.question) questions.push(got.question);
-    // NOTHING HE SAID IS DROPPED: what stands beside an ask in the same paragraph is noted.
-    const taken = [...got.asks, ...(got.question ? [got.question] : [])].map(norm);
-    const left = taken.length ? part.para.split(/(?<=[.!?])\s+/).filter((x) => !taken.some((t) => norm(x).includes(t) || t.includes(norm(x)))) : [part.para];
-    noted.push(...left.filter((x) => (!REMARK.test(x) || holdsAddress(x)) && !isFragment(x)));
+    // NOTHING HE SAID IS DROPPED: every sentence and bullet no ask came from, and no question holds, is noted. A praise
+    // line, a lead-in ("Two more:") and a lone word that is not a bullet (a signature) are not things he asked for.
+    const asked = got.question ? wordsKey(got.question) : "";
+    noted.push(...part.units
+      .filter((u) => !got.used.includes(u) && !asked.includes(wordsKey(u.text)))
+      .filter((u) => (!REMARK.test(u.text) || holdsAddress(u.text)) && !/[:,;–—-]$/.test(u.text) && (u.bullet || holdsAddress(u.text) || wordsKey(u.text).trim().includes(" ")))
+      .map((u) => u.text));
   }
   if (questions.length) {
     const first = questions.join(" ");
@@ -617,11 +648,7 @@ function askList(parts: readonly ListPart[], read: ParaRead): { asks: string[]; 
 }
 
 /** THE FALLBACK, only when no model answered: no paragraph outside his list is guessed to be an ask; it is noted. */
-const byWords: ParaRead = (para) => ({ asks: [], question: CLARIFY_FIRST.test(questionText(para)) ? para : null });
-
-/** A model's quote taken from the middle of a sentence ("in good shape") is a fragment: at most a few words lead it. */
-const opensSentence = (para: string, quote: string): boolean =>
-  norm(para).slice(0, norm(para).indexOf(norm(quote))).split(/[.!?:;,—–]\s/).pop()!.split(" ").filter(Boolean).length <= 3;
+const byWords: ParaRead = (para) => ({ asks: [], question: CLARIFY_FIRST.test(questionText(para)) ? para : null, used: [] });
 
 /**
  * THE MODEL DECIDES WHETHER A PARAGRAPH ASKS (1 Jan 2027). Its asks and questions are already checked to be his words.
@@ -629,20 +656,29 @@ const opensSentence = (para: string, quote: string): boolean =>
  */
 const byModel = (said: { asks: readonly string[]; questions: readonly string[] }, parts: readonly ListPart[], written: string): ParaRead => {
   const items = parts.flatMap((p) => ("item" in p ? [norm(p.item)] : []));
-  return (para) => {
+  return (para, units) => {
     // "Remove: Footer" stands in a paragraph that reads "Remove: - Footer": his words under his heading.
     const inPara = (words: string) => norm(para).includes(norm(words)) || norm(para).includes(norm(words.replace(/^[^:]{2,60}:\s+/, "")));
     const questions = said.questions.filter(inPara);
-    const asks = said.asks.filter(
-      (a) =>
-        inPara(a) &&
-        !items.some((item) => item.includes(norm(a))) &&
-        !questions.some((q) => norm(q).includes(norm(a)) || norm(a).includes(norm(q))) &&
-        (hasHeading(a, written) || (!isFragment(a) && opensSentence(para, a))),
-    );
+    const asks: string[] = [];
+    const used: Unit[] = [];
+    for (const a of said.asks) {
+      if (!inPara(a) || items.some((item) => item.includes(norm(a))) || questions.some((q) => norm(q).includes(norm(a)) || norm(a).includes(norm(q)))) continue;
+      const body = norm(para).includes(norm(a)) ? a : a.replace(/^[^:]{2,60}:\s+/, "");
+      const from = unitsHolding(units, body);
+      const sentence = from.map((u) => u.text).join(" ");
+      const part = from.length > 0 && wordsKey(sentence) !== wordsKey(body);
+      // A quote that is only part of a sentence counts as his whole sentence, so a condition or a limit is never cut
+      // off. A part that is praise ("in good shape") stays no ask, and so does a lead-in ("Two more:").
+      if ((part && REMARK.test(body)) || /[:,;–—-]$/.test(sentence || a)) continue;
+      used.push(...from);
+      const ask = part ? `${a.slice(0, a.length - body.length)}${sentence}` : a;
+      if (!asks.includes(ask)) asks.push(ask);
+    }
     // A question mark is never lost to a reader that missed it: with nothing else read there, the paragraph is a question.
     const missed = !asks.length && questionText(para).includes("?");
-    return { asks, question: questions.length ? (asks.length ? questions.join(" ") : para) : missed ? para : null };
+    const whole = questions.map((q) => unitsHolding(units, q).map((u) => u.text).join(" ") || q);
+    return { asks, used, question: questions.length ? (asks.length ? [...new Set(whole)].join(" ") : para) : missed ? para : null };
   };
 };
 
@@ -867,7 +903,9 @@ export async function understand(
   if (listed) return { ...common, none: false, asks: listed.asks, noted: [...listed.noted.filter(notHold), ...heard], next: ON_IT, via: parsed ? "MODEL" : "STRUCTURE", brief: brief(listed.asks) };
   if (parsed?.none) return { ...common, none: true, asks: ["nothing asked"], noted: [], next: ON_IT, via: "MODEL", brief: brief([]) };
   if (parsed && parsed.asks.length) {
-    const asks = parsed.asks.filter((a) => hasHeading(a, written) || !isFragment(a));
+    // A whole sentence or bullet of his that the reader read as an ask is never a fragment, however short ("Add captions.").
+    const wholes = new Set(unitsOf(unwrapped(written).split("\n")).map((u) => wordsKey(u.text)));
+    const asks = parsed.asks.filter((a) => hasHeading(a, written) || wholes.has(wordsKey(a)) || !isFragment(a));
     return { ...common, none: false, asks, noted: [], next: parsed.next ?? ON_IT, via: "MODEL", brief: brief(asks) };
   }
   const asks = sentencesOf(written);
