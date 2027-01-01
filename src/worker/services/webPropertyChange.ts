@@ -3140,11 +3140,15 @@ async function keptForNextBuild(env: Env, cardId: string): Promise<{ words: stri
 /** Words kept while a run was current, joined to anything said this tick: one rebuild for all of them. */
 const joinWords = (a: string | null, b: string | null): string | null => [a, b].filter((x): x is string => Boolean(x && x.trim())).join("\n\n") || null;
 
-/** Build the kept changes before showing a preview, unless the partner explicitly asked for the current build first. */
+/**
+ * A finished green build's preview link ALWAYS goes out at once, then the kept changes rebuild (her words 1 Jan 2027:
+ * "make sure u fix that friction all links get sent"). Holding a finished link until the next build is done is the
+ * friction she ruled out: Scooter waited hours on NYE for a preview that was ready.
+ */
 async function rebuildForKeptWords(env: Env, card: WebPropertyChangeCard, fresh: WebPropertyChangeRow, rules: Record<string, string>): Promise<RunOutcome | null> {
   const kept = await keptForNextBuild(env, card.id);
   if (!kept.words) return null;
-  const previewed = kept.previewFirst && needsPreview(fresh)
+  const previewed = needsPreview(fresh)
     ? await sendPreviewBeforeRebuild(env, card, fresh)
     : false;
   await kept.take("Rebuilding the preview with your changes.");
