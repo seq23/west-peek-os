@@ -421,6 +421,22 @@ describe("the property comes from the address he wrote, never from the word 'liv
     expect(parseWebPropertyAsk("Change westpeekproductions.com: footer", "Fix the footer.")!.property_conflict, "no disagreement, nothing logged").toBeUndefined();
   });
 
+  it.each([false, true])("keeps a different unregistered address for verification (model chose the site: %s)", (modelChose) => {
+    const site = { host: "app.example-old.test", repo: "sample-app", site: ".", words: ["sample app"], aliases: ["alias.example-old.test"] };
+    const registry = [site];
+    const chosen = modelChose ? registry : null;
+    const ask = parseWebPropertyAsk("Page move", "Move the sample app page to app.example-new.test/archive.", registry, null, chosen)!;
+    expect(ask.target_repo).toBe("sample-app");
+    expect(ask.property_host).toBe(site.host);
+    expect(readWebPropertyAskFromJson(JSON.stringify(ask))?.property_conflict).toContain("app.example-new.test");
+    // "Got it" reads the other address off this ending (sendReceived), and the plan is told to settle it.
+    expect(ask.property_conflict).toMatch(/the words also named app\.example-new\.test\.$/);
+    const signed = parseWebPropertyAsk("Page update", "Update the sample app footer.\n\nSam\nlinkedin.com/in/sam", registry, null, chosen);
+    expect(signed?.property_conflict, "a signature link is not a site").toBeUndefined();
+    const same = parseWebPropertyAsk("Page update", "Update the sample app at alias.example-old.test/archive. Notes: https://docs.google.com/document/d/example.", registry, null, chosen);
+    expect(same?.property_conflict).toBeUndefined();
+  });
+
   it("through the door: Walker hands it to Porter titled for westpeekproductions.com, and the title and request agree", async () => {
     const chiefId = await openAssignmentCard(env, { subject: PRODUCTIONS_SUBJECT, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: PRODUCTIONS_BODY, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
     const porterId = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
@@ -428,6 +444,17 @@ describe("the property comes from the address he wrote, never from the word 'liv
     expect(String(porter.title)).toMatch(/^Change westpeekproductions\.com:/);
     expect(JSON.parse(String(porter.request_json)).property_host).toBe("westpeekproductions.com");
     expect((await readWebPropertyChange(env, porterId))?.property_host).toBe("westpeekproductions.com");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(porterId).run();
+  });
+
+  it("an address no row holds goes from the door into the PLAN job, so the plan settles it", async () => {
+    const chiefId = await openAssignmentCard(env, { subject: "Page move", partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: "Hey Porter, move the agency site page to app.example-new.test/archive.", limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
+    const porterId = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
+    const row = (await readWebPropertyChange(env, porterId))!;
+    const parked = await parkPhase(env, (await card(porterId)) as unknown as Parameters<typeof parkPhase>[1], row, "PLAN", await rulesFor(env, WEB_PROPERTY_CHANGE_KIND));
+    const run = await env.WP_OS_DB.prepare("SELECT job_json FROM subscription_seat_run WHERE work_card_id = ?1 AND run_kind = 'LOCAL_JOB'").bind(porterId).first<{ job_json: string }>();
+    expect(JSON.parse(run!.job_json).property_conflict, JSON.stringify(parked)).toContain("app.example-new.test");
+    await env.WP_OS_DB.prepare("DELETE FROM subscription_seat_run WHERE work_card_id = ?1").bind(porterId).run();
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(porterId).run();
   });
 });
