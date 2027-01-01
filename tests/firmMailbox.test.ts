@@ -390,7 +390,7 @@ describe("any employee writes from it, on one partner's yes", () => {
     const row = (await t.db.prepare("SELECT c.approval_id, a.payload_json FROM chief_correspondence c JOIN approval_card a ON a.id = c.approval_id WHERE c.work_card_id = 'wc_info_optout'").first<{ approval_id: string; payload_json: string }>())!;
     const text = (JSON.parse(row.payload_json) as { text: string }).text;
     expect(text).toContain(STOP_LINE);
-    expect(text.endsWith(BRAND_MAILING_ADDRESS)).toBe(true);
+    expect(text.endsWith(`${BRAND_MAILING_ADDRESS}\n\nI am Wyatt, an AI member of the West Peek team.`)).toBe(true);
 
     kv.set("info_inbox:cursor_ms", String(NOW.getTime()));
     mailbox = [{ id: "msg-stop-1", at: NOW.getTime() + 1000, from: "Cy <Cy@Acme.test>", subject: "Re: Hello", body: "Stop.\r\n\r\nCy" },

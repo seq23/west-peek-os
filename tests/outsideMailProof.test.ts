@@ -163,7 +163,7 @@ describe("a chief's draft filed before the AI line existed", () => {
     const payload = JSON.parse(filed!.payload_json) as { text: string };
     const line = aiMemberLine("Wren");
     expect(payload.text).toContain(line);
-    payload.text = payload.text.replace(`${line}\n\n`, "");
+    payload.text = payload.text.replace(`\n\n${line}`, "");
     expect(payload.text).not.toContain("AI member");
     await env.WP_OS_DB.prepare("UPDATE external_effect_request SET payload_json = ?2 WHERE id = ?1").bind(filed!.id, JSON.stringify(payload)).run();
 

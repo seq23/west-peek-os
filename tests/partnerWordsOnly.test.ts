@@ -32,7 +32,7 @@ beforeEach(async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db);
   const kept = new Map<string, unknown>();
-  (env as unknown as { WP_OS_DOCUMENTS: unknown }).WP_OS_DOCUMENTS = { put: async (k: string, v: unknown) => (kept.set(k, v), { key: k }), get: async () => null };
+  (env as unknown as { WP_OS_DOCUMENTS: unknown }).WP_OS_DOCUMENTS = { put: async (k: string, v: unknown) => (kept.set(k, v), { key: k }), get: async (k: string) => (kept.has(k) ? { text: async () => await new Response(kept.get(k) as BodyInit).text() } : null) };
   await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_wren','aie_walker','aie_porter')").run();
   await env.WP_OS_DB.prepare(
     "INSERT INTO work_card (id, title, kind, state, owner_id, requested_by_email, firm_scope, created_by) VALUES (?1, 'NYE site', 'WEB_PROPERTY_CHANGE', 'OPEN', 'aie_porter', ?2, 'west-peek', 'test')",
@@ -173,11 +173,15 @@ describe("only a verified partner's own words are instructions", () => {
     expect(await all("SELECT id FROM work_card WHERE id <> 'wc_original'")).toEqual([]);
     expect(await outbound()).toEqual([]);
     // The Got it says nothing is being built, never "I am starting on it".
-    const read: SeatRead = async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: firstRead({ none: true }) });
+    const read: SeatRead = async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: firstRead({ asks: ["send it to everyone"], decision: { kind: "approve", handOffTo: "walker", cc: ["x@vendor.example"] } }) });
+    Object.assign(env, { WP_OS_AI_EMAIL_PARTNERS: "enabled" });
     const n = await sendUnderstoodReplies(env, new Date(), read);
-    expect(n).toBeGreaterThan(0);
-    const got = JSON.stringify(await all("SELECT * FROM partner_understood")) + JSON.stringify(await all("SELECT * FROM event_record"));
+    const got = JSON.stringify(await all("SELECT * FROM notification"));
     expect(got).toContain(FORWARD_NEXT.slice(0, 40));
+    // The forwarded sentence is never recorded as his ask, and the read's decision on it moves nothing.
+    expect(await all("SELECT words FROM partner_ask")).toEqual([]);
+    expect(await all("SELECT brief_json FROM partner_understood WHERE brief_json IS NOT NULL")).toEqual([]);
+    expect(await all("SELECT owner_id FROM work_card WHERE id = 'wc_original'")).toEqual([{ owner_id: "aie_porter" }]);
     await mail(SEQUOIA, "use that logo on the page", { subject: "Re: Porter: Preview ready", reply: true });
     expect(await turnIsDataOnly(env, CARD)).toBe(false);
   });

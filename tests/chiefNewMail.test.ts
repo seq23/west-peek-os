@@ -370,7 +370,7 @@ describe("what every outside email carries: who wrote it, how to stop, and where
     expect(mail.text).toContain("I am Wren, an AI member of the West Peek team.");
     expect(mail.text.match(/\ban AI\b/g)).toHaveLength(1);
     expect(mail.text).toContain(STOP_LINE);
-    expect(mail.text.endsWith(BRAND_MAILING_ADDRESS)).toBe(true);
+    expect(mail.text.endsWith(`${BRAND_MAILING_ADDRESS}\n\nI am Wren, an AI member of the West Peek team.`)).toBe(true);
     const links = [...mail.text.matchAll(LINK)];
     expect(links).toHaveLength(1);
     expect(mail.headers).toEqual({ "List-Unsubscribe": `<${links[0]![0].slice("Unsubscribe: ".length)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
@@ -395,7 +395,7 @@ describe("what every outside email carries: who wrote it, how to stop, and where
     expect(body).toContain("I am Walker, an AI member of the West Peek team.");
     expect(body).toContain(STOP_LINE);
     expect([...body.matchAll(LINK)]).toHaveLength(1);
-    expect(body.endsWith(BRAND_MAILING_ADDRESS)).toBe(true);
+    expect(body.endsWith(`${BRAND_MAILING_ADDRESS}\n\nI am Walker, an AI member of the West Peek team.`)).toBe(true);
   });
 
   it("leaves the partners and the firm's intake box without a footer", async () => {

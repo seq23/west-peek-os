@@ -201,11 +201,13 @@ export function fenceQuoted(request: string): string {
   return `${split.written.trimEnd()}\n\n${QUOTED_IS_DATA}\n\n${split.quoted}`;
 }
 
+const FORWARD_MARK = /^\s*(?:-{2,}\s*forwarded message\s*-{2,}|begin forwarded message\s*:)/im;
+
 /**
- * Whether a partner's mail carries anything of theirs. Only a forward or a reply with nothing typed over it does not:
- * every word in it is somebody else's, so it is read as data (agents plan p0-split).
+ * Whether a partner's mail carries anything of theirs. Only a forward with nothing typed over it does not: every word
+ * in it is somebody else's, so it is read as data (agents plan p0-split). A reply that is only a file is still theirs.
  */
 export function partnerTyped(text: string, subject: string): boolean {
   if (partnersOwnWords(text)) return true;
-  return !/^\s*(?:re|aw|sv|fwd?|fw)\s*:/i.test(subject) && !splitQuoted(String(text ?? "").replace(/\r/g, "")).hasQuote;
+  return !/^\s*(?:fwd?|fw)\s*:/i.test(subject) && !FORWARD_MARK.test(String(text ?? "").replace(/\r/g, ""));
 }

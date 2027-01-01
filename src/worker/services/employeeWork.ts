@@ -347,7 +347,7 @@ export async function handBuildToPorter(
   const card = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(cardId).first<CardRow & { kind: string | null }>();
   if (!card) return { ok: false, detail: "no such card", cardId: null };
   // A partner's own reply may ask for a build; nothing else on an alert card does.
-  if (!fromReply && (await turnIsDataOnly(env, card.id))) return { ok: false, detail: "words from an alert or from outside the firm are never built automatically", cardId: null };
+  if (!fromReply && (await turnIsDataOnly(env, card.id))) return { ok: false, detail: (await carriesAlertWords(env, card.id)) ? "words from an alert are never built automatically" : "words from outside the firm are never built automatically", cardId: null };
   const { parseWebPropertyAsk, sitesChosen, OS_PROPERTY, OS_REPO } = await import("../../shared/intake/webPropertyChange");
   const { loadRegistry, registryEntryFor, registerNewRepo } = await import("./webPropertyRegistry");
   const { openWebPropertyChange, sendReceived, PORTER_NAME } = await import("./webPropertyChange");
