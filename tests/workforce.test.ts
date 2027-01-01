@@ -177,7 +177,7 @@ describe("the lounge turns the roster into an operating surface", () => {
     expect(res.body.activation_law).toContain("ai_employee.activate");
 
     const walker = res.body.employees.find((e: any) => e.name === "Walker")!;
-    expect(walker.department).toBe("MP Support");
+    expect(walker.department).toBe("MP Executive Operations");
     expect(walker.avatar_initials).toBe("WA");
     expect(walker.primary_machines).toContain("command_center");
     /*
