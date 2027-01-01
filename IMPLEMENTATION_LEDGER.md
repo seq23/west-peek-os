@@ -57,6 +57,15 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
   none has failed over since this change.
 - Docs read: https://learn.chatgpt.com/docs/config-file/config-reference
 
+## A site's new address is noticed and kept (2026-12-30)
+
+- An emailed site change that names a registered site and writes an address no registry row holds keeps that address on
+  the request (`property_conflict`). "Got it" names both, and the PLAN job carries a `PROPERTY_CHECK` line to settle it.
+- When a repo declares a new host, an unseeded registry row takes it and keeps the old one as an alias, unless another
+  row holds it. Jobs opened under the old address still find their site. Seeded rows stay immutable.
+- PROVEN on a local D1 by `tests/webPropertyChange.test.ts` and `tests/openRepoDoor.test.ts`, and by the duty's
+  `--self-test`. UNPROVEN on a live email or a live moved site.
+
 ## Keep unfinished session cards and original founder decks visible (2026-12-30)
 
 - A chief's manual close keeps a session card open if its saved report or asks list cannot be read.
@@ -9448,3 +9457,10 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   on Claude, agy and the tool probe. If the alert check fails, the turn is treated as an alert turn (fewer tools, never more).
 - Chief reports screen `proof` and the wait's `card_id` for secrets. Hand-on carries the alert; no close without proof.
 - Tests: tests/alertTurnLimits, chiefBackupLane, chiefRunner, alertRing, subscriptionSeats (103 pass). Live: UNPROVEN.
+
+## A landing runs beside a chief's session on the Mac (2026-12-31)
+
+- The Mac's job lane ran one job at a time, so a session waiting for a pull request to merge held the slot its queued
+  LAND needed. While a PARTNER_SESSION runs, the claimer now also claims a LAND, and only a LAND (claim lane `mac-land`).
+- PROVEN by `tests/claimerPackages.test.ts` (the real claimer, stand-in duties) and `tests/localJobLanes.test.ts` (local
+  D1). UNPROVEN: a real landing beside a real session.

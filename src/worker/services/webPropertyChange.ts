@@ -21,7 +21,7 @@ import { isWaitingForMac, parkRun, readRun, type SeatRunRow } from "../ai/subscr
 import { PARTNERS, PREVIEW_PARTNER, partnerByEmail, type Partner } from "../../shared/registry/partners";
 import { sendOrPreview } from "./previewApproval";
 import type { SweepCard } from "./workSweep";
-import { hostsSentence, pagesHostsOf, partsFor, readWebPropertyAsk, sitesOf, WEB_PROPERTIES, type WebPropertyAsk } from "../../shared/intake/webPropertyChange";
+import { holdsHost, hostsSentence, pagesHostsOf, partsFor, readWebPropertyAsk, sitesOf, WEB_PROPERTIES, type WebPropertyAsk } from "../../shared/intake/webPropertyChange";
 import { loadRegistry, recordRepoFacts, registryEntryFor } from "./webPropertyRegistry";
 import { outboundFilesFor } from "./workCardFiles";
 import { recordDnsWaits } from "./dnsWaits";
@@ -1196,6 +1196,7 @@ export async function parkPhase(
     card: { id: card.id, title: card.title, requested_by: card.requested_by_email ?? null, created_at: card.created_at ?? null },
     target_repo: row.target_repo,
     property_host: row.property_host,
+    property_conflict: phase === "PLAN" ? (readWebPropertyAsk(card.request_json)?.property_conflict ?? null) : null,
     github_repo: entry?.githubRepo ?? null,
     // 13 Nov 2026: a repo the door registered for something new — the Mac may create it (public, seq23) and its free Pages project.
     ...(readWebPropertyAsk(card.request_json)?.new_repo === true ? { new_repo: true } : {}),
@@ -2044,7 +2045,7 @@ async function addReposToJob(env: Env, card: WebPropertyChangeCard, row: WebProp
   if (!ask || row.target_repo === UNRESOLVED_REPO) return;
   const registry = await loadRegistry(env);
   const hosts = (row.property_host ?? "").split(",").map((h) => h.trim());
-  const now = registry.filter((p) => repoNames(row.target_repo).includes(p.repo) && (hosts.includes(p.host) || !row.property_host));
+  const now = registry.filter((p) => repoNames(row.target_repo).includes(p.repo) && (hosts.some((h) => holdsHost(p, h)) || !row.property_host));
   const parts = partsFor([...now, ...registry.filter((p) => repos.includes(p.repo))], ask.ask, registry);
   if (parts.length < 2) return;
   await openWebPropertyChange(env, { cardId: card.id, ask: { ...ask, target_repo: parts.map((p) => p.repo).join(" + "), property_host: parts.map((p) => p.property_host).join(", "), site: parts.map((p) => p.site).join(", "), property_unresolved: false, parts }, firmScope: card.firm_scope, assumedFrom: row.property_assumed_from });

@@ -1,7 +1,7 @@
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { PARTNER_WORDS_ON_CARD, statedCut } from "./partnerWords";
 import { parsePartnerMessageAsk, partnerMessageTitle, toldNames } from "../../shared/intake/partnerMessage";
-import { addresseeIn, isWebPropertyChange, OS_PROPERTY, OS_REPO, parseWebPropertyAsk, partsFromHosts, registrationsIn, sitesChosen, sitesListFor } from "../../shared/intake/webPropertyChange";
+import { addresseeIn, holdsHost, isWebPropertyChange, OS_PROPERTY, OS_REPO, parseWebPropertyAsk, partsFromHosts, registrationsIn, sitesChosen, sitesListFor } from "../../shared/intake/webPropertyChange";
 import { loadRegistry, registerFromEmail, registerNewRepo, registryEntryFor } from "./webPropertyRegistry";
 import { defaultReadReplyIntent, readReplyIntent, type ReplyIntent, type ReplyIntentReader, type SiteChoice } from "./replyIntent";
 import { GAVE_EMAIL_TO } from "./partnerUnderstood";
@@ -1343,7 +1343,7 @@ export async function openAssignmentCard(
         .bind(input.partnerAddress.toLowerCase(), new Date(Date.now() - 7 * 24 * 3600_000).toISOString())
         .first<{ property_host: string; target_repo: string; id: string; created_at: string }>();
       if (recent) {
-        const prop = registry.find((p) => p.host === recent.property_host);
+        const prop = registry.find((p) => recent.property_host !== null && holdsHost(p, recent.property_host));
         web.property_host = recent.property_host;
         web.target_repo = recent.target_repo;
         web.site = prop?.site ?? null;
