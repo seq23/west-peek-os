@@ -8,7 +8,7 @@ import { handleRequest } from "../src/worker/index";
 import { openAssignmentCard } from "../src/worker/services/dealIntake";
 import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
 import { sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
-import { keywordIntent, readReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
+import { keywordIntent, parseReplyIntent, readReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
 import { opensWithApproval } from "../src/shared/work/approvalReply";
 import type { QuestionAnswerer } from "../src/worker/services/questionRouting";
 import { claimRun, parkRun, progressRun, reapSeatRuns, readRun, reportRun, JOB_SILENCE_MS, MAX_JOB_NAPS, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
@@ -119,6 +119,12 @@ const fakeIntentReader: ReplyIntentReader = async (_env, input) => {
   // A model carries his whole words as the change (replyIntent.ts#fromReader), never the cut the word lists make.
   if (words) return { ...words, changes: words.changes === null ? null : t, source: "MODEL" as const, reason: "fake reader" };
   const base = { reading: { kind: "ANSWERS" as const, text: t }, approves: opensWithApproval(t), aiRunId: null, source: "MODEL" as const, reason: "fake reader" };
+  if (t === "Please add a page index, but send the current preview as soon as it is ready.") {
+    return { ...parseReplyIntent(JSON.stringify({
+      could_read: true, intent: "CONTINUE", approval: "NONE", door: "BUILD", seat: null, buildIn: "EXISTING",
+      changes: "add a page index", previewBeforeRebuild: true, question: null, reason: "send the current preview first",
+    }), t), aiRunId: null };
+  }
   if (/let'?s not|think it over|hold on|hold off|\bstop\b|\bwait\b/i.test(t)) return { ...base, reading: { kind: "REFUSED" as const, text: t }, approves: false, kind: "STOP", changes: null, question: null };
   // The live reader's 18 Nov shape: CONTINUE, the changes, and the question beside them (wc_c548d043).
   if (/point that domain/i.test(t)) return { ...base, kind: "CONTINUE", changes: t, question: "What is needed on your side to point westpeekproductions.com at the new site?" };
@@ -1890,6 +1896,40 @@ describe("a reply while a job is on the Mac is built in, never sent past (27 Nov
     expect((await tickFor(p.id)).outcome).toBe("BLOCKED");
     expect(await previews(p.id)).toBe(before + 1);
     expect(String((await card(p.id)).block_needed)).toMatch(/network list/);
+  });
+});
+
+describe("a partner asks to see the current build before the next change", () => {
+  it("sends the finished preview and queues the kept change without a reply", async () => {
+    const p = await planned(SCOOTER, "Walker", "Fixture early preview", { document: "# Plan", decided: [], asks: [], publish_ready: true, placeholders: [] });
+    const build = (await liveJobFor(p.id))!;
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-test-jobs', claimed_at = ?2, attempt_count = 1 WHERE id = ?1").bind(build.id, new Date().toISOString()).run();
+    const words = "Please add a page index, but send the current preview as soon as it is ready.";
+    await replyFrom(SCOOTER, words, await p.token());
+    await tickFor(p.id);
+    const before = sent.length;
+    const preview = "https://deadbeef-fixture.preview.workers.dev";
+    const report = { phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "preview is ready", met: true }] }], pr_url: "https://github.com/example/example/pull/1", pr_number: 1, changed: true, head_sha: "fixture-green", check_state: "GREEN", preview_url: preview };
+    expect((await reportRun(env, { runId: build.id, deviceId: "mac-test-jobs", outputText: JSON.stringify(report) })).accepted).toBe(true);
+    await tickFor(p.id);
+
+    const previews = sent.slice(before).filter((mail) => mail.text.includes(preview));
+    expect(previews).toHaveLength(1);
+    expect(previews[0]!.text).toMatch(/added change is next/i);
+    expect(previews[0]!.text).not.toMatch(/ACTION REQUIRED|reply "approved"/i);
+    const queued = await liveJobFor(p.id);
+    expect(queued?.status).toBe("QUEUED");
+    expect(JSON.parse(queued!.job_json!)).toMatchObject({ phase: "BUILD", rebuild: { changes: words } });
+
+    const notice = await env.WP_OS_DB.prepare("SELECT message_id FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND sent = 1").bind(p.id).first<{ message_id: string }>();
+    expect(notice?.message_id).toBeTruthy();
+    await macReports(p.id, { ...report, head_sha: "fixture-rebuilt", preview_url: "https://cafefeed-fixture.preview.workers.dev" });
+    expect((await tickFor(p.id)).outcome).toBe("BLOCKED");
+    await replyFrom(SCOOTER, "approved", notice!.message_id);
+    expect((await tickFor(p.id)).outcome).toBe("BLOCKED");
+    expect((await readWebPropertyChange(env, p.id))?.land_approved_at).toBeNull();
+    const reply = await env.WP_OS_DB.prepare("SELECT response FROM work_card_note WHERE work_card_id = ?1 AND body LIKE '%approved' ORDER BY created_at DESC LIMIT 1").bind(p.id).first<{ response: string }>();
+    expect(reply?.response).toContain("this answered the earlier preview");
   });
 });
 
