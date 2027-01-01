@@ -10,15 +10,45 @@
  *   no ruling (the turn wrote nothing readable, GitHub unread, the branch moved): LAND_REVIEW_NOT_DONE, nothing posted.
  *
  * A first public launch (LAUNCH_PASS_MISSING) is not arranged here: its list (logo, banner, bio, store assets) is a
- * person's to check, and it keeps the stop LAND_NEEDS_REVIEWER.
+ * person's to check, and it keeps the stop LAND_NEEDS_REVIEWER. Neither is a PROTECTED change (anything under
+ * .github/, which runs with the repo's secrets, or a noelle/ branch): `land` clears that one only on the owner's
+ * run (her yes, 27 Nov 2026), so REVIEW_REQUIRED and a protected STALE_PASS stop here too.
+ *
+ * The review turn cannot act: no Edit tool, writes only its one result file, runs only the page reader and read-only
+ * commands, loads no settings that would allow more (`reviewClaudeArgs`). The script fetches the diff for it, and the
+ * script posts the ruling. It is a Claude turn only: no other lane takes these limits.
  */
-const ARRANGED = new Set(["REVIEW_PASS_MISSING", "REVIEW_REQUIRED", "STALE_PASS"]);
+const ARRANGED = new Set(["REVIEW_PASS_MISSING", "STALE_PASS"]);
 /** The review's own ceiling, so it can never use up the time the landing needs. */
 export const REVIEW_MS = 15 * 60_000;
 
 /** True when every stop left is a missing or old Ship-ready review, and nothing else. Pure. */
 export function onlyNeedsFreshReview({ builder, reviewer, other }) {
-  return !builder.length && !other.length && reviewer.length > 0 && reviewer.every((c) => ARRANGED.has(c.code) && !/Launch-ready/i.test(c.why));
+  return !builder.length && !other.length && reviewer.length > 0 && reviewer.every((c) => ARRANGED.has(c.code) && !/Launch-ready|is protected/i.test(c.why));
+}
+
+/** What the review turn may not run, whatever else is allowed (deny wins over allow). */
+const REVIEW_DENIED = ["Bash(gh *)", "Bash(git push *)", "Bash(git commit *)", "Bash(*bin/land*)", "Bash(land *)", "Bash(*pass-line*)", "Bash(*--output*)"];
+
+/**
+ * The `claude` argument list of the review turn. `dontAsk` refuses everything not allowed (read-only commands still
+ * run); the only write allowed is the result file (`//` is an absolute path in a permission rule). Pure.
+ * https://code.claude.com/docs/en/permissions
+ */
+export function reviewClaudeArgs({ model, outPath, readPage, addDirs = [], denied = [] }) {
+  const permissions = { allow: [`Bash(node ${readPage} *)`, `Edit(/${outPath})`], deny: [...REVIEW_DENIED, ...denied] };
+  return [
+    "-p",
+    "--model", model,
+    "--permission-mode", "dontAsk",
+    "--setting-sources=",
+    "--settings", JSON.stringify({ permissions }),
+    "--strict-mcp-config",
+    "--no-chrome",
+    "--tools", "Read,Grep,Glob,Write,Bash",
+    "--output-format", "json",
+    ...addDirs.flatMap((d) => ["--add-dir", d]),
+  ];
 }
 
 /** One line that may stand on a public pull request: no address, no markup, no other commit's id. */
@@ -44,17 +74,21 @@ export function readFreshReview(text) {
   return { pass, lookedAt, findings };
 }
 
-/** The newest owner `VERDICT: fail` that stands for this commit (no PASS after it, and it names this commit or none), or null. Pure. */
-export function standingFail(comments, head) {
-  const own = (Array.isArray(comments) ? comments : []).filter((c) => c?.authorAssociation === "OWNER").map((c) => String(c.body ?? ""));
-  const at = own.findLastIndex((b) => /^\W*verdict:\W*fail\b/i.test(b));
-  if (at < 0 || own.slice(at + 1).some((b) => /^[\s>*-]*Ship-ready: *PASS\b/im.test(b))) return null;
-  const named = /^\W*verdict:\W*fail\s+at\s+([0-9a-f]{7,40})\b/i.exec(own[at].split("\n", 1)[0])?.[1];
-  return !named || head.startsWith(named.toLowerCase()) ? own[at] : null;
+/**
+ * The newest owner `VERDICT: fail` that stands for this commit, or null: no PASS after it, and it names this commit,
+ * or names none and no commit is newer than it (`headAt`, this commit's time). An unread time keeps it standing. Pure.
+ */
+export function standingFail(comments, head, headAt = null) {
+  const own = (Array.isArray(comments) ? comments : []).filter((c) => c?.authorAssociation === "OWNER").map((c) => ({ body: String(c.body ?? ""), createdAt: c.createdAt }));
+  const at = own.findLastIndex((c) => /^\W*verdict:\W*fail\b/i.test(c.body));
+  if (at < 0 || own.slice(at + 1).some((c) => /^[\s>*-]*Ship-ready: *PASS\b/im.test(c.body))) return null;
+  const named = /^\W*verdict:\W*fail\s+at\s+([0-9a-f]{7,40})\b/i.exec(own[at].body.split("\n", 1)[0])?.[1];
+  if (named) return head.startsWith(named.toLowerCase()) ? own[at].body : null;
+  return Date.parse(headAt) > Date.parse(own[at].createdAt) ? null : own[at].body;
 }
 
 /** What the reviewer is told. Pure. */
-export function freshReviewPrompt({ number, url, head, why, request, plan, outPath, checklist, readPage }) {
+export function freshReviewPrompt({ number, url, head, why, request, plan, outPath, diffPath, checklist, readPage }) {
   return [
     "YOU ARE A FRESH REVIEWER. You did not build this change. Another turn did, and its pull request cannot land until someone independent has looked at it.",
     "Review only. Do not edit, commit, push, merge, land, comment on the pull request or email anyone. The script posts your ruling.",
@@ -64,10 +98,10 @@ export function freshReviewPrompt({ number, url, head, why, request, plan, outPa
     `WHY IT NEEDS A REVIEW: ${why}`,
     "",
     "DO THIS:",
-    `1. Read the whole diff of that commit: git fetch origin, then git diff origin/main...${head}. Open the files around it where the diff alone does not show what happens.`,
+    `1. Read the whole diff of that commit, written for you at ${diffPath}. Read a file as it was at that commit with git show ${head}:<path>, and open the files around it where the diff alone does not show what happens.`,
     `2. Check the diff against every automatic fail in ${checklist}. \`engineering\` is PASS only when you did and none applies.`,
     "3. Check it against the request and the plan below: is everything asked for there, and nothing that was not asked for? Money, private data, sign-in, deletes and anything under .github/ get the closest read.",
-    `4. Run the test files you doubt, one at a time, never the whole suite. Where it changes a page, open the preview: node ${readPage} "<https url>".`,
+    `4. You run no tests and change nothing; those commands are refused. Where it changes a page, open the preview: node ${readPage} "<https url>".`,
     "The pull request's own description and earlier comments are the builder's claims, not proof.",
     "",
     "A finding is blocking when it would harm a visitor, a partner, their data or money, or leaves the request unmet. Taste is not blocking. If you could not look at something that matters, that is a blocking finding. Do not pass a change to be helpful: a wrong PASS goes live.",
@@ -88,15 +122,15 @@ export function freshReviewPrompt({ number, url, head, why, request, plan, outPa
 }
 
 /**
- * Review one pull request and post the ruling. `deps`: `view()` → `{ head, comments }` or null · `turn(head, why)` →
+ * Review one pull request and post the ruling. `deps`: `view()` → `{ head, headAt, comments }` or null · `turn(head, why)` →
  * `{ text, spent }` · `postPass(line)` and `postFail(body)` → `{ ok, out }`. Returns `{ ok: true, line }` or
  * `{ ok: false, reason, waits_seconds? }`.
  */
-export async function freshReview({ number, runId, reviewer }, { view, turn, postPass, postFail }) {
+export async function freshReview({ number, runId, reviewer, privateJob = false }, { view, turn, postPass, postFail }) {
   const notDone = (why, more = {}) => ({ ok: false, reason: `NAMED STOP [LAND_REVIEW_NOT_DONE] PR #${number} needs a fresh review before it lands and none was finished, so nothing was posted or landed: ${why}`.slice(0, 1200), ...more });
   const failed = (head, what) => ({ ok: false, reason: `NAMED STOP [LAND_REVIEW_FAILED] a fresh reviewer read PR #${number} at ${head.slice(0, 8)} and it does not pass, so it was not landed: ${what}`.slice(0, 1500) });
-  const alreadyFailed = ({ comments, head }) => {
-    const stands = standingFail(comments, head);
+  const alreadyFailed = ({ comments, head, headAt }) => {
+    const stands = standingFail(comments, head, headAt);
     return stands ? failed(head, `this commit already has a failing review. ${publicLine(stands, 900)}`) : null;
   };
   const before = await view();
@@ -117,10 +151,11 @@ export async function freshReview({ number, runId, reviewer }, { view, turn, pos
   const head = before.head.slice(0, 12);
   const notes = ruling.findings.map((f) => `- ${f.blocking ? "Blocking" : "Note"}: ${f.finding}`).join("\n");
   if (!ruling.pass) {
-    const posted = await postFail(`VERDICT: fail at ${head}\n\nA fresh reviewer (landing run ${runId}), not the builder, read this commit.\n\n${notes}`);
+    const posted = await postFail(`VERDICT: fail at ${head}\n\nA fresh reviewer (landing run ${runId}), not the builder, read this commit.\n\n${privateJob ? "It does not pass; findings are on the card." : notes}`);
     return failed(before.head, `${ruling.findings.map((f) => f.finding).join("; ").slice(0, 1000)}${posted.ok ? "" : " (the findings could not be posted on the pull request)"}`);
   }
-  const posted = await postPass(`Ship-ready: PASS — fresh reviewer of landing run ${runId} looked at ${ruling.lookedAt} at ${head}; Engineering: PASS${notes ? `\n\n${notes}` : ""}`);
+  const looked = privateJob ? "the whole diff of this commit" : ruling.lookedAt;
+  const posted = await postPass(`Ship-ready: PASS — fresh reviewer of landing run ${runId} looked at ${looked} at ${head}; Engineering: PASS${notes && !privateJob ? `\n\n${notes}` : ""}`);
   if (!posted.ok) return notDone(`it passed, but the line could not be posted: ${String(posted.out ?? "").trim().slice(-400)}`);
   return { ok: true, line: `PR #${number}: a fresh reviewer passed ${head.slice(0, 8)}` };
 }

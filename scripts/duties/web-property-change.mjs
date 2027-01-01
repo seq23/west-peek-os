@@ -77,7 +77,7 @@ import { routeFor, runInOrder } from "../lib/model-roles.mjs";
 import { runAgyWorker } from "../chiefs/agy-lane.mjs";
 import { HELPER_DENY } from "../chiefs/helper.mjs";
 import { withSelfReviewFixed, writeSelfReview } from "../lib/pr-self-review.mjs";
-import { REVIEW_MS, freshReview, freshReviewPrompt, onlyNeedsFreshReview } from "../lib/pr-fresh-review.mjs";
+import { REVIEW_MS, freshReview, freshReviewPrompt, onlyNeedsFreshReview, reviewClaudeArgs } from "../lib/pr-fresh-review.mjs";
 import { landLinesNote, parseLandCheck, sortCodes, writeLandLines } from "../lib/pr-land-lines.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -779,8 +779,10 @@ export async function runModel(opts, deps = {}) {
     // Her backup switch, stamped on the job by the Worker at the claim (10 Dec 2026); absent → off.
     backupOn: opts.job?.backup_lanes_on === true,
   });
-  const note = opts.jobDir ? path.join(opts.jobDir, `codex-did-${opts.phase ?? "turn"}.txt`) : null;
+  const note = opts.jobDir && !opts.claudeOnly ? path.join(opts.jobDir, `codex-did-${opts.phase ?? "turn"}.txt`) : null;
   const checking = Boolean(note && existsSync(note));
+  // A turn that must be held to its own tool list (the landing's review): Claude only, and no other lane takes the list.
+  if (opts.claudeOnly) route = { ...route, order: ["claude"], held: false, why: `${route.why}. This turn runs on Claude only, held to its own tool list` };
   if (checking) {
     route = { ...route, order: ["claude"], held: false, why: `${route.why}. Codex did this turn earlier, so Claude checks it now` };
     opts = { ...opts, prompt: `${opts.prompt}${CLAUDE_CHECK_NOTE}` };
@@ -1312,9 +1314,9 @@ function finishIfCodex(claude, { phase, resultPath, worktree, branch, jobDir, pr
 }
 
 /** Run `claude -p` in the worktree with the prompt, killable by the job's signal. */
-function spawnClaude({ prompt, model, cwd, addDirs, signal, onLine }) {
+function spawnClaude({ prompt, model, cwd, addDirs, signal, onLine, claudeArgs }) {
   return new Promise((resolve) => {
-    const args = [
+    const args = claudeArgs?.(model) ?? [
       "-p",
       "--model", model,
       "--permission-mode", "acceptEdits",
@@ -2062,22 +2064,30 @@ async function reviewForLanding({ job, names, jobDir, packageDir, ctx, progress,
     }
   };
   const signal = AbortSignal.any([...(ctx.signal ? [ctx.signal] : []), AbortSignal.timeout(REVIEW_MS)]);
-  return freshReview({ number, runId: ctx.land?.run_id ?? path.basename(jobDir), reviewer }, {
+  return freshReview({ number, runId: ctx.land?.run_id ?? path.basename(jobDir), reviewer, privateJob: job.private_model_only === true }, {
     view: async () => {
       try {
-        const j = JSON.parse((await sh("gh", ["pr", "view", url, "--json", "headRefOid,comments"], opts)).stdout);
-        return { head: String(j.headRefOid ?? ""), comments: j.comments };
+        const j = JSON.parse((await sh("gh", ["pr", "view", url, "--json", "headRefOid,comments,commits"], opts)).stdout);
+        const head = String(j.headRefOid ?? "");
+        return { head, headAt: (j.commits ?? []).find((c) => c?.oid === head)?.committedDate ?? null, comments: j.comments };
       } catch {
         return null;
       }
     },
     turn: async (head, why) => {
       const outPath = path.join(jobDir, `result-LAND-review-${number}.json`);
-      rmSync(outPath, { force: true });
+      const diffPath = path.join(jobDir, `diff-LAND-review-${number}.patch`);
+      for (const f of [outPath, diffPath]) rmSync(f, { force: true });
+      // The turn fetches and writes nothing: the script reads the exact commit's diff for it.
+      const fetched = await tried("git", ["fetch", "--quiet", "origin"]);
+      const diffed = fetched.ok ? await tried("git", ["diff", "--no-color", "--no-ext-diff", `--output=${diffPath}`, `origin/main...${head}`]) : fetched;
+      if (!diffed.ok) return { text: null, spent: { reason: `the diff of that commit could not be read: ${diffed.out.trim().slice(-300)}` } };
       const skills = path.join(REPO_ROOT, ".claude", "skills", "ship-ready");
-      const prompt = freshReviewPrompt({ number, url, head, why, request: job.request ?? job.ask, plan: job.plan?.text, outPath, checklist: path.join(skills, "engineering.md"), readPage: READ_PAGE });
+      const prompt = freshReviewPrompt({ number, url, head, why, request: job.request ?? job.ask, plan: job.plan?.text, outPath, diffPath, checklist: path.join(skills, "engineering.md"), readPage: READ_PAGE });
       writeFileSync(path.join(jobDir, `prompt-LAND-review-${number}.md`), prompt);
-      const r = await runReview({ job, prompt, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir, skills].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal, onLine: progress });
+      const addDirs = [jobDir, packageDir, skills].filter(existsSync);
+      const claudeArgs = (model) => reviewClaudeArgs({ model, outPath, readPage: READ_PAGE, addDirs, denied: MODEL_DENIED_TOOLS });
+      const r = await runReview({ job, prompt, model: job.model, cwd: names.worktree, addDirs, jobDir, materialDirs: [jobDir, packageDir], signal, onLine: progress, claudeOnly: true, claudeArgs });
       writeFileSync(path.join(jobDir, `claude-LAND-review-${number}.out`), `${r.out}\n--- stderr ---\n${r.err}`);
       const text = r.code === 0 && !signal.aborted && existsSync(outPath) ? readFileSync(outPath, "utf8") : null;
       return { text, spent: spentReport("LAND", r, text) };
