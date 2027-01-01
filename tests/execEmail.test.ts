@@ -165,6 +165,14 @@ describe("every email kind renders to the busy-executive format", () => {
     expect(boldNumbers("changed on November 6, 2026, 4 lines")).toBe("changed on November 6, 2026, **4** lines");
   });
 
+  it("keeps web URLs intact while bolding figures in the surrounding text", () => {
+    const link = "https://example.test/album?dl=0&width=640";
+    const line = `Download 3 photos at ${link} or view 2 thumbnails.`;
+    expect(boldNumbers(line)).toBe(`Download **3** photos at ${link} or view **2** thumbnails.`);
+    const rendered = renderExecEmail({ employee: "Porter", what: "Photo album", tldr: line, sections: [] });
+    expect(rendered.html).toContain('href="https://example.test/album?dl=0&amp;width=640"');
+  });
+
   it("breaks a wall of prose in the details by construction", () => {
     const r = renderExecEmail({ employee: "Wren", what: "x", tldr: "t", sections: [{ label: "A", bullets: ["x"] }, { label: "B", bullets: ["y"] }], details: Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join("\n") });
     expect(lintExecEmail(r.subject, r.text, "Wren")).toEqual([]);

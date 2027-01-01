@@ -1,7 +1,7 @@
 import type { Env } from "../env";
 import { OPERATIONS_ENABLED } from "../services/chiefControls";
 import { kickGithubRunner, macIsAway, ringForSession } from "../services/runnerKick";
-import { LOCAL_JOB_QUEUE_SECONDS, laneCondition, readPartnerSessionReport, type LocalJobLane } from "../../shared/work/localJobs";
+import { LOCAL_JOB_QUEUE_SECONDS, laneCondition, readPartnerSessionReport, type ClaimLane } from "../../shared/work/localJobs";
 import chiefRunnerFailures from "../../shared/ai/chiefRunnerFailures.json";
 import { workSweepDueNow } from "../services/sweepNow";
 import { scrubInputs } from "./scrub";
@@ -686,7 +686,7 @@ export async function claimRun(
    */
   canSearch = false,
   /** 14 Dec 2026: which machine is asking (`laneCondition`). Absent: an older claimer, no lane filter. */
-  lane: LocalJobLane | null = null,
+  lane: ClaimLane | null = null,
 ): Promise<SeatRunRow | null> {
   /*
    * ONLY THE SEATS THIS MACHINE CAN ACTUALLY SERVE. A laptop with Claude Code installed and Codex

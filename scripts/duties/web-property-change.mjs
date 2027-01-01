@@ -460,6 +460,7 @@ export function renderContext(job, paths) {
     `CARD: ${job.card?.id} — ${job.card?.title}`,
     `ASKED BY: ${job.card?.requested_by ?? "a Managing Partner"}`,
     `PROPERTY: ${job.property_host ?? "(see ask)"}`,
+    ...(job.property_conflict ? [`PROPERTY_CHECK: at the door, ${job.property_conflict} Settle which address the request means from the whole request and the repo's own config, and say it in the plan.`] : []),
     // 23 Sep 2026: the folders this job may change. One site or several in the same repo, and
     // nothing else: a community redesign never touches sites/ventures.
     `SITES: ${sitesLine(job.sites)}`,
@@ -3340,6 +3341,10 @@ function selfTest() {
       return [
         ["SITES: one site -> only that folder, and ventures is not in a community job's scope", () => /SITES: sites\/community — change files ONLY under these folders/.test(ctx("joinwestpeek.com", ["sites/community"])) && !ctx("joinwestpeek.com", ["sites/community"]).includes("sites/ventures")],
         ["SITES: several sites in one repo -> one job over every folder", () => ctx("westpeekproductions.com, joinwestpeek.com", ["sites/productions", "sites/community"]).includes("SITES: sites/productions, sites/community — change files ONLY")],
+        ["PROPERTY_CHECK: an address no site holds is put to the plan, and nothing is said without one", () => {
+          const job = { phase: "PLAN", card: { id: "wc", title: "t" }, property_host: "app.example-old.test", sites: ["."], target_repo: "sample-app", request: "r", drive: {}, rules: {} };
+          return /PROPERTY_CHECK: .*app\.example-new\.test/.test(renderContext({ ...job, property_conflict: "The registered address (app.example-old.test) was used; the words also named app.example-new.test." }, paths)) && !renderContext(job, paths).includes("PROPERTY_CHECK");
+        }],
         ["SITES: none known -> BLOCK and ask which site", () => /SITES: \(unresolved .*BLOCK and ask which site/.test(ctx(null, []))],
       ];
     })(),
