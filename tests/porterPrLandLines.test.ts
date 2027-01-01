@@ -201,7 +201,8 @@ describe("a missing fresh review is arranged, and only an honest PASS lands", ()
 
   it("a held turn never moves to another lane: with Claude out of room it waits", async () => {
     let other = 0;
-    const r = await runModel({ job: {}, phase: "REVIEW", prompt: "read the diff", claudeOnly: true }, {
+    // With her backup switch on Codex stands next in the row, so only the hold keeps this turn off it.
+    const r = await runModel({ job: { backup_lanes_on: true }, phase: "REVIEW", prompt: "read the diff", claudeOnly: true }, {
       runBrain: async () => ({ code: 1, out: "", err: "You've hit your session limit · resets 3pm" }),
       runWorker: async () => ((other += 1), { code: 0, out: "{}", err: "" }),
       brainSpent: () => "spent",
@@ -363,6 +364,13 @@ describe("the landing's review through the real programs' doors", () => {
     expect(r.out.reason).toContain("sample fund figure");
     expect(r.commented).toContain("It does not pass; findings are on the card.");
     expect(r.commented).not.toContain("fund figure");
+  }, 30_000);
+
+  it("a private job's pass carries none of the reviewer's notes onto the public pull request", async () => {
+    const r = await land({ verdict: "PASS", engineering: "PASS", looked_at: "the sample fund page and its test", findings: [{ finding: "The sample fund figure is rounded", blocking: false }] }, 0, { job: { private_model_only: true } });
+    expect(r.out.ok, r.out.reason).toBe(true);
+    expect(r.passed).toContain("looked at the whole diff of this commit");
+    expect(r.passed).not.toContain("fund");
   }, 30_000);
 
   it("findings go on the pull request as a fail, and pass-line is never called", async () => {
