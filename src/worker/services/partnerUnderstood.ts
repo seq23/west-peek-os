@@ -1845,12 +1845,37 @@ export const ASK_MARKS_OUTPUT = structuredOutput(
   }),
 );
 
-function markPrompt(asks: AskRow[], detail: string): string {
+/**
+ * HIS EMAILS ON THIS CARD, WORD FOR WORD, for the marking read (1 Jan 2027). The numbered asks are one reader's copy of
+ * what he wrote: marking from them alone could call an ask done and drop the "unless legal says no" he attached to it.
+ * No cap and no catch: a failed read must not pass as "he wrote nothing more".
+ */
+async function hisEmails(env: Env, cardId: string): Promise<string[]> {
+  const rows = (
+    await env.WP_OS_DB.prepare(
+      `SELECT json_extract(u.brief_json, '$.words') AS words FROM partner_understood u JOIN inbound_message m ON m.id = u.inbound_message_id
+        WHERE u.work_card_id = ?1 AND u.brief_json IS NOT NULL AND json_extract(u.brief_json, '$.door') IS NULL ORDER BY m.received_at`,
+    )
+      .bind(cardId)
+      .all<{ words: string | null }>()
+  ).results ?? [];
+  return rows.map((r) => r.words ?? "").filter((w) => w.trim());
+}
+
+function markPrompt(asks: AskRow[], detail: string, emails: string[]): string {
   return [
     "A Managing Partner asked for the numbered things below. The work is finished; its report follows.",
     "For EACH number, say what happened, judged only from the report: DONE, IN_PROGRESS or NOT_DONE, and why (under 25 words, concrete). Every number.",
+    ...(emails.length
+      ? [
+          "The numbers only number what he asked; his emails below, word for word, are what he asked, and his words win.",
+          'Say DONE only when the report shows it was done with every condition, limit, exception, link and further request his words attach to it (an "unless …" or "only if …" counts). When the report does not show one of these was honoured, do not say DONE: name it in why.',
+          "Anything he asked that no number holds counts against the nearest number.",
+        ]
+      : []),
     "",
     ...asks.map((a, i) => `${i + 1}. ${a.words}`),
+    ...emails.flatMap((w) => ["", "His email, word for word:", w]),
     "",
     "Report:",
     detail.slice(0, 15000),
@@ -1886,7 +1911,10 @@ export async function asksAtDone(
   let asks = await load();
   if (!asks.length) return { ok: true, section: null, counts: empty };
 
+  const emails = await hisEmails(env, card.id);
   for (const r of reportedAsks(detail)) {
+    // The runner's own "DONE" never saw to it that his conditions were met: with his words on file, the read decides.
+    if (r.status === "DONE" && emails.length) continue;
     const hit = asks.find((a) => !a.status && (norm(a.words) === norm(r.words) || norm(a.words).includes(norm(r.words)) || norm(r.words).includes(norm(a.words))));
     if (hit) {
       await mark(env, hit.id, r.status, r.why);
@@ -1897,7 +1925,7 @@ export async function asksAtDone(
   let open = asks.filter((a) => !a.status);
   let seatDown: string | null = null;
   if (open.length) {
-    const out = await read(env, { prompt: markPrompt(open, detail), firmScope: card.firm_scope, employeeId: card.owner_id, purpose: "marking each of a partner's asks before the final reply", output: ASK_MARKS_OUTPUT, confidential: await privateCard(env, card.id) });
+    const out = await read(env, { prompt: markPrompt(open, detail, emails), firmScope: card.firm_scope, employeeId: card.owner_id, purpose: "marking each of a partner's asks before the final reply", output: ASK_MARKS_OUTPUT, confidential: await privateCard(env, card.id) });
     if (!out.ok) seatDown = out.detail || "no seat answered";
     if (out.ok) {
       for (const m of readStructured(ASK_MARKS_OUTPUT, out.text)?.marks ?? []) {
