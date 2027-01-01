@@ -334,7 +334,7 @@ export interface InboundOptions {
 
 /** What a non-card handler in the door did with a message. */
 export interface DoorHandled {
-  by: "operating_control" | "chief_reminders" | "operations_paused" | "tlc_draft_reply" | "tlc_brand_reply" | "tlc_brand_reply_approval" | "tlc_send_pause" | "packet_decision" | "clarification" | "firm_self_test" | "firm_machine_mail" | "deck_start" | "unparseable" | "chief_sender" | "chief_thread" | "copied_reply";
+  by: "operating_control" | "chief_reminders" | "operations_paused" | "tlc_draft_reply" | "tlc_brand_reply" | "tlc_brand_reply_approval" | "tlc_send_pause" | "packet_decision" | "clarification" | "firm_self_test" | "firm_machine_mail" | "deck_start" | "unparseable" | "chief_sender" | "chief_thread" | "copied_reply" | "copied_note";
   ref: string | null;
   detail: string;
 }
