@@ -531,6 +531,47 @@ function vaultSet(name, value) {
   });
 }
 
+/** Run a claimed job and tell the Worker how it ended. */
+async function runAndReport(run) {
+  console.log(LANE === "github" ? `claimed ${run.id}` : `claimed ${run.id}: ${run.purpose}`);
+  const result = await runJob(run);
+  const reported = await call("/api/subscription-seats/report", {
+    device_id: DEVICE_ID,
+    run_id: run.id,
+    ...(result.ok ? { output_text: result.output } : { error: run.job?.card_kind === "PARTNER_SESSION" ? result.category : result.error }),
+  });
+  console.log(LANE === "github"
+    ? `reported ${run.id}: ${result.ok ? "ok" : `FAILED ${stopCodeOf(result.error)}`} (${reported.status})`
+    : `reported ${run.id}: ${result.ok ? "ok" : `FAILED — ${result.error}`} (${reported.status} ${reported.body?.detail ?? ""})`);
+}
+
+/**
+ * A LANDING RUNS BESIDE A CHIEF'S SESSION (31 Dec 2026). This lane runs one job at a time, so a session waiting for a
+ * pull request to merge held the slot that pull request's own queued LAND needed, and neither moved until the session
+ * ended. While a session runs, this lane also asks for a queued LAND (`mac-land`: nothing else is ever handed out on
+ * it), one at a time. It returns only when both are done, so new code and packages are still picked up only when idle.
+ */
+async function withLandsBeside(session) {
+  let over = false;
+  const ended = session.then(() => {}, () => {}).then(() => { over = true; });
+  while (!over) {
+    try {
+      const claimed = readLidState().away ? null
+        : await call("/api/subscription-seats/claim", { device_id: DEVICE_ID, seats: [SEAT], kinds: [RUN_KIND], lane: "mac-land" });
+      if (claimed?.body?.run) {
+        console.log(`landing beside a session: ${claimed.body.run.id}`);
+        await runAndReport(claimed.body.run);
+      }
+    } catch (err) {
+      console.error(`a landing beside the session failed: ${jobLogText(LANE, err instanceof Error ? err.message : String(err))}`);
+    }
+    let timer;
+    await Promise.race([ended, new Promise((r) => { timer = setTimeout(r, HEARTBEAT_INTERVAL_S * 1000); })]);
+    clearTimeout(timer);
+  }
+  await session; // a session that could not be reported still fails the cycle, as before
+}
+
 async function cycle() {
   // THE LID FIRST, before any word to the Worker: a closed lid takes nothing and says nothing.
   const lid = readLidState();
@@ -558,16 +599,9 @@ async function cycle() {
     await call("/api/subscription-seats/report", { device_id: DEVICE_ID, run_id: run.id, error: `this claimer runs ${RUN_KIND} only and was handed ${run.run_kind}` });
     return { worked: true };
   }
-  console.log(LANE === "github" ? `claimed ${run.id}` : `claimed ${run.id}: ${run.purpose}`);
-  const result = await runJob(run);
-  const reported = await call("/api/subscription-seats/report", {
-    device_id: DEVICE_ID,
-    run_id: run.id,
-    ...(result.ok ? { output_text: result.output } : { error: run.job?.card_kind === "PARTNER_SESSION" ? result.category : result.error }),
-  });
-  console.log(LANE === "github"
-    ? `reported ${run.id}: ${result.ok ? "ok" : `FAILED ${stopCodeOf(result.error)}`} (${reported.status})`
-    : `reported ${run.id}: ${result.ok ? "ok" : `FAILED — ${result.error}`} (${reported.status} ${reported.body?.detail ?? ""})`);
+  // Only a chief's session can be waiting on another Mac job; every other job still has this Mac to itself.
+  if (LANE === "mac" && run.job?.card_kind === "PARTNER_SESSION") await withLandsBeside(runAndReport(run));
+  else await runAndReport(run);
   return { worked: true };
 }
 

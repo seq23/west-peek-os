@@ -66,6 +66,9 @@ export interface PhaseSpec {
 
 export type LocalJobLane = "github" | "mac";
 export const LOCAL_JOB_LANES: readonly LocalJobLane[] = ["github", "mac"];
+/** What a claimer may ask by. `mac-land`: the Mac is running a chief's session and has room for a queued LAND only. */
+export type ClaimLane = LocalJobLane | "mac-land";
+export const CLAIM_LANES = ["github", "mac", "mac-land"] as const satisfies readonly ClaimLane[];
 /** How long a GitHub job waits before the Mac may take it: six missed 5-minute GitHub ticks. */
 export const GITHUB_FALLBACK_SECONDS = 30 * 60;
 /** How long a Mac job that GitHub may back up waits for the Mac (asleep, off or busy) before the runner takes it. */
@@ -172,9 +175,10 @@ export function jobLane(kind: string | null | undefined, phase: string | null | 
  * The SQL condition a claimer's lane adds to the LOCAL_JOB claim, on `subscription_seat_run`. The lane is read per
  * kind AND phase (`jobLane`). GitHub: github jobs, and a mac kind with `githubAfterSeconds` once it has waited
  * that long (never a phase pinned to the Mac). Mac: mac jobs, and a github job once it has waited its fallback.
+ * Mac-land: a LAND the Mac may take, asked for while it runs a chief's session, and nothing else.
  * A claimer that names no lane (an older one) gets no condition. Kinds and phases come from this file only.
  */
-export function laneCondition(lane: LocalJobLane | null, nowIso: string, macAway = false): string {
+export function laneCondition(lane: ClaimLane | null, nowIso: string, macAway = false): string {
   if (!lane) return "";
   const pairs = (l: LocalJobLane) =>
     LOCAL_JOB_KINDS.flatMap((k) => ["", ...Object.keys(k.phases)].filter((p) => jobLane(k.kind, p) === l).map((p) => `'${`${k.kind}:${p}`.replace(/'/g, "")}'`)).join(", ") || "''";
@@ -182,6 +186,7 @@ export function laneCondition(lane: LocalJobLane | null, nowIso: string, macAway
   const job = "(json_extract(job_json, '$.card_kind') || ':' || COALESCE(json_extract(job_json, '$.phase'), ''))";
   const ago = (seconds: number) => new Date(Date.parse(nowIso) - seconds * 1000).toISOString();
   const since = ago(GITHUB_FALLBACK_SECONDS);
+  if (lane === "mac-land") return ` AND run_kind = 'LOCAL_JOB' AND ${job} IN (${pairs("mac")}) AND json_extract(job_json, '$.phase') = 'LAND'`;
   if (lane === "github") {
     // Only a phase that follows its kind's `mac` lane is backed up; a phase that names its own stays where it says.
     const backedUp = LOCAL_JOB_KINDS.filter((k) => k.githubAfterSeconds !== undefined).map((k) => {
@@ -217,6 +222,8 @@ export interface LocalJobPayload {
   card: { id: string; title: string; requested_by: string | null; created_at?: string | null };
   target_repo: string;
   property_host: string | null;
+  /** PLAN only: the email also named an address or property other than `property_host`; the plan settles which. */
+  property_conflict?: string | null;
   /** 0253: owner/name on GitHub, so the Mac can clone a checkout it does not have. */
   github_repo?: string | null;
   /** 13 Nov 2026: the door registered this repo for something new; the Mac creates it (public, seq23) and its free Pages project when missing. */
@@ -476,6 +483,8 @@ export interface LocalJobReport {
   filled_materials?: Array<{ item: string; from: string }>;
   /** 15 Nov 2026: placeholder text the built pages still show ("Photo to come"), read by the Mac from the page text. */
   visible_placeholders?: string[];
+  /** 31 Dec 2026, BUILD: `land --check` says the green PR waits on a fresh reviewer; put on the card, never a stop. */
+  review_needed?: string;
   /** 0237, PLAN: the DRIVE_MANIFEST paths the build will use; BUILD fetches them. */
   assets?: string[];
   /**
@@ -556,6 +565,7 @@ export function readLocalJobReport(text: string | null | undefined): { report: L
         }
       : {}),
     ...(Array.isArray(r.visible_placeholders) ? { visible_placeholders: strs(r.visible_placeholders).slice(0, 50) } : {}),
+    ...(str(r.review_needed) ? { review_needed: str(r.review_needed)!.slice(0, 1200) } : {}),
     ...(Array.isArray(r.assets) ? { assets: strs(r.assets) } : {}),
     ...(Array.isArray(r.carried_jobs) ? { carried_jobs: strs(r.carried_jobs).filter((id) => /^wc_[A-Za-z0-9-]+$/.test(id)).slice(0, 5) } : {}),
     /*
