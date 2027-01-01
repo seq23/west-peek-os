@@ -288,7 +288,7 @@ describe("a copied email lands nothing unless its sender was sent the preview", 
     ["forward", "Fwd: Porter: Preview ready", "approved\n\n---------- Forwarded message ---------\nFrom: Porter\nSubject: Porter: Preview ready\n\n> Reply approved to publish."],
     ["reply", "Re: Porter: Preview ready", "approved"],
     ["reply-all", "Re: Porter: Preview ready", "approved\n\nOn Thu, Porter wrote:\n> Reply approved to publish."],
-    ["forwarded notice", "Fwd: filed as a note — Porter: Preview ready", "approved\n\n---------- Forwarded message ---------\nSubject: filed as a note\n\n> It did not count as an approval."],
+    ["forwarded notice", "Fwd: filed as a note - Porter: Preview ready", "approved\n\n---------- Forwarded message ---------\nSubject: filed as a note\n\n> It did not count as an approval."],
   ];
   const landed = async () => ({
     card: (await cards()).find((c) => c.id === CARD),
