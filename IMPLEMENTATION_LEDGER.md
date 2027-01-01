@@ -3,6 +3,13 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A missing item is listed once (2027-01-01)
+
+- A build that copies a missing item back as "item — where" (the line the prompt showed it) is matched to the card's
+  own item, so the preview email asks for one file once. A filled-in claim naming the whole line counts for that item.
+  A list already stored with both wordings is shown once.
+- PROVEN with synthetic reports and local D1 in `tests/missingMaterials.test.ts`. UNPROVEN: a live build and its email.
+
 ## A landing gets the review it is missing, and does not wait behind a build (2027-01-01)
 
 - A landing that `land` stops only for a fresh review starts one (`scripts/lib/pr-fresh-review.mjs`): a model turn that
