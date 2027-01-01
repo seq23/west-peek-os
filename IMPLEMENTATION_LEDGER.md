@@ -5,8 +5,14 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 
 ## Numbered partner requests (2027-01-01)
 
-- The partner brief counts direct instructions in their own paragraphs alongside numbered asks and ignores URL query strings when looking for questions.
-- Synthetic parser tests cover reference links, a real question with a link and an instruction after a list. Production behavior is UNPROVEN.
+- When a partner numbers his changes, each item is one ask. Each other paragraph is what the model that read the email said it is: its asks are counted once, its questions become one item, and the rest is noted.
+- Only when no model answers does the word list read those paragraphs, and the log says so.
+- Synthetic parser tests with a recorded model reply. Production behaviour UNPROVEN.
+
+## A link is not a question (2027-01-01)
+
+- The word-list read of a partner's email (used when no model answers, and for the paragraphs outside a numbered list) no longer takes the "?" inside a web address for a question of his. A "?" he types after an address still counts. His words are stored with the address unchanged.
+- Synthetic parser tests only. Production behaviour UNPROVEN.
 
 ## Partner receipts, previews, and email links (2027-01-01)
 

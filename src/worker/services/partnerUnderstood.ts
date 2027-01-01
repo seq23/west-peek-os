@@ -367,8 +367,8 @@ const HOLD = /\b(?:preview (?:it )?first|nothing (?:goes )?live|not live|don'?t 
 const QUESTION_SHAPED = /\?\s*["”]?$|\b(?:still open|(?:is|are) open|questioning|wonder(?:ing)?|not sure|unsure|let'?s (?:clarify|confirm|discuss|talk)|clarify|whether)\b/i;
 /** A "?" inside a quotation is the quoted thing's ("Keep "How did you hear about us?""), not his question. */
 const unquoted = (line: string): string => line.replace(/"[^"]*"|“[^”]*”/g, "\"\"").trim();
-// Inspect the surrounding prose for question marks while keeping the original links in the saved words.
-const questionText = (line: string): string => unquoted(line).replace(/\bhttps?:\/\/[^\s<>)"”]+/gi, "").trim();
+/** A web address's "?" (a query string) is the address's, not his question. A "?" typed after it is still his. */
+const questionText = (line: string): string => unquoted(line).replace(/\bhttps?:\/\/[^\s<>)"”]*[^\s<>)"”?.!,:;]/gi, "").trim();
 const isQuestionShaped = (line: string): boolean => QUESTION_SHAPED.test(questionText(line));
 /**
  * NOTHING HE SAID IS DROPPED (Sequoia, 15 Nov 2026). Holds, questions and unclear items are kept whole; this bound is
@@ -548,23 +548,19 @@ const CLARIFY_FIRST = /\?|^(?:before (?:building|you build|you start|starting|we
 const DIRECT_INSTRUCTION = /^(?:please\s+)?(?:add|change|delete|fix|keep|move|remove|rename|replace|resize|update)\s+\S/i;
 const LATER = /\b(?:ideas? for later|for later|not (?:part of )?this round|parking lot|someday)\b/i;
 
-/**
- * HIS ASKS, FROM THE EMAIL'S OWN STRUCTURE (15 Nov 2026). When he numbered his changes, each numbered item is one ask
- * (its sub-bullets with it). Clear instructions in their own paragraphs also count; clarify-first paragraphs are
- * grouped. Other substantive paragraphs, including references and ideas for later, are noted. Null when the email
- * has no numbered list. Pure.
- */
-export function structuredAsks(words: string): { asks: string[]; noted: string[] } | null {
+/** His numbered items and the paragraphs around them, in the order he wrote them. */
+type ListPart = { item: string } | { para: string };
+/** How one paragraph outside his numbered list reads: the asks in it, and the words of any question in it. */
+type ParaRead = (para: string) => { asks: string[]; question: string | null };
+
+/** Null when the email has no numbered list. Pure. */
+function listParts(words: string): ListPart[] | null {
   const paras = unwrapped(words).split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-  const asks: string[] = [];
-  const questions: string[] = [];
-  const noted: string[] = [];
+  const parts: ListPart[] = [];
   let heading: string | null = null;
-  let hasNumberedList = false;
   for (const [i, para] of paras.entries()) {
     const lines = para.split("\n");
     if (/^\s*\d+[.)]\s+/.test(lines[0]!)) {
-      hasNumberedList = true;
       let head = "";
       let bullets: string[] = [];
       let tail: string[] = [];
@@ -573,7 +569,7 @@ export function structuredAsks(words: string): { asks: string[]; noted: string[]
         let item = head.trim();
         if (bullets.length) item = `${item}${/:$/.test(item) ? " " : "; "}${bullets.join("; ")}`;
         if (tail.length) item = `${item}${/[.!?]$/.test(item) ? " " : ". "}${tail.join(" ")}`;
-        asks.push(`${heading ? `${heading}: ` : ""}${item.replace(/\s+/g, " ").trim()}`);
+        parts.push({ item: `${heading ? `${heading}: ` : ""}${item.replace(/\s+/g, " ").trim()}` });
         head = ""; bullets = []; tail = [];
       };
       for (const line of lines) {
@@ -587,19 +583,70 @@ export function structuredAsks(words: string): { asks: string[]; noted: string[]
       const flat = para.replace(/\s+/g, " ").trim();
       // A heading standing alone over a numbered list belongs to each item of that list.
       heading = lines.length === 1 && /^\s*\d+[.)]\s+/.test(paras[i + 1] ?? "") ? headingOf(flat) : null;
-      if (heading) continue;
-      if (CLARIFY_FIRST.test(questionText(flat))) questions.push(flat);
-      else if (DIRECT_INSTRUCTION.test(flat) && !LATER.test(flat)) asks.push(flat);
-      else if (!REMARK.test(flat) && !isFragment(flat)) noted.push(flat);
+      if (!heading) parts.push({ para: flat });
     }
   }
-  if (!hasNumberedList) return null;
-  const items = [...asks];
+  return parts.some((p) => "item" in p) ? parts : null;
+}
+
+/** Each numbered item is one ask; each other paragraph is what `read` says it is, or is noted. Questions are ONE item. */
+function askList(parts: readonly ListPart[], read: ParaRead): { asks: string[]; noted: string[] } {
+  const asks: string[] = [];
+  const questions: string[] = [];
+  const noted: string[] = [];
+  for (const part of parts) {
+    if ("item" in part) { asks.push(part.item); continue; }
+    const got = read(part.para);
+    asks.push(...got.asks);
+    if (got.question) questions.push(got.question);
+    // NOTHING HE SAID IS DROPPED: what stands beside an ask in the same paragraph is noted.
+    const taken = [...got.asks, ...(got.question ? [got.question] : [])].map(norm);
+    const left = taken.length ? part.para.split(/(?<=[.!?])\s+/).filter((x) => !taken.some((t) => norm(x).includes(t) || t.includes(norm(x)))) : [part.para];
+    noted.push(...left.filter((x) => !REMARK.test(x) && !isFragment(x)));
+  }
   if (questions.length) {
     const first = questions.join(" ");
-    items.push(`${BEFORE_BUILDING.test(first) ? QUESTIONS_LEAD : QUESTIONS_PLAIN}${first}`);
+    asks.push(`${BEFORE_BUILDING.test(first) ? QUESTIONS_LEAD : QUESTIONS_PLAIN}${first}`);
   }
-  return { asks: items, noted: noted.slice(0, 4) };
+  return { asks, noted };
+}
+
+/** THE FALLBACK, only when no model answered: word lists read the paragraphs outside his list. */
+const byWords: ParaRead = (para) =>
+  CLARIFY_FIRST.test(questionText(para))
+    ? { asks: [], question: para }
+    : { asks: DIRECT_INSTRUCTION.test(para) && !LATER.test(para) ? [para] : [], question: null };
+
+/**
+ * THE MODEL DECIDES WHETHER A PARAGRAPH ASKS (1 Jan 2027). Its asks and questions are already checked to be his words.
+ * A line it gave as both is a question, and an ask it repeated from a numbered item is not counted twice.
+ */
+const byModel = (said: { asks: readonly string[]; questions: readonly string[] }, parts: readonly ListPart[], written: string): ParaRead => {
+  const items = parts.flatMap((p) => ("item" in p ? [norm(p.item)] : []));
+  return (para) => {
+    // "Remove: Footer" stands in a paragraph that reads "Remove: - Footer": his words under his heading.
+    const inPara = (words: string) => norm(para).includes(norm(words)) || norm(para).includes(norm(words.replace(/^[^:]{2,60}:\s+/, "")));
+    const questions = said.questions.filter(inPara);
+    const asks = said.asks.filter(
+      (a) =>
+        inPara(a) &&
+        !items.some((item) => item.includes(norm(a))) &&
+        !questions.some((q) => norm(q).includes(norm(a)) || norm(a).includes(norm(q))) &&
+        (hasHeading(a, written) || !isFragment(a)),
+    );
+    return { asks, question: questions.length ? (asks.length ? questions.join(" ") : para) : null };
+  };
+};
+
+/**
+ * HIS ASKS, FROM THE EMAIL'S OWN STRUCTURE (15 Nov 2026). When he numbered his changes, each numbered item is one ask
+ * (its sub-bullets with it), whoever reads it. This is the whole read when no model answers (`byWords`): clarify-first
+ * paragraphs become one item, a paragraph that opens with an instruction is an ask, and the rest is noted, never
+ * dropped. A model that answered reads those paragraphs instead (`byModel`). Null with no numbered list. Pure.
+ */
+export function structuredAsks(words: string): { asks: string[]; noted: string[] } | null {
+  const parts = listParts(words);
+  return parts ? askList(parts, byWords) : null;
 }
 
 /**
@@ -741,7 +788,7 @@ export async function understand(
     const m = /^Voice note \((.+?)\), his words transcribed:\s*([\s\S]*)$/.exec(b);
     return m ? `${m[1]}: heard and transcribed (${m[2]!.split(/\s+/).filter(Boolean).length} words)` : null;
   }).filter((x): x is string => Boolean(x));
-  const structured = typed ? structuredAsks(typed) : null;
+  const parts = typed ? listParts(typed) : null;
   /*
    * THE FIRST READ (15 Nov 2026). Every reader in her order is asked until one gives a usable read: his asks (a
    * numbered email keeps the asks its structure gives; the reader fills the gaps), his holds and what each file is for.
@@ -770,7 +817,7 @@ export async function understand(
       const p = parseUnderstood(out.text, written, fileNames);
       // A reading says something: an ask, nothing asked, a hold, a question, a file, or a decision ("Approved. Land it
       // now." asks for no new thing). A numbered email has its asks already, so asks reworded count there too.
-      if (p.couldRead && (p.none || p.asks.length || p.holds.length || p.questions.length || p.unclear.length || p.files.length || decisionSays(p.decision) || (structured && p.rawAsks))) {
+      if (p.couldRead && (p.none || p.asks.length || p.holds.length || p.questions.length || p.unclear.length || p.files.length || decisionSays(p.decision) || (parts && p.rawAsks))) {
         readersTried.push(`${r.name}: read it`);
         parsed = p;
         reader = out.reader ?? r.name;
@@ -788,9 +835,10 @@ export async function understand(
    * by the word lists (HOLD, QUESTION_SHAPED, LATER) ONLY when no model answered, and the log says so. His brain's
    * standing holds are added either way: they are records, not a read.
    */
-  if (!parsed && written) console.warn(`${NO_MODEL_READER}: no model read his email "${input.subject.slice(0, 80)}"; his holds and questions are the word lists' (${readersTried.join("; ").slice(0, 300)})`);
+  if (!parsed && written) console.warn(`${NO_MODEL_READER}: no model read his email "${input.subject.slice(0, 80)}"; his holds, questions and any paragraph outside a numbered list are the word lists' (${readersTried.join("; ").slice(0, 300)})`);
   // An idea for later ("… is an idea for later, not part of this round") is kept as noted, never also as a hold.
-  const notedLines = structured?.noted ?? [];
+  const listed = parts ? askList(parts, parsed ? byModel(parsed, parts, written) : byWords) : null;
+  const notedLines = listed?.noted ?? [];
   const emailHolds = parsed ? parsed.holds : holdsOf(written).filter((h) => !(LATER.test(h) && notedLines.some((n) => norm(n) === norm(h))));
   const holds = mergeHolds(emailHolds, input.standingHolds ?? []);
   /*
@@ -808,7 +856,7 @@ export async function understand(
   const common = { runId, runIds, readerFailed: parsed ? false : readerFailed, declined: !parsed && declinedBy !== null, readersTried };
   // A line is shown to him once: one the reader kept as a hold is not listed again as noted.
   const notHold = (n: string) => !holds.some((h) => norm(h) === norm(n));
-  if (structured) return { ...common, none: false, asks: structured.asks, noted: [...structured.noted.filter(notHold), ...heard], next: ON_IT, via: parsed ? "MODEL" : "STRUCTURE", brief: brief(structured.asks) };
+  if (listed) return { ...common, none: false, asks: listed.asks, noted: [...listed.noted.filter(notHold), ...heard], next: ON_IT, via: parsed ? "MODEL" : "STRUCTURE", brief: brief(listed.asks) };
   if (parsed?.none) return { ...common, none: true, asks: ["nothing asked"], noted: [], next: ON_IT, via: "MODEL", brief: brief([]) };
   if (parsed && parsed.asks.length) {
     const asks = parsed.asks.filter((a) => hasHeading(a, written) || !isFragment(a));

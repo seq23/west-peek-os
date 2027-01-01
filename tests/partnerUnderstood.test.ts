@@ -6,7 +6,7 @@ import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
 import { claimNextCard, sweepOnce } from "../src/worker/services/workSweep";
-import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, questionsOf, sentencesOf, structuredAsks, type SeatRead } from "../src/worker/services/partnerUnderstood";
+import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, questionsOf, sentencesOf, structuredAsks, understand, type SeatRead } from "../src/worker/services/partnerUnderstood";
 import type { Env } from "../src/worker/env";
 
 /**
@@ -256,26 +256,58 @@ describe("an ask keeps the heading it stands under (27 Dec 2026)", () => {
   });
 });
 
-describe("extra paragraphs in a numbered request", () => {
-  it("keeps an unnumbered instruction with the asks and photo links with the notes", () => {
-    const instructions = "Remove the side panel and move the form below the header.";
-    const photos = "Photos for reference: <https://example.test/photos?set=one> [more](https://example.test/photos?set=two)";
-    const words = `1. Update the title\n2. Resize the logo\n\n${instructions}\n\n${photos}`;
+describe("a paragraph outside his numbered list is what the model read it as (1 Jan 2027)", () => {
+  // Each sentence is one the word list gets wrong: a real instruction it misses, and news it counts as work.
+  const wanted = "Make the logo bigger and put the form below the header.";
+  const news = "Update from the venue: doors open at six on Friday.";
+  const asked = "Can you confirm the date for the launch?";
+  const again = "If you only get to one, make it Resize the hero.";
+  const swap = "Swap the hero photo for the new one.";
+  const beside = "Parking is around the back of the hall.";
+  const words = `1. Change the title\n2. Resize the hero\n\n${wanted}\n\n${news}\n\n${asked}\n\n${again}\n\n${swap} ${beside}`;
+  const input = { subject: "Site notes", written: words, employeeId: null, firmScope: "west-peek" };
 
-    expect(structuredAsks(words)).toEqual({
-      asks: ["Update the title", "Resize the logo", instructions],
-      noted: [photos],
-    });
-    expect(structuredAsks(instructions)).toBeNull();
+  it("counts his instruction, notes the news, counts a question once and no numbered item twice", async () => {
+    const read: SeatRead = async () => ({ ok: true, detail: "ok", text: firstRead({ asks: ["Change the title", "Resize the hero", wanted, asked, swap], questions: [asked] }) });
+    const got = await understand(env, { ...input, read });
+    expect(got.asks).toEqual(["Change the title", "Resize the hero", wanted, swap, `Your questions: ${asked}`]);
+    expect(got.noted).toEqual([news, again, beside]);
+    expect(got.via).toBe("MODEL");
   });
 
-  it("keeps a genuine question alongside a link without treating reference links as questions", () => {
-    const photos = "Photos for reference: https://example.test/photos?set=one";
-    const question = "Should we use the first photo from <https://example.test/photos?set=one>?";
-    const words = `1. Update the title\n\n${photos}\n\n${question}`;
+  it("with no model answering, the word list reads those paragraphs and the log says so", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const read: SeatRead = async () => ({ ok: false, out: true, detail: "no seat free", text: "" });
+      const got = await understand(env, { ...input, read });
+      expect(got.asks).toEqual(["Change the title", "Resize the hero", news, `Your questions: ${asked}`]);
+      expect(got.noted).toEqual([wanted, again, `${swap} ${beside}`]);
+      expect(got.via).toBe("STRUCTURE");
+      expect(warn.mock.calls.flat().join(" ")).toContain("any paragraph outside a numbered list are the word lists'");
+    } finally {
+      warn.mockRestore();
+    }
+  });
 
-    expect(structuredAsks(words)?.asks).toEqual(["Update the title", `Your questions: ${question}`]);
-    expect(questionsOf(words)).toEqual([question]);
+  it("no numbered list means no structure read at all", () => {
+    expect(structuredAsks(wanted)).toBeNull();
+  });
+});
+
+describe("a link is not a question (1 Jan 2027)", () => {
+  const photos = "Photos for reference: <https://example.test/photos?set=one> [more](https://example.test/photos?set=two)";
+
+  it("keeps a reference link with the notes, its address unchanged", () => {
+    expect(structuredAsks(`1. Update the title\n\n${photos}`)).toEqual({ asks: ["Update the title"], noted: [photos] });
+    expect(questionsOf(photos)).toEqual([]);
+  });
+
+  it("still reads his question beside a link, and a question mark typed straight after an address", () => {
+    const beside = "Should we use the first photo from <https://example.test/photos?set=one>?";
+    const after = "The one to replace is https://example.test/old-page?";
+    expect(questionsOf(beside)).toEqual([beside]);
+    expect(questionsOf(after)).toEqual([after]);
+    expect(structuredAsks(`1. Update the title\n\n${beside}`)?.asks).toEqual(["Update the title", `Your questions: ${beside}`]);
   });
 });
 
