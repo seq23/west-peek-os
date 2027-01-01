@@ -9446,3 +9446,10 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   on Claude, agy and the tool probe. If the alert check fails, the turn is treated as an alert turn (fewer tools, never more).
 - Chief reports screen `proof` and the wait's `card_id` for secrets. Hand-on carries the alert; no close without proof.
 - Tests: tests/alertTurnLimits, chiefBackupLane, chiefRunner, alertRing, subscriptionSeats (103 pass). Live: UNPROVEN.
+
+## A landing runs beside a chief's session on the Mac (2026-12-31)
+
+- The Mac's job lane ran one job at a time, so a session waiting for a pull request to merge held the slot its queued
+  LAND needed. While a PARTNER_SESSION runs, the claimer now also claims a LAND, and only a LAND (claim lane `mac-land`).
+- PROVEN by `tests/claimerPackages.test.ts` (the real claimer, stand-in duties) and `tests/localJobLanes.test.ts` (local
+  D1). UNPROVEN: a real landing beside a real session.
