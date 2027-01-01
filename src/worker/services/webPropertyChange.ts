@@ -3158,6 +3158,12 @@ async function rebuildForKeptWords(env: Env, card: WebPropertyChangeCard, fresh:
   return requestRebuild(env, card, { ...fresh, current_run_id: null, refresh_intent: !previewed && fresh.rebuilt_for ? "CHANGES" : fresh.refresh_intent }, "CHANGES", kept.words, rules, { by: kept.by });
 }
 
+/** The job's own name from the usual preview subject ("ACTION REQUIRED: <job>: Preview ready"), so two jobs' early links differ. */
+function oneLineTitle(what: string): string {
+  const job = what.replace(/^ACTION REQUIRED:\s*/i, "").replace(/:?\s*(New )?preview ready\s*$/i, "").trim();
+  return job ? `${job}: ` : "";
+}
+
 async function sendPreviewBeforeRebuild(env: Env, card: WebPropertyChangeCard, fresh: WebPropertyChangeRow): Promise<boolean> {
   const hosts = pagesHostsOf(fresh.property_host, await loadRegistry(env));
   if (!cleanPreviewUrls(fresh.preview_url, hosts, fresh.branch ?? "")) return false;
@@ -3168,7 +3174,7 @@ async function sendPreviewBeforeRebuild(env: Env, card: WebPropertyChangeCard, f
   const result = await tellRequester(env, card, { kind: "PREVIEW", cause }, {
     ...email,
     // No ask, so no action flag: the subject says what it is (reviewer must-fix, 1 Jan 2027).
-    what: "Current preview ready (your added change is next)",
+    what: `${oneLineTitle(email.what)}Current preview ready (your added change is next)`,
     tldr: "The current preview is ready. The added change is next, and a new preview follows.",
     ask: null,
     tldrBullets: [],
