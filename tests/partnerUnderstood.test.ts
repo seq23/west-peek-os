@@ -196,6 +196,29 @@ describe("an email the door handed straight on (27 Nov 2026, wc_69c64f5e → wc_
   });
 });
 
+describe("late receipts", () => {
+  it.each([true, false])("keeps both asks without a receipt when the card is done (before the read: %s)", async (doneBeforeRead) => {
+    const subject = doneBeforeRead ? "Fixture Harbor" : "Fixture Lantern";
+    const asks = ["check the draft", "add the page title"];
+    await deliver(subject, `Please ${asks[0]} and ${asks[1]}.`);
+    const card = await cardFor(subject);
+    const finish = () => env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE' WHERE id = ?1").bind(card.id).run();
+    if (doneBeforeRead) await finish();
+    const read: SeatRead = async () => {
+      if (!doneBeforeRead) await finish();
+      return { ok: true, detail: "ok", text: firstRead({ asks, next: "I will check the draft first." }) };
+    };
+
+    await sendUnderstoodReplies(env, new Date(), read);
+
+    const receipt = await env.WP_OS_DB.prepare("SELECT state, detail FROM partner_understood WHERE work_card_id = ?1").bind(card.id).first();
+    expect(receipt).toEqual({ state: "NOT_SENT", detail: "the card is already done" });
+    expect((await heldForOwner(env)).filter((notice) => notice.body.includes(subject))).toEqual([]);
+    const stored = await env.WP_OS_DB.prepare("SELECT words FROM partner_ask WHERE work_card_id = ?1 ORDER BY seq").bind(card.id).all<{ words: string }>();
+    expect(stored.results.map(({ words }) => words)).toEqual(asks);
+  });
+});
+
 describe("first-read decision", () => {
   it("keeps a structured decision and treats old or malformed reads as absent", () => {
     const words = "Please confirm the plan";

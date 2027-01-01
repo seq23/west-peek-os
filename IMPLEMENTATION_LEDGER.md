@@ -3,6 +3,13 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Partner receipts, previews, and email links (2027-01-01)
+
+- A late first read keeps the asks on a finished card and settles the receipt without sending it.
+- A finished green preview's link always goes out at once (her ruling 1 Jan 2027: "all links get sent"), with a plain subject naming the job; changes said while it built are queued and rebuilt. Only the rebuilt preview asks for approval, and a reply to the earlier preview cannot approve it.
+- Executive email formatting preserves web URLs, including numeric query values, while bolding figures in the surrounding text.
+- PROVEN locally with synthetic requests and rendered email. Production delivery is UNPROVEN.
+
 ## Chief helper result receipts (2026-12-30)
 
 - A chief helper accepts one validated JSON result followed by a prose signoff. An absent, malformed, or ambiguous result still fails.
