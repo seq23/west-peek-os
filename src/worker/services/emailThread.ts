@@ -383,6 +383,22 @@ async function keepReplyMaterials(
   return { written, attached };
 }
 
+/** The key a partner email's Got it (or its "filed as a note" notice) is sent under, and the token a key makes. */
+export const gotItKey = (inboundMessageId: string): string => `got_it:${inboundMessageId}`;
+export const tokenForKey = async (key: string): Promise<string> => `wpt_${(await sha256Hex(key)).slice(0, 32)}`;
+
+/**
+ * THE "FILED AS A NOTE" NOTICE IS NOT A THREAD ABOUT THE WORK (1 Jan 2027). It goes to the writer of a copied email, so
+ * her forward of it to the other partner read as "she was sent this job" and her copied "approved" landed a site. Its
+ * token is the Got it key of a copied email, so nothing new is stored. A reply straight to os@ never comes through here.
+ */
+async function isCopiedNotice(env: Env, token: string): Promise<boolean> {
+  const rows =
+    (await env.WP_OS_DB.prepare("SELECT id FROM inbound_message WHERE json_extract(mail_authority_json, '$.copied_to') IS NOT NULL ORDER BY received_at DESC LIMIT 500").all<{ id: string }>()).results ?? [];
+  for (const row of rows) if ((await tokenForKey(gotItKey(row.id))) === token) return true;
+  return false;
+}
+
 /** A steer written to somebody else (`joinCopiedReply`) carries this id, so no reader of "what he replied" takes it. */
 const COPIED_STEER = "wst_copied_";
 export const NOT_A_COPIED_STEER = `substr(id, 1, ${COPIED_STEER.length}) <> '${COPIED_STEER}'`;
@@ -402,7 +418,7 @@ export async function joinCopiedReply(
   const partner = partnerByEmail(sender);
   if (!partner || (!message.inReplyTo && !message.references)) return null;
   const own = await replyThreadFromHeaders(env, message);
-  if (own && own.to_address.toLowerCase() === sender) return null;
+  if (own && own.to_address.toLowerCase() === sender && !(await isCopiedNotice(env, own.token))) return null;
   const cardId = await cardOfCopiedThread(env, message, sender);
   if (!cardId) return null;
   const card = await env.WP_OS_DB.prepare("SELECT firm_scope, kind, state FROM work_card WHERE id = ?1").bind(cardId).first<{ firm_scope: string; kind: string | null; state: string }>();
@@ -1017,9 +1033,14 @@ export async function answersAnEarlierStage(env: Env, cardId: string, kind: stri
   // Only the stages BEFORE the preview are an earlier stage. A question or a "nothing new found"
   // sent while the preview waits is part of the preview conversation, and a reply to it answers the
   // preview.
-  const notice = await env.WP_OS_DB.prepare("SELECT kind, cause FROM work_card_notice WHERE message_id = ?1 ORDER BY sent_at DESC LIMIT 1").bind(token).first<{ kind: string; cause: string }>();
+  const notice = await env.WP_OS_DB.prepare("SELECT kind, cause, sent_at FROM work_card_notice WHERE message_id = ?1 ORDER BY sent_at DESC LIMIT 1").bind(token).first<{ kind: string; cause: string; sent_at: string }>();
   if (notice?.kind === "PREVIEW" && notice.cause.startsWith(PREVIEW_FYI_PREFIX)) return "earlier preview";
   if (!notice || !["RECEIVED", "PLAN"].includes(notice.kind)) return null;
+  // A "filed as a note" notice sent while the preview waits tells them to reply and say it: that reply is about the preview.
+  if (notice.kind === "RECEIVED" && (await isCopiedNotice(env, token))) {
+    const preview = await env.WP_OS_DB.prepare("SELECT MAX(sent_at) AS at FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW'").bind(cardId).first<{ at: string | null }>();
+    if (preview?.at && notice.sent_at >= preview.at) return null;
+  }
   return notice.kind;
 }
 

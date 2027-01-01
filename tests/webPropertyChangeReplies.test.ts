@@ -19,7 +19,7 @@ import { sweepIdentity } from "../src/worker/services/workSweep";
 import { preApprovalIn } from "../src/shared/work/approvalReply";
 import { readLocalJobReport, WEB_PROPERTY_CHANGE_KIND } from "../src/shared/work/localJobs";
 import { jobAsClaimed, KEPT_FOR_NEXT_BUILD, REPLANNED_WITH_REPLY, HIS_REPLIES_SINCE, releaseMacAsleepBlocks, blockedEmailDetail, finishOriginalAsk, missingSecretsOf, needsPreview, parkPhase, phaseModel, readWebPropertyChange, rulesFor, runWebPropertyChangeCard, handQuestionToChief, type WebPropertyChangeRow } from "../src/worker/services/webPropertyChange";
-import { joinCopiedReply, steerFromReply } from "../src/worker/services/emailThread";
+import { joinCopiedReply, startThread, steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { handleDeveloperChanges, handleDeveloperEmail } from "../src/worker/services/developerDirection";
 import { answerBlock, resurfaceStaleBlocks } from "../src/worker/services/blocks";
@@ -1127,6 +1127,44 @@ describe("a partner's reply is permission to continue (owner, 27 Sep 2026)", () 
     await replyFrom(SCOOTER, "approved", await p.token());
     await tickFor(p.id);
     expect((await readWebPropertyChange(env, p.id))!.land_approved_by).toBe("fu_scooter_taylor");
+  });
+
+  it("PREVIEW: the \"filed as a note\" notice does not make its reader the person we asked: a forward or reply of it to the other partner lands nothing (1 Jan 2027)", async () => {
+    // Scooter writes: his notices are emailed (hers to her own address stay on the page, so she has none to forward).
+    const p = await atPreview("preview copied notice");
+    // A note about the card that went to her, not to him: his copied reply to it is a note, and he is emailed to say so.
+    const hers = (await startThread(env, { objectType: "work_card", objectId: p.id, cardKind: WEB_PROPERTY_CHANGE_KIND, employee: "Porter", to: SEQUOIA, subject: "Porter: where it stands", firmScope: "west-peek" })).token;
+    const toHer = async (subject: string, references: string) => {
+      const mail = inbound(`From: ${SCOOTER}\nTo: ${SEQUOIA}\nCc: os@joinwestpeek.com\nSubject: ${subject}\n\napproved`, {
+        from: `Scooter Taylor <${SCOOTER}>`, to: SEQUOIA, cc: "os@joinwestpeek.com", "authentication-results": GOOD_AUTH(SCOOTER), "in-reply-to": references, references,
+      });
+      await handleInboundEmail({ ...mail, from: SCOOTER }, env);
+      // The first read settles before the sweep starts a card: an unread partner email holds it.
+      // The sweep reads a few emails a pass and the oldest first: pass until this one is read.
+      const newest = (await env.WP_OS_DB.prepare("SELECT id FROM inbound_message ORDER BY rowid DESC LIMIT 1").first<{ id: string }>())!.id;
+      for (let pass = 0; pass < 20 && !(await env.WP_OS_DB.prepare("SELECT inbound_message_id FROM partner_understood WHERE inbound_message_id = ?1").bind(newest).first()); pass++) {
+        await sendUnderstoodReplies(env, new Date(Date.now() + 1000), async () => ({ ok: true, detail: "ok", text: firstRead({ asks: ["approved"] }) }));
+      }
+    };
+    const landed = async () => {
+      // Still waiting on the preview means nothing answered it: the sweep has nothing to run.
+      if ((await card(p.id)).state !== "BLOCKED") await tickFor(p.id);
+      const row = (await readWebPropertyChange(env, p.id))!;
+      return { by: row.land_approved_by ?? null, phase: row.phase };
+    };
+    sent.length = 0;
+    await toHer("Re: Porter: where it stands", threadReference(hers));
+    expect(sent.filter((m) => m.to === SCOOTER && m.text.includes("did not count as an approval"))).toHaveLength(1);
+    const notice = (await env.WP_OS_DB.prepare("SELECT token FROM email_thread WHERE to_address = ?1 AND object_id = ?2 ORDER BY rowid DESC LIMIT 1").bind(SCOOTER, p.id).first<{ token: string }>())!.token;
+    for (const subject of ["Fwd: Porter: filed as a note", "Re: Porter: filed as a note"]) {
+      await toHer(subject, threadReference(notice));
+      const after = await landed();
+      expect(after.by, subject).toBeNull();
+      expect(after.phase, subject).not.toBe("LAND");
+    }
+    // Written to us on that notice, his word is his word.
+    await replyFrom(SCOOTER, "approved", notice);
+    expect((await landed()).by).toBe("fu_scooter_taylor");
   });
 
   it("PREVIEW: a free-form positive reply with no changes LANDS it, the same as \"approved\" (her decision, 27 Sep 2026)", async () => {

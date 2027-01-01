@@ -27,6 +27,7 @@ import { workSweepDueNow } from "./sweepNow";
 import { PREVIEW_PARTNER } from "../../shared/registry/partners";
 import { READING_FIELDS, READING_PROMPT, readingOf, type AskReading } from "../../shared/intake/askReading";
 import { SECTION_MAX_LINES } from "../../shared/email/execEmail";
+import { gotItKey } from "./emailThread";
 
 /**
  * EMAILING THE OS FEELS LIKE TYPING TO CLAUDE — steps 1 and 7 (her ruling, 14 Nov 2026, west-peek-ventures brain).
@@ -328,7 +329,6 @@ export const READ_LEASE_MINUTES = 20;
 export const LOOK_AGAIN_MINUTES = 60;
 /** The row while the Got it is on the wire: never read again, since a second read could send a second one. */
 const SENDING = "sending the Got it since ";
-const gotItKey = (messageId: string): string => `got_it:${messageId}`;
 /** Ends a sending note whose send carried its key to the mail provider, so the provider can be asked about it. */
 const KEYED = " (keyed)";
 /** Where the send's start time begins in that note, for SQL (1-based). */
