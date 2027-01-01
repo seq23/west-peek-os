@@ -367,7 +367,9 @@ const HOLD = /\b(?:preview (?:it )?first|nothing (?:goes )?live|not live|don'?t 
 const QUESTION_SHAPED = /\?\s*["”]?$|\b(?:still open|(?:is|are) open|questioning|wonder(?:ing)?|not sure|unsure|let'?s (?:clarify|confirm|discuss|talk)|clarify|whether)\b/i;
 /** A "?" inside a quotation is the quoted thing's ("Keep "How did you hear about us?""), not his question. */
 const unquoted = (line: string): string => line.replace(/"[^"]*"|“[^”]*”/g, "\"\"").trim();
-const isQuestionShaped = (line: string): boolean => QUESTION_SHAPED.test(unquoted(line));
+// Inspect the surrounding prose for question marks while keeping the original links in the saved words.
+const questionText = (line: string): string => unquoted(line).replace(/\bhttps?:\/\/[^\s<>)"”]+/gi, "").trim();
+const isQuestionShaped = (line: string): boolean => QUESTION_SHAPED.test(questionText(line));
 /**
  * NOTHING HE SAID IS DROPPED (Sequoia, 15 Nov 2026). Holds, questions and unclear items are kept whole; this bound is
  * only a safety net against a runaway reader, and the brief says "and N more" when it is ever reached.
@@ -382,7 +384,7 @@ export function questionsOf(words: string): string[] {
   return unwrapped(typed)
     .split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9"“(])/)
     .map((s) => s.replace(/^[\s\-–—•*]+|\s+$/g, "").replace(/^\d+[.)]\s+/, "").replace(/\s+/g, " "))
-    .filter((s) => s.length > 8 && (isQuestionShaped(s) || CLARIFY_FIRST.test(unquoted(s))) && !REMARK.test(s));
+    .filter((s) => s.length > 8 && (isQuestionShaped(s) || CLARIFY_FIRST.test(questionText(s))) && !REMARK.test(s));
 }
 export function holdsOf(words: string): string[] {
   return unwrapped(words)
@@ -543,12 +545,14 @@ export const QUESTIONS_PLAIN = "Your questions: ";
 const BEFORE_BUILDING = /^(?:before (?:building|you build|you start|starting|we build|going)|let'?s (?:clarify|confirm))/i;
 /** A paragraph that asks to clarify or answer something before the work goes on. */
 const CLARIFY_FIRST = /\?|^(?:before (?:building|you build|you start|starting|we build|going)|let'?s (?:clarify|confirm|talk)|can you (?:confirm|clarify|tell)|please (?:confirm|clarify)|what (?:can|is|are|do)|which\b|how (?:do|does|should|will))/i;
+const DIRECT_INSTRUCTION = /^(?:please\s+)?(?:add|change|delete|fix|keep|move|remove|rename|replace|resize|update)\s+\S/i;
+const LATER = /\b(?:ideas? for later|for later|not (?:part of )?this round|parking lot|someday)\b/i;
 
 /**
  * HIS ASKS, FROM THE EMAIL'S OWN STRUCTURE (15 Nov 2026). When he numbered his changes, each numbered item is one ask
- * (its sub-bullets with it), his clarify-first paragraphs together are ONE item that says so, and everything else (a
- * greeting, "X is in good shape", a "Changes:" heading, an idea for later) is not an ask: it is listed as noted, never
- * dropped in silence. No model is involved, so the count cannot drift. Null when the email has no numbered list. Pure.
+ * (its sub-bullets with it). Clear instructions in their own paragraphs also count; clarify-first paragraphs are
+ * grouped. Other substantive paragraphs, including references and ideas for later, are noted. Null when the email
+ * has no numbered list. Pure.
  */
 export function structuredAsks(words: string): { asks: string[]; noted: string[] } | null {
   const paras = unwrapped(words).split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
@@ -556,9 +560,11 @@ export function structuredAsks(words: string): { asks: string[]; noted: string[]
   const questions: string[] = [];
   const noted: string[] = [];
   let heading: string | null = null;
+  let hasNumberedList = false;
   for (const [i, para] of paras.entries()) {
     const lines = para.split("\n");
     if (/^\s*\d+[.)]\s+/.test(lines[0]!)) {
+      hasNumberedList = true;
       let head = "";
       let bullets: string[] = [];
       let tail: string[] = [];
@@ -582,11 +588,12 @@ export function structuredAsks(words: string): { asks: string[]; noted: string[]
       // A heading standing alone over a numbered list belongs to each item of that list.
       heading = lines.length === 1 && /^\s*\d+[.)]\s+/.test(paras[i + 1] ?? "") ? headingOf(flat) : null;
       if (heading) continue;
-      if (CLARIFY_FIRST.test(unquoted(flat))) questions.push(flat);
+      if (CLARIFY_FIRST.test(questionText(flat))) questions.push(flat);
+      else if (DIRECT_INSTRUCTION.test(flat) && !LATER.test(flat)) asks.push(flat);
       else if (!REMARK.test(flat) && !isFragment(flat)) noted.push(flat);
     }
   }
-  if (asks.length === 0) return null;
+  if (!hasNumberedList) return null;
   const items = [...asks];
   if (questions.length) {
     const first = questions.join(" ");
@@ -784,7 +791,6 @@ export async function understand(
   if (!parsed && written) console.warn(`${NO_MODEL_READER}: no model read his email "${input.subject.slice(0, 80)}"; his holds and questions are the word lists' (${readersTried.join("; ").slice(0, 300)})`);
   // An idea for later ("… is an idea for later, not part of this round") is kept as noted, never also as a hold.
   const notedLines = structured?.noted ?? [];
-  const LATER = /\b(?:ideas? for later|for later|not (?:part of )?this round|parking lot|someday)\b/i;
   const emailHolds = parsed ? parsed.holds : holdsOf(written).filter((h) => !(LATER.test(h) && notedLines.some((n) => norm(n) === norm(h))));
   const holds = mergeHolds(emailHolds, input.standingHolds ?? []);
   /*

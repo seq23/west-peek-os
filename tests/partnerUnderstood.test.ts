@@ -6,7 +6,7 @@ import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
 import { claimNextCard, sweepOnce } from "../src/worker/services/workSweep";
-import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, sentencesOf, structuredAsks, type SeatRead } from "../src/worker/services/partnerUnderstood";
+import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, questionsOf, sentencesOf, structuredAsks, type SeatRead } from "../src/worker/services/partnerUnderstood";
 import type { Env } from "../src/worker/env";
 
 /**
@@ -230,6 +230,29 @@ describe("an ask keeps the heading it stands under (27 Dec 2026)", () => {
     expect(sentencesOf(WORDS)).toEqual(expect.arrayContaining(["Remove: Approval step", "Remove: Totals line"]));
     // A one-word item is a whole ask once its heading says what to do with it.
     expect(sentencesOf("Remove:\n- Logo\n- Footer")).toEqual(["Remove: Logo", "Remove: Footer"]);
+  });
+});
+
+describe("extra paragraphs in a numbered request", () => {
+  it("keeps an unnumbered instruction with the asks and photo links with the notes", () => {
+    const instructions = "Remove the side panel and move the form below the header.";
+    const photos = "Photos for reference: <https://example.test/photos?set=one> [more](https://example.test/photos?set=two)";
+    const words = `1. Update the title\n2. Resize the logo\n\n${instructions}\n\n${photos}`;
+
+    expect(structuredAsks(words)).toEqual({
+      asks: ["Update the title", "Resize the logo", instructions],
+      noted: [photos],
+    });
+    expect(structuredAsks(instructions)).toBeNull();
+  });
+
+  it("keeps a genuine question alongside a link without treating reference links as questions", () => {
+    const photos = "Photos for reference: https://example.test/photos?set=one";
+    const question = "Should we use the first photo from <https://example.test/photos?set=one>?";
+    const words = `1. Update the title\n\n${photos}\n\n${question}`;
+
+    expect(structuredAsks(words)?.asks).toEqual(["Update the title", `Your questions: ${question}`]);
+    expect(questionsOf(words)).toEqual([question]);
   });
 });
 

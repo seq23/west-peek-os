@@ -3,6 +3,11 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Numbered partner requests (2027-01-01)
+
+- The partner brief counts direct instructions in their own paragraphs alongside numbered asks and ignores URL query strings when looking for questions.
+- Synthetic parser tests cover reference links, a real question with a link and an instruction after a list. Production behavior is UNPROVEN.
+
 ## Chief helper result receipts (2026-12-30)
 
 - A chief helper accepts one validated JSON result followed by a prose signoff. An absent, malformed, or ambiguous result still fails.
