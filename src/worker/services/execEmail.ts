@@ -28,8 +28,7 @@ export {
   type ExternalEmailApprovalSpec,
 };
 import { COMMITTED_RUN_STATUSES } from "../ai/spend";
-import { recordThreadDelivery, startThread } from "./emailThread";
-import { sha256Hex } from "../../shared/tlc/sponsorSheet";
+import { recordThreadDelivery, startThread, tokenForKey } from "./emailThread";
 import { answerHeaders, messageReference, threadReference } from "../../shared/email/thread";
 import { EmployeeSenderError, employeeSenderHeader } from "../../shared/registry/employeeMail";
 import { TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_PRICING_NOTICE_OBJECT, TLC_RECIPIENTS, isTlcKind, isTlcMail } from "../../shared/tlc/learningClub";
@@ -459,7 +458,7 @@ export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Prom
     to: sendTo,
     subject: rendered.subject,
     firmScope: input.firmScope,
-    ...(input.idempotencyKey ? { token: `wpt_${(await sha256Hex(input.idempotencyKey)).slice(0, 32)}` } : {}),
+    ...(input.idempotencyKey ? { token: await tokenForKey(input.idempotencyKey) } : {}),
   });
 
   let result: EmailSendResult;

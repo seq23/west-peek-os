@@ -198,7 +198,8 @@ The path most changes follow:
 | [docs/RECOVERY.md](docs/RECOVERY.md) | Backup and restore, including the proven production drill |
 | [docs/OUTBOUND_EMAIL_MAP.md](docs/OUTBOUND_EMAIL_MAP.md) | Every West Peek sending path (here and in other repos), how to pause each; read by `tests/outboundEmailMap.test.ts` |
 | [WEST_PEEK_BRAND_SYSTEM.md](WEST_PEEK_BRAND_SYSTEM.md) | Tokens and the brand validator |
-| [IMPLEMENTATION_LEDGER.md](IMPLEMENTATION_LEDGER.md) | What was built, phase by phase |
+| [ledger/](ledger/README.md) | What each change built, one file per change, from 1 January 2027 |
+| [IMPLEMENTATION_LEDGER.md](IMPLEMENTATION_LEDGER.md) | What was built up to 1 January 2027, phase by phase |
 
 The canonical plan this implements lives one directory up as
 `WEST_PEEK_OS_v3_2_14_CANONICAL_MASTER_PLAN.md`. Code comments cite it by section (§28.6, §12A.2),

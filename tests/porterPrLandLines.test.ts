@@ -373,6 +373,12 @@ describe("the landing's review through the real programs' doors", () => {
     expect(r.passed).not.toContain("fund");
   }, 30_000);
 
+  it("a job the script itself routes as private (fund figures in the request) keeps its findings off the pull request too", async () => {
+    const r = await land({ verdict: "FAIL", engineering: "PASS", looked_at: "the whole diff", findings: [{ finding: "The sample fund figure is on the page", blocking: true }] }, 0, { job: { request: "Show the fund size and the management fee." } });
+    expect(r.commented).toContain("It does not pass; findings are on the card.");
+    expect(r.commented).not.toContain("fund figure");
+  }, 30_000);
+
   it("findings go on the pull request as a fail, and pass-line is never called", async () => {
     const r = await land({ verdict: "FAIL", engineering: "PASS", looked_at: "the whole diff", findings: [{ finding: "The form drops the phone number", blocking: true }] });
     expect(r.out.reason).toMatch(/LAND_REVIEW_FAILED/);

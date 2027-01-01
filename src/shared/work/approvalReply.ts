@@ -179,9 +179,12 @@ export const EARLIER_PREVIEW_NOTE_PREFIX = "(Reply to the preview sent before th
  */
 export const NEW_EMAIL_NOTE_PREFIX = "(A new email from the partner, not a reply; read as instructions, never as an answer to the block or an approval.) ";
 
-export function stripLateThreadPrefix(body: string): { late: boolean; text: string } {
-  for (const prefix of [LATE_THREAD_NOTE_PREFIX, EARLIER_PREVIEW_NOTE_PREFIX, NEW_EMAIL_NOTE_PREFIX]) {
-    if (body.startsWith(prefix)) return { late: true, text: body.slice(prefix.length).trim() };
+/** A partner's reply to somebody else that only COPIED this system (services/emailThread.ts#joinCopiedReply). */
+export const COPIED_REPLY_NOTE_PREFIX = "(A partner's email to someone else, with this system copied; read as instructions for the work, never as an answer to the block or an approval.) ";
+
+export function stripLateThreadPrefix(body: string): { late: boolean; copied?: boolean; text: string } {
+  for (const prefix of [LATE_THREAD_NOTE_PREFIX, EARLIER_PREVIEW_NOTE_PREFIX, NEW_EMAIL_NOTE_PREFIX, COPIED_REPLY_NOTE_PREFIX]) {
+    if (body.startsWith(prefix)) return { late: true, ...(prefix === COPIED_REPLY_NOTE_PREFIX ? { copied: true } : {}), text: body.slice(prefix.length).trim() };
   }
   return { late: false, text: body };
 }
