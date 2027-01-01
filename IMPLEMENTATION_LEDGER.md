@@ -3,6 +3,15 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A large deck's reading goes on its card and with a takeover (2026-12-31)
+
+- A successful read of a large emailed deck is now added to its card (its claims and what it does not say) while the
+  card is OPEN, IN_PROGRESS or BLOCKED. It was only given to the card's own worker, in its prompt.
+- A chief who takes a card over is given what that worker is told about the company and its deck. Founder-provided
+  deck claims are therefore now stored on the work card and in the takeover session's brief.
+- PROVEN by `tests/largeDeckReadingReachesTheCard.test.ts` on a local D1 with a stand-in reader. UNPROVEN in production.
+- Not covered: a session taken over, or a card handed on, before the deck is read does not get a later reading.
+
 ## Chief helper result receipts (2026-12-30)
 
 - A chief helper accepts one validated JSON result followed by a prose signoff. An absent, malformed, or ambiguous result still fails.
