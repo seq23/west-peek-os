@@ -6,7 +6,7 @@ import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
 import { claimNextCard, sweepOnce } from "../src/worker/services/workSweep";
-import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, holdsOf, questionsOf, sentencesOf, structuredAsks, type SeatRead } from "../src/worker/services/partnerUnderstood";
+import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, holdsOf, questionsOf, sentencesOf, structuredAsks, understand, type SeatRead } from "../src/worker/services/partnerUnderstood";
 import type { Env } from "../src/worker/env";
 
 /**
@@ -256,6 +256,44 @@ describe("an ask keeps the heading it stands under (27 Dec 2026)", () => {
   });
 });
 
+describe("a paragraph outside his numbered list is what the model read it as (1 Jan 2027)", () => {
+  // Each sentence takes reading: an instruction with no leading verb, and news that looks like work.
+  const wanted = "Make the logo bigger and put the form below the header.";
+  const news = "Update from the venue: doors open at six on Friday.";
+  const asked = "Can you confirm the date for the launch?";
+  const again = "If you only get to one, make it Resize the hero.";
+  const swap = "Swap the hero photo for the new one.";
+  const beside = "Parking is around the back of the hall.";
+  const words = `1. Change the title\n2. Resize the hero\n\n${wanted}\n\n${news}\n\n${asked}\n\n${again}\n\n${swap} ${beside}`;
+  const input = { subject: "Site notes", written: words, employeeId: null, firmScope: "west-peek" };
+
+  it("counts his instruction, notes the news, counts a question once and no numbered item twice", async () => {
+    const read: SeatRead = async () => ({ ok: true, detail: "ok", text: firstRead({ asks: ["Change the title", "Resize the hero", wanted, asked, swap], questions: [asked] }) });
+    const got = await understand(env, { ...input, read });
+    expect(got.asks).toEqual(["Change the title", "Resize the hero", wanted, swap, `Your questions: ${asked}`]);
+    expect(got.noted).toEqual([news, again, beside]);
+    expect(got.via).toBe("MODEL");
+  });
+
+  it("with no model answering, those paragraphs are noted, never dropped or guessed at, and the log says so", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const read: SeatRead = async () => ({ ok: false, out: true, detail: "no seat free", text: "" });
+      const got = await understand(env, { ...input, read });
+      expect(got.asks).toEqual(["Change the title", "Resize the hero", `Your questions: ${asked}`]);
+      expect(got.noted).toEqual([wanted, news, again, swap, beside]);
+      expect(got.via).toBe("STRUCTURE");
+      expect(warn.mock.calls.flat().join(" ")).toContain("any other paragraph outside a numbered list is only noted");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("no numbered list means no structure read at all", () => {
+    expect(structuredAsks(wanted)).toBeNull();
+  });
+});
+
 describe("a link is not a question (1 Jan 2027)", () => {
   const photos = "Photos for reference: <https://example.test/photos?set=one> [more](https://example.test/photos?set=two)";
 
@@ -287,10 +325,10 @@ describe("a link is not a question (1 Jan 2027)", () => {
     expect(sentencesOf("Photos: https://example.test/view")).toEqual(["Photos: https://example.test/view"]);
   });
 
-  it("never cuts a link that is the fifth note, and still keeps only four notes without one", () => {
+  it("cuts no note under a numbered list, the fifth and the link included", () => {
     const notes = ["header", "footer", "team page", "contact page", "sign-up page"].map((p) => `The ${p} stays as it is.`);
     const link = "The sizes are all in https://example.test/sizes";
-    expect(notedUnderAList(...notes, link)).toEqual([...notes.slice(0, 4), link]);
+    expect(notedUnderAList(...notes, link)).toEqual([...notes, link]);
   });
 
   it("reads no question into a www address, one with no https, or one with brackets", () => {
