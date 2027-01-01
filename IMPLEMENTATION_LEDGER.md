@@ -3,15 +3,6 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
-## Numbered partner requests (2027-01-01)
-
-- When a partner numbers his changes, each item is one ask. Each other paragraph is what the model that read the email said it is: its asks are counted once, its questions become one item, and the rest is noted.
-- With no model answering, no paragraph outside the list is guessed to be an ask: a question stays a question, the rest is noted, and the log says so. The verb list that used to guess is deleted.
-- A paragraph with a question mark that the model read nothing from is still a question.
-- A model's quote taken from the middle of a sentence is not counted as an ask.
-- No note is cut under a numbered list (the four-note cap no longer applies there).
-- Synthetic parser tests with a recorded model reply. Production behaviour UNPROVEN.
-
 ## A link is not a question (2027-01-01)
 
 - The word-list read of a partner's email (used when no model answers, and for the paragraphs outside a numbered list) no longer takes the "?" inside a web address for a question of his. A "?" he types after an address still counts. His words are stored with the address unchanged.

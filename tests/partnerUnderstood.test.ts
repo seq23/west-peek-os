@@ -281,7 +281,7 @@ describe("a paragraph outside his numbered list is what the model read it as (1 
       const read: SeatRead = async () => ({ ok: false, out: true, detail: "no seat free", text: "" });
       const got = await understand(env, { ...input, read });
       expect(got.asks).toEqual(["Change the title", "Resize the hero", `Your questions: ${asked}`]);
-      expect(got.noted).toEqual([wanted, news, again, `${swap} ${beside}`]);
+      expect(got.noted).toEqual([wanted, news, again, swap, beside]);
       expect(got.via).toBe("STRUCTURE");
       expect(warn.mock.calls.flat().join(" ")).toContain("any other paragraph outside a numbered list is only noted");
     } finally {
