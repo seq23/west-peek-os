@@ -30,12 +30,12 @@ import { dueLine } from "../../shared/intake/dueTime";
 import type { MissingSecret } from "../../shared/work/localJobs";
 import { doneLines } from "../../shared/work/partnerPractices";
 import { practicesForCard, recordPartnerConstraints } from "./partnerConstraints";
-import { approvedAnswers, askLines, decidedFromAsks, everyAskRecommended, onlyRepliesWeKeep, opensWithApproval, readApprovalReply, readAsks, stripLateThreadPrefix, type ApprovalReading, type Ask } from "../../shared/work/approvalReply";
+import { approvedAnswers, askLines, decidedFromAsks, EARLIER_PREVIEW_NOTE_PREFIX, everyAskRecommended, onlyRepliesWeKeep, opensWithApproval, readApprovalReply, readAsks, stripLateThreadPrefix, type ApprovalReading, type Ask } from "../../shared/work/approvalReply";
 import { defaultReadReplyIntent, readReplyIntent, type ReplyIntent, type ReplyIntentReader } from "./replyIntent";
 import { isReplyToOurs } from "./emailThread";
 import { abandonRun, withdrawUntouchedRun } from "../ai/subscriptionSeats";
 import { alreadyTold, noteAlreadyTold, recordNotice, routedByFor, SEND_FAILED, threadRootFor, type NoticeKind, noticeMailKind } from "./requestReply";
-import { noticeDetail, previewCause, previewSendOnRecord, QUIET_PREVIEW, stampPreviewEmailed } from "./previewStamp";
+import { noticeDetail, previewCause, previewSendOnRecord, PREVIEW_FYI_PREFIX, QUIET_PREVIEW, stampPreviewEmailed } from "./previewStamp";
 import handSentPreviews from "../../shared/hand-sent-previews.json";
 import { isEmailSendEnabled } from "../effects/resendClient";
 import { doneReplyLaneFor, isOn, previewAllPartnerEmailsIsOn, rulesFor, ON_OFF_RULE_KEYS, type KindRule } from "./kindRules";
@@ -1835,7 +1835,7 @@ async function blockOnNewPreview(env: Env, card: WebPropertyChangeCard, before: 
   if (cause.developer && cause.partnerHoldsPreview) {
     const hosts = pagesHostsOf(fresh.property_host ?? null, await loadRegistry(env));
     const link = cleanPreviewUrls(fresh.preview_url, hosts, fresh.branch ?? "");
-    const mailed = await env.WP_OS_DB.prepare("SELECT 1 AS one FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND sent = 1 LIMIT 1").bind(card.id).first<{ one: number }>();
+    const mailed = await env.WP_OS_DB.prepare("SELECT 1 AS one FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND sent = 1 AND cause NOT LIKE ?2 LIMIT 1").bind(card.id, `${PREVIEW_FYI_PREFIX}%`).first<{ one: number }>();
     // A STAGED rebuild (its branch is the old one + "-next") has its own link on purpose: the one he holds stays as it was.
     const staged = Boolean(fresh.branch && before.branch && fresh.branch === `${before.branch}${STAGE_SUFFIX}`);
     if (mailed && link && (staged || link === cleanPreviewUrls(before.preview_url, hosts, before.branch ?? ""))) {
@@ -3096,6 +3096,7 @@ async function approveAtFiling(env: Env, card: WebPropertyChangeCard, row: WebPr
  * mailing a preview that leaves them out.
  */
 export const KEPT_FOR_NEXT_BUILD = "Kept for the next build: the build running now started before you wrote this. Your changes are built next, and the new preview carries them.";
+const KEPT_AFTER_CURRENT_PREVIEW = "Kept for the next build: you asked to see the current preview first. Your added changes are built next.";
 
 /** A stop read while the Mac may be merging: what is true, and nothing more (13 Dec 2026). */
 export const STOP_AT_LANDING = "Read while this was already on its way live. It stops if there is still time; you both hear which by email.";
@@ -3121,16 +3122,17 @@ async function notesSince(env: Env, card: WebPropertyChangeCard, since: string):
 }
 
 /** The partners' words kept while a run was current, oldest first, and a way to mark them taken up. */
-async function keptForNextBuild(env: Env, cardId: string): Promise<{ words: string | null; by: Partner | null; take: (response: string) => Promise<void> }> {
+async function keptForNextBuild(env: Env, cardId: string): Promise<{ words: string | null; by: Partner | null; previewFirst: boolean; take: (response: string) => Promise<void> }> {
   const kept = (
-    await env.WP_OS_DB.prepare("SELECT id, author_id, body FROM work_card_note WHERE work_card_id = ?1 AND response = ?2 ORDER BY created_at ASC").bind(cardId, KEPT_FOR_NEXT_BUILD).all<{ id: string; author_id: string; body: string }>()
+    await env.WP_OS_DB.prepare("SELECT id, author_id, body, response FROM work_card_note WHERE work_card_id = ?1 AND response IN (?2, ?3) ORDER BY created_at ASC").bind(cardId, KEPT_FOR_NEXT_BUILD, KEPT_AFTER_CURRENT_PREVIEW).all<{ id: string; author_id: string; body: string; response: string }>()
   ).results ?? [];
   const words = kept.map((n) => stripLateThreadPrefix(n.body).text.trim()).filter(Boolean).join("\n\n") || null;
   return {
     words,
     by: approvingPartner(kept.at(-1)?.author_id),
+    previewFirst: kept.length > 0 && kept.every((note) => note.response === KEPT_AFTER_CURRENT_PREVIEW),
     take: async (response: string) => {
-      for (const n of kept) await env.WP_OS_DB.prepare("UPDATE work_card_note SET response = ?2 WHERE id = ?1 AND response = ?3").bind(n.id, response, KEPT_FOR_NEXT_BUILD).run();
+      for (const n of kept) await env.WP_OS_DB.prepare("UPDATE work_card_note SET response = ?2 WHERE id = ?1 AND response = ?3").bind(n.id, response, n.response).run();
     },
   };
 }
@@ -3138,15 +3140,46 @@ async function keptForNextBuild(env: Env, cardId: string): Promise<{ words: stri
 /** Words kept while a run was current, joined to anything said this tick: one rebuild for all of them. */
 const joinWords = (a: string | null, b: string | null): string | null => [a, b].filter((x): x is string => Boolean(x && x.trim())).join("\n\n") || null;
 
-/** A finished build whose preview would leave out words the partner said while it ran rebuilds for them instead. */
+/**
+ * A finished green build's preview link ALWAYS goes out at once, then the kept changes rebuild (her words 1 Jan 2027:
+ * "make sure u fix that friction all links get sent"). Holding a finished link until the next build is done is the
+ * friction she ruled out: Scooter waited hours on NYE for a preview that was ready.
+ */
 async function rebuildForKeptWords(env: Env, card: WebPropertyChangeCard, fresh: WebPropertyChangeRow, rules: Record<string, string>): Promise<RunOutcome | null> {
   const kept = await keptForNextBuild(env, card.id);
   if (!kept.words) return null;
+  const previewed = needsPreview(fresh)
+    ? await sendPreviewBeforeRebuild(env, card, fresh)
+    : false;
   await kept.take("Rebuilding the preview with your changes.");
   // The round is not finished, so this build is not a spent attempt (15 Nov 2026): the next one has the same budget.
   await env.WP_OS_DB.prepare("UPDATE work_card SET work_attempts = MAX(COALESCE(work_attempts, 1) - 1, 0) WHERE id = ?1").bind(card.id).run();
-  // The words this finished build was for reach no preview either, so they stay owed beside the kept ones.
-  return requestRebuild(env, card, { ...fresh, current_run_id: null, refresh_intent: fresh.rebuilt_for ? "CHANGES" : fresh.refresh_intent }, "CHANGES", kept.words, rules, { by: kept.by });
+  // If the finished build reached no preview, its changes stay owed beside the kept ones.
+  return requestRebuild(env, card, { ...fresh, current_run_id: null, refresh_intent: !previewed && fresh.rebuilt_for ? "CHANGES" : fresh.refresh_intent }, "CHANGES", kept.words, rules, { by: kept.by });
+}
+
+/** The job's own name from the usual preview subject ("ACTION REQUIRED: <job>: Preview ready"), so two jobs' early links differ. */
+function oneLineTitle(what: string): string {
+  const job = what.replace(/^ACTION REQUIRED:\s*/i, "").replace(/:?\s*(New )?preview ready\s*$/i, "").trim();
+  return job ? `${job}: ` : "";
+}
+
+async function sendPreviewBeforeRebuild(env: Env, card: WebPropertyChangeCard, fresh: WebPropertyChangeRow): Promise<boolean> {
+  const hosts = pagesHostsOf(fresh.property_host, await loadRegistry(env));
+  if (!cleanPreviewUrls(fresh.preview_url, hosts, fresh.branch ?? "")) return false;
+  const cause = `${PREVIEW_FYI_PREFIX}${previewCause(fresh)}`;
+  if (await alreadyTold(env, card.id, "PREVIEW", cause)) return true;
+  const email = await porterNoticeEmail(env, card.id, "PREVIEW");
+  if (!email) return false;
+  const result = await tellRequester(env, card, { kind: "PREVIEW", cause }, {
+    ...email,
+    // No ask, so no action flag: the subject says what it is (reviewer must-fix, 1 Jan 2027).
+    what: `${oneLineTitle(email.what)}Preview ready, update coming`,
+    tldr: "The current preview is ready. The added change is next, and a new preview follows.",
+    ask: null,
+    tldrBullets: [],
+  });
+  return result.sent;
 }
 
 /** What the partners' unread words did this tick: a hold, and/or changes to rebuild the preview with, and whose they were. */
@@ -3575,7 +3608,7 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
    * adds nobody to the network list; leave the privacy page alone") arrived while the first BUILD was claimed. It was
    * "carried into the build" as an answer on the row, which a claimed job never reads again: that build would have
    * mailed a preview without it. Changes said while any BUILD is on the Mac are kept, the same as at the preview, and
-   * the finished build rebuilds for them before any preview or landing (`rebuildForKeptWords`).
+   * the finished build rebuilds before a preview unless the partner asked to see it first (`rebuildForKeptWords`).
    */
   /*
    * ONE TEST FOR "A BUILD IS CURRENT, SO HIS CHANGES WAIT FOR IT" (28 Nov 2026, wc_9f7312e4). At the preview a rebuild
@@ -3658,6 +3691,8 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
      * read below like any note; its "approved" can never land — a note never does — and says so.
      */
     const late = stripLateThreadPrefix(n.body);
+    const earlierPreview = n.body.startsWith(EARLIER_PREVIEW_NOTE_PREFIX);
+    const earlierEmail = earlierPreview ? "earlier preview" : "plan email";
     const body = late.text;
     const read = await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: body, from: writer.email, where: JOB_REPLY }, deps.readIntent);
     const keyword = read.reading;
@@ -3697,8 +3732,9 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
     if (late.late && (keyword.kind === "APPROVED" || keyword.kind === "FORCED" || keyword.kind === "PUBLISH")) {
       // THE APPROVAL BINDS TO THE LATEST PREVIEW (#194). "approved" on the plan email, after the plan
       // was approved and while the preview waits, is recorded and acknowledged — and lands nothing.
-      await ack(atPreview ? "Noted — this answered the plan email. The preview still waits for your approval of it: reply to the preview email." : "Noted — this answered the plan email, which is already approved; the build carries on.");
-      await appendFinding(env, card.id, `${writer.firstName} replied "${body.slice(0, 60)}" on the PLAN email thread after the plan was approved${atPreview ? "; the preview it did not answer still waits for its own approval" : ""}. Nothing landed from it.`);
+      await ack(atPreview ? `Noted — this answered the ${earlierEmail}. The preview still waits for your approval of it: reply to the preview email.` : `Noted — this answered the ${earlierPreview ? "earlier preview" : "plan email, which is already approved"}; the build carries on.`);
+      const thread = earlierPreview ? "earlier preview email thread" : "PLAN email thread after the plan was approved";
+      await appendFinding(env, card.id, `${writer.firstName} replied "${body.slice(0, 60)}" on the ${thread}${atPreview ? "; the preview it did not answer still waits for its own approval" : ""}. Nothing landed from it.`);
       continue;
     }
     /*
@@ -3707,6 +3743,7 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
      * an explicit STOP said in more words → held; anything else is carried as the answer.
      */
     const intent = keyword.kind === "ANSWERS" || keyword.kind === "CHANGES" ? read : null;
+    const keptResponse = intent?.source === "MODEL" && intent.previewBeforeRebuild ? KEPT_AFTER_CURRENT_PREVIEW : KEPT_FOR_NEXT_BUILD;
     /*
      * A CHANGE AFTER A YES (13 Dec 2026): the yes was for a site without it. It is taken back, both partners are told,
      * and the change is built and previewed. A landing already queued or on the Mac is closed first.
@@ -3731,7 +3768,7 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
       const answered = await answerMidFlowQuestion(env, card, intent.question ?? body, deps.answerQuestion, writer, Boolean(intent.changes));
       if (runCurrent && intent.changes) {
         // Answered by email just now; his changes wait for the build that is current, never vanish beside it.
-        await ack(KEPT_FOR_NEXT_BUILD);
+        await ack(keptResponse);
         continue;
       }
       await ack(`${isStillOpen(answered) ? "Told by email" : "Answered by email"}: ${answered.slice(0, 200)}${intent.changes ? " Your instructions are carried into the build." : " The work carries on with the recommendations."}`);
@@ -3745,7 +3782,7 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
     const carried = intent?.changes ?? body;
     if (runCurrent && intent && intent.changes) {
       // A build is on the Mac: a rebuild cannot be queued now, so his words wait for it, never vanish.
-      await ack(KEPT_FOR_NEXT_BUILD);
+      await ack(keptResponse);
       continue;
     }
     if (atPreview && intent && intent.changes) {
@@ -3755,7 +3792,7 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
       continue;
     }
     if (atPreview && intent && !intent.changes) {
-      await ack(late.late ? "Noted — this answered the plan email. The preview still waits for your approval of it: reply to the preview email." : "Noted. The preview still waits for your word on it: reply to the preview email to land it.");
+      await ack(late.late ? `Noted — this answered the ${earlierEmail}. The preview still waits for your approval of it: reply to the preview email.` : "Noted. The preview still waits for your word on it: reply to the preview email to land it.");
       continue;
     }
     await ack(`Carried into the next phase as your answer.${ccSaid ? ` ${ccSaid}` : ""}`);

@@ -967,6 +967,19 @@ it("Wren's mandate over managed agents: rerun, reschedule, merge, start, take ov
   expect((await sw({ op: "take_over", card_id: card, reason: "again" })).code).toBe("NOTHING_TO_TAKE_OVER");
   expect(await sw({ op: "hand_back", card_id: card, note: "Re-ran the fetch; it works now." })).toMatchObject({ ok: true, handed_back: true });
   expect(await db.db.prepare("SELECT held_by FROM work_card WHERE id = ?1").bind(card).first()).toEqual({ held_by: null });
+  // A BLOCKED card handed back goes where the sweep will claim it; one waiting on a partner or a limit stays blocked.
+  const blocked = (reason: string) => db.db.prepare(`UPDATE work_card SET state = 'BLOCKED', block_reason = ?2, block_trying = 'the fixture job', block_stopped = 'It stopped.',
+      block_needed = 'A fix.', block_who = 'ENGINEER', block_actions_json = '[{"key":"DROP"}]', work_attempts = 3, work_last_failure = 'it broke' WHERE id = ?1`).bind(card, reason).run();
+  const afterHandBack = async (reason: string) => {
+    await blocked(reason);
+    expect(await sw({ op: "take_over", card_id: card, reason: "blocked" })).toMatchObject({ ok: true });
+    expect(await sw({ op: "hand_back", card_id: card, note: "Fixed the cause." })).toMatchObject({ ok: true, handed_back: true });
+    return db.db.prepare("SELECT state, work_attempts, held_at FROM work_card WHERE id = ?1").bind(card).first();
+  };
+  expect(await afterHandBack("stopped_part_way")).toEqual({ state: "OPEN", work_attempts: 0, held_at: null });
+  for (const reason of ["a_question_for_you", "permission_to_open_a_page", "daily_limit_reached"]) {
+    expect(await afterHandBack(reason), reason).toEqual({ state: "BLOCKED", work_attempts: 3, held_at: null });
+  }
   const events = (await db.db.prepare(`SELECT event_type FROM event_record WHERE event_type IN ('scheduled_job.chief_rerun', 'scheduled_job.chief_rescheduled',
     'scheduled_job.chief_started', 'scheduled_job.chief_merged', 'work_card.taken_over_by_chief', 'work_card.handed_back_by_chief')`).all<{ event_type: string }>()).results;
   expect(new Set(events.map((e) => e.event_type)).size).toBe(6);

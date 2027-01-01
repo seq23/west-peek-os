@@ -1408,6 +1408,12 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
     await settle(env, row.id, "NOT_SENT", via, asks.length, "the card was closed as needing no action");
     return false;
   }
+  // The card can finish while its email is being read. Keep the asks and skip the receipt.
+  const current = await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(row.card_id).first<{ state: string }>();
+  if (current?.state === "DONE") {
+    await settle(env, row.id, "NOT_SENT", via, asks.length, "the card is already done");
+    return false;
+  }
   const answered = await env.WP_OS_DB.prepare("SELECT 1 AS x FROM work_card_notice WHERE work_card_id = ?1 AND sent = 1 AND sent_at >= ?2 LIMIT 1").bind(row.card_id, row.received_at).first<{ x: number }>();
   if (answered) {
     await settle(env, row.id, "NOT_SENT", via, asks.length, "the door already answered him on this card");

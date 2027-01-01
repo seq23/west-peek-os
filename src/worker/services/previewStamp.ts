@@ -11,6 +11,7 @@ import type { Env } from "../env";
 
 /** The start of the `detail` on a preview notice deliberately kept back: the partner already holds an email. */
 export const QUIET_PREVIEW = "not mailed";
+export const PREVIEW_FYI_PREFIX = "before-rebuild:";
 
 /** The preview email's key: the build's head commit. The green time only for a row written before the commit was kept. */
 export function previewCause(row: { head_sha?: string | null; check_green_at: string | null }): string {
@@ -25,10 +26,11 @@ export function previewCause(row: { head_sha?: string | null; check_green_at: st
 export async function previewSendOnRecord(env: Env, cardId: string, cause: string, greenAt: string | null): Promise<string | null> {
   const asked = await env.WP_OS_DB.prepare(
     `SELECT n.sent_to FROM work_card_notice n WHERE n.work_card_id = ?1 AND n.kind = 'PREVIEW' AND n.sent = 1
+        AND n.cause NOT LIKE ?5
         AND (n.cause = ?2 OR n.sent_at >= ?4 OR EXISTS (SELECT 1 FROM work_card_notice k WHERE k.work_card_id = ?1 AND k.kind = 'PREVIEW'
              AND k.cause = ?2 AND k.sent = 0 AND (k.detail LIKE ?3 OR k.detail LIKE 'held from the partner:%')))
       ORDER BY n.sent_at DESC LIMIT 1`,
-  ).bind(cardId, cause, `${QUIET_PREVIEW}:%`, greenAt).first<{ sent_to: string }>();
+  ).bind(cardId, cause, `${QUIET_PREVIEW}:%`, greenAt, `${PREVIEW_FYI_PREFIX}%`).first<{ sent_to: string }>();
   return asked?.sent_to.trim().toLowerCase() || null;
 }
 
