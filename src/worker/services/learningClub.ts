@@ -15,7 +15,7 @@ import { cannotDetail, steerFor, type Interpreter } from "./instruction";
 import { steeredPrompt } from "../../shared/work/instruction";
 import { applyNames, buildNamesPrompt, holdForName, holdUnnamed, NAMES_ASK, namesWanted } from "./tlcNamedPerson";
 import { isPilot, pilotHeldBack, PILOT_GUESTS, PILOT_TAKES_SPONSORS, PILOT_WORDS, withPilotLine } from "../../shared/tlc/pilot";
-import { pageTextOf, urlIsLive } from "../effects/urlLiveness";
+import { checkLink, pageTextOf, urlIsLive, type LinkCheck } from "../effects/urlLiveness";
 import { createWorkCardInternal } from "./workCards";
 import { sweepIdentity, type SweepCard } from "./workSweep";
 import { sendOrPreview } from "./previewApproval";
@@ -154,7 +154,7 @@ import type { OwnerMailKind } from "../../shared/email/ownerMail";
  *   tlc_topics       (1st of the month)  → Parker picks topics for the three months ahead, emails
  *                                          both partners the packets; picks PROCEED after 3 days
  *                                          unless either partner replies no.
- *   tlc_trend_story  (1st, quarterly)    → Wynn's trend story, every claim on a live, stored page.
+ *   tlc_trend_story  (1st, quarterly)    → Wynn's trend story, on at least three opened, stored pages.
  *   tlc_brand_batch  (Mondays)           → Wynn finds brands for every future club with a topic, nearest
  *                                          first: open clubs' brands are deals, later clubs' wait on
  *                                          Parker's list.
@@ -513,8 +513,8 @@ export async function openTrendStoryCard(env: Env, now: Date, firmScope = "west-
     title: `Wynn: TLC trend story ${quarter}`,
     kind: "TLC_TREND_STORY",
     owner: WYNN,
-    description: "The story of in-person learning clubs in coastal cities, built ONLY from real, live sources stored with the claim each one supports. No invented fact. Refreshed every quarter.",
-    nextAction: "Search, keep only claims whose page answers, store the sources, write the story, email both partners.",
+    description: "The story of in-person learning clubs in coastal cities, built from real sources, each stored with the claim it supports. It needs three pages our check opened; a page that would not open to us is marked as not opened. No invented fact. Refreshed every quarter.",
+    nextAction: "Search, check each page, store the ones that open, write the story, add it to the Research library.",
     firmScope,
   });
   return { ...out, detail: out.opened ? `opened "${out.title}"` : `"${out.title}" is already open` };
@@ -1727,6 +1727,8 @@ export type TlcSearch = (env: Env, actor: Actor, prompt: string) => Promise<{ ok
 export interface TlcDeps {
   search?: TlcSearch;
   urlCheck?: (url: string) => Promise<boolean>;
+  /** The trend story's check, which tells a refused visit from a dead page. */
+  linkCheck?: (url: string) => Promise<LinkCheck>;
   pageText?: (url: string) => Promise<string | null>;
   now?: Date;
   interpret?: Interpreter;
@@ -2151,7 +2153,7 @@ const TLC_STEPS: Record<string, string[]> = {
   TLC_TOPICS: ["read the owner's seed list and the four criteria", "search live pages for each month's topic", "check every source page", "write the packet and the sponsor categories", "email both partners", "wait 3 days for a no"],
   TLC_BOOKING_PACK: ["search NYC hosts, venues, teachers, food, materials and photographers", "check every page", "price each with a book-by date", "total it against the cap and the sponsor cash", "email both partners"],
   TLC_BRAND_BATCH: ["pitch the brands we must pitch first", "search brands in the club's categories", "check each contact page carries the address", "queue the open clubs' brands for the four emails, list the rest for later"],
-  TLC_TREND_STORY: ["search live sources on in-person learning clubs", "keep only claims whose page answers", "store the sources", "write the story", "email both partners"],
+  TLC_TREND_STORY: ["search live sources on in-person learning clubs", "check each cited page", "store the pages that open", "write the story", "add it to the Research library"],
 };
 
 /**
@@ -2200,9 +2202,11 @@ export async function runTlcCard(env: Env, card: SweepCard, deps: TlcDeps = {}):
   };
   const check = deps.urlCheck ?? ((u: string) => urlIsLive(u));
   const pageText = deps.pageText ?? ((u: string) => pageTextOf(u));
+  const injected = deps.urlCheck;
+  const link = deps.linkCheck ?? (injected ? async (u: string) => ({ dead: !(await injected(u)), refused: false, status: null }) : (u: string) => checkLink(u));
   if (!isTlcKind(card.kind)) return { finished: false, blocked: false, progressed: false, detail: `not a Learning Club card (${card.kind})` };
   try {
-    return await runKind(env, card, now, search, check, pageText, deps.renderPdf ?? ((html) => renderHtmlPdf(env, html, { onePage: true })));
+    return await runKind(env, card, now, search, check, pageText, deps.renderPdf ?? ((html) => renderHtmlPdf(env, html, { onePage: true })), link);
   } catch (err) {
     if (err instanceof SteerBlocked) return err.result;
     throw err;
@@ -2215,7 +2219,7 @@ class SteerBlocked extends Error {
   }
 }
 
-async function runKind(env: Env, card: SweepCard, now: Date, search: TlcSearch, check: (u: string) => Promise<boolean>, pageText: (u: string) => Promise<string | null>, renderPdf: PdfRenderer): Promise<TlcRunResult> {
+async function runKind(env: Env, card: SweepCard, now: Date, search: TlcSearch, check: (u: string) => Promise<boolean>, pageText: (u: string) => Promise<string | null>, renderPdf: PdfRenderer, link: (u: string) => Promise<LinkCheck>): Promise<TlcRunResult> {
   switch (card.kind) {
     case "TLC_TOPICS":
       return runTopics(env, card, now, search, check, renderPdf);
@@ -2224,7 +2228,7 @@ async function runKind(env: Env, card: SweepCard, now: Date, search: TlcSearch, 
     case "TLC_BRAND_BATCH":
       return runBrandBatch(env, card, now, search, check, pageText);
     case "TLC_TREND_STORY":
-      return runTrendStory(env, card, now, search, check);
+      return runTrendStory(env, card, now, search, link);
     case "TLC_SPONSOR_DECISION":
       return runDecision(env, card, now);
     case "TLC_BRAND_TALK": // Held for a person: the sweep has nothing to do in a live conversation.
@@ -2862,18 +2866,29 @@ async function affordEvidence(b: Record<string, unknown>, check: (u: string) => 
 
 // ── Wynn: the trend story ───────────────────────────────────────────────────────────────────────
 
-async function runTrendStory(env: Env, card: SweepCard, now: Date, search: TlcSearch, check: (u: string) => Promise<boolean>): Promise<TlcRunResult> {
+async function runTrendStory(env: Env, card: SweepCard, now: Date, search: TlcSearch, link: (u: string) => Promise<LinkCheck>): Promise<TlcRunResult> {
   const found = await search(env, actorFor(WYNN, card.firm_scope), buildTrendPrompt(await storedPlaybook(env), await researchLibrary(env, card.firm_scope)));
   if (!found.ok) return searchFailed(env, card, "Wynn", found, now);
   const raw = jsonIn(found.text) ?? {};
   const story = str(raw.story);
   const sources = ((raw.sources as Array<Record<string, unknown>>) ?? []).map((s) => ({ title: str(s.title), publisher: str(s.publisher) || null, url: str(s.url), published_on: str(s.published_on) || null, claim: str(s.claim) })).filter((s) => s.title && s.claim && isUrl(s.url));
   const live: typeof sources = [];
-  const dead: string[] = [];
-  for (const s of sources) ((await check(s.url)) ? live : dead).push(s as never);
-  // A citation to a dead page is a claim we cannot show; three live ones is the least a story stands on.
+  const dead: typeof sources = [];
+  // A page that turned our check away was never opened: it is not dead, and it is not one of the live ones.
+  const refused: Array<(typeof sources)[number] & { status: number | null }> = [];
+  const failed: string[] = [];
+  for (const s of sources) {
+    const seen = await link(s.url);
+    if (seen.dead) {
+      dead.push(s);
+      failed.push(`${s.url} (${seen.status === null ? "no answer" : `answered ${seen.status}`})`);
+    } else if (seen.refused) refused.push({ ...s, status: seen.status });
+    else live.push(s);
+  }
+  const unopened = refused.length ? `${refused.length} that would not open to our check: ${refused.map((s) => `${s.url} (answered ${s.status})`).join("; ")}` : "";
+  // A citation to a dead page is a claim we cannot show; three opened pages is the least a story stands on.
   if (!story || live.length < 3 || dead.length > 0 && citesDead(story, sources, dead)) {
-    return nothingGood(env, card, "Wynn", `The story did not stand on live sources (${live.length} live, ${dead.length} dead${story ? "" : ", no story"}). Point Wynn at sources, or reply "try again".`);
+    return nothingGood(env, card, "Wynn", `The story did not stand on live sources (${live.length} live, ${dead.length} dead${story ? "" : ", no story"}${unopened ? `, ${unopened}` : ""}). Point Wynn at sources, or reply "try again".${failed.length ? ` Did not open: ${failed.join("; ")}.` : ""}`);
   }
   const quarter = quarterOf(now);
   const storyId = `tls_${crypto.randomUUID()}`;
@@ -2888,7 +2903,8 @@ async function runTrendStory(env: Env, card: SweepCard, now: Date, search: TlcSe
    * and nobody is emailed. Parker and Wynn read the library whenever they build or sell a club.
    */
   await addResearch(env, { kind: "TREND_STORY", title: `Trend story ${quarter}`, body: story, foundAt: now.toISOString(), foundBy: "Wynn", cardId: card.id, firmScope: card.firm_scope });
-  for (const s of live) await addResearch(env, { kind: "TREND_STORY", title: s.claim, sourceTitle: `${s.title}${s.publisher ? `, ${s.publisher}` : ""}`, sourceUrl: s.url, publishedOn: s.published_on, foundAt: now.toISOString(), foundBy: "Wynn", cardId: card.id, firmScope: card.firm_scope });
+  // A refused page goes into the library marked as not opened. It gets no tlc_source row: that table is the checked pages.
+  for (const s of [...live.map((p) => ({ ...p, body: null })), ...refused.map((p) => ({ ...p, body: notOpened(p.status) }))]) await addResearch(env, { kind: "TREND_STORY", title: s.claim, body: s.body, sourceTitle: `${s.title}${s.publisher ? `, ${s.publisher}` : ""}`, sourceUrl: s.url, publishedOn: s.published_on, foundAt: now.toISOString(), foundBy: "Wynn", cardId: card.id, firmScope: card.firm_scope });
   // Wynn's research feeds the ideas list, each labelled with where it came from.
   const ideaNames: string[] = [];
   for (const i of ((raw.topic_ideas as Array<Record<string, unknown>>) ?? []).slice(0, 5)) {
@@ -2896,12 +2912,16 @@ async function runTrendStory(env: Env, card: SweepCard, now: Date, search: TlcSe
     if (!topic || !isIdeaOrigin(i.origin) || i.origin === "OWNER_IDEA" || i.origin === "SUGGESTED_LIST") continue;
     await upsertIdea(env, { topic, origin: i.origin, suggestedBy: "Wynn", suggestedAt: now.toISOString(), note: str(i.reason) || null, sourceRef: card.id, firmScope: card.firm_scope });
     const url = str(i.source_url);
-    await addResearch(env, { kind: i.origin === "BRANDS_SPENDING" ? "BRAND_SPEND" : "TREND", title: str(i.reason) || topic, topic, sourceTitle: str(i.source_title) || null, sourceUrl: isUrl(url) && (await check(url)) ? url : null, foundAt: now.toISOString(), foundBy: "Wynn", cardId: card.id, firmScope: card.firm_scope });
+    const seen = isUrl(url) ? await link(url) : null;
+    await addResearch(env, { kind: i.origin === "BRANDS_SPENDING" ? "BRAND_SPEND" : "TREND", title: str(i.reason) || topic, body: seen?.refused ? notOpened(seen.status) : null, topic, sourceTitle: str(i.source_title) || null, sourceUrl: seen && !seen.dead ? url : null, foundAt: now.toISOString(), foundBy: "Wynn", cardId: card.id, firmScope: card.firm_scope });
     ideaNames.push(`${topic} (${TLC_IDEA_ORIGIN_LABEL[i.origin]})`);
   }
-  await finish(env, card.id, `• Trend story ${quarter} stored with ${live.length} live sources.${ideaNames.length ? ` Ideas added to the list: ${ideaNames.join("; ")}.` : ""}`);
+  await finish(env, card.id, `• Trend story ${quarter} stored with ${live.length} live sources${unopened ? `, ${unopened}` : ""}.${ideaNames.length ? ` Ideas added to the list: ${ideaNames.join("; ")}.` : ""}`);
   return { finished: true, blocked: false, progressed: false, detail: `trend story ${quarter} written` };
 }
+
+/** What the Research library says under a page that turned our check away. */
+const notOpened = (status: number | null): string => `Not opened: this page would not open to our check (answered ${status}), so we have not confirmed what it says.`;
 
 /** True when the story cites, by number, a source whose page was dead. */
 function citesDead(story: string, all: ReadonlyArray<{ url: string }>, dead: readonly unknown[]): boolean {

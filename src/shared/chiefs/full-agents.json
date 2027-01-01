@@ -5,6 +5,15 @@
     "date": "2026-11-23",
     "words": "Chiefs of staff become Claude agents like Noelle (Simone in Boss OS; Wren and Walker in West Peek OS)"
   },
+  "lane_order": {
+    "path": "src/shared/ai/modelOrder.json",
+    "kind": "chief_session",
+    "proof": [
+      { "path": "scripts/lib/model-roles.mjs", "shows": "export function chiefSeats" },
+      { "path": "scripts/duties/partner-session.mjs", "shows": "chiefSeats(" },
+      { "path": "src/worker/services/partnerSession.ts", "shows": "async function draftAfterSeatOutage" }
+    ]
+  },
   "capabilities": [
     {
       "id": "first_read",

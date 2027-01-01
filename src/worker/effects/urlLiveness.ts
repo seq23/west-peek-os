@@ -39,6 +39,44 @@ export async function urlIsLive(url: string, fetchImpl: typeof fetch = fetch): P
 }
 
 /**
+ * DOES A CITED LINK STAND? For the trend story (1 Jan 2027: a link check counted 2 of 9 pages dead although
+ * all open from a Mac). A site that turns an automated visitor away (401, 403, 405, 429, a bot challenge) has
+ * not said the page is missing, so that is `refused`, not `dead`. Everything else `urlIsLive` fails stays dead.
+ */
+const REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 403, 405, 429]);
+
+export interface LinkCheck {
+  dead: boolean;
+  /** The site turned the automated read away; the page was not opened. */
+  refused: boolean;
+  /** Null when nothing answered, or no status is known. */
+  status: number | null;
+}
+
+export async function checkLink(url: string, fetchImpl: typeof fetch = fetch): Promise<LinkCheck> {
+  const guard = guardFeedUrl(url);
+  if (!guard.ok) return { dead: true, refused: false, status: null };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LIVENESS_TIMEOUT_MS);
+  try {
+    const res = await fetchImpl(url, {
+      method: "GET",
+      redirect: "follow",
+      signal: controller.signal,
+      headers: { "user-agent": "WestPeekOS/1.0 (+https://os.joinwestpeek.com)" },
+    });
+    try { await res.body?.cancel(); } catch { /* a body that will not cancel is still a status */ }
+    // A bot challenge can answer 503; Cloudflare says so in this header.
+    const refused = REFUSED_STATUSES.has(res.status) || res.headers.get("cf-mitigated") === "challenge";
+    return { dead: !refused && res.status >= 400, refused, status: res.status };
+  } catch {
+    return { dead: true, refused: false, status: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * THE STATUS A PAGE ANSWERS WITH, or null when nothing answered (DNS, timeout, refused). Same
  * guard, same GET-with-the-body-discarded as `urlIsLive`; the caller decides what a status means.
  * Parker's sponsor evidence (services/roomPacket.ts) treats 401/403/405/429 as "the page exists

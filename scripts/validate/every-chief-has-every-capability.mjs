@@ -45,6 +45,52 @@ export function centralToday(now = Date.now()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(now));
 }
 
+/** The one file that holds the chiefs' model order, and the row in it they walk. */
+export const LANE_ORDER_FILE = "src/shared/ai/modelOrder.json";
+export const LANE_ORDER_KIND = "chief_session";
+
+/**
+ * The list points at the order and never repeats it: every lane row names its credential and its privacy floor, every
+ * free lane takes private text masked only, and the cited code still walks the order. An order that cannot be read is a
+ * failure, never "no limits". Pure.
+ */
+export function laneOrderProblems(data, { read }) {
+  const pointer = data?.lane_order;
+  if (!pointer || typeof pointer !== "object") return ["NO_LANE_ORDER: the list does not point at a model order"];
+  const out = [];
+  for (const key of Object.keys(pointer)) if (!["path", "kind", "proof"].includes(key)) out.push(`LANE_ORDER_SHAPE: "${key}" is not part of a pointer (path, kind, proof)`);
+  if (pointer.path !== LANE_ORDER_FILE) out.push(`LANE_ORDER_FILE: the pointer must be ${LANE_ORDER_FILE}`);
+  if (pointer.kind !== LANE_ORDER_KIND) out.push(`LANE_ORDER_KIND: the pointer must name ${LANE_ORDER_KIND}`);
+  let table = null;
+  try { table = JSON.parse(read(LANE_ORDER_FILE) ?? ""); } catch { table = null; }
+  const lanes = Object.entries(table?.lanes ?? {}).filter(([id]) => !id.startsWith("$"));
+  const order = table?.[LANE_ORDER_KIND]?.lanes;
+  if (!lanes.length || !Array.isArray(order) || !order.length) {
+    return [...out, `LANE_ORDER_UNREAD: ${LANE_ORDER_FILE} has no readable lanes and ${LANE_ORDER_KIND} order`];
+  }
+  const whole = JSON.stringify(data);
+  for (const [id, lane] of lanes) {
+    if (typeof lane?.credential !== "string" || !lane.credential.trim()) out.push(`LANE_NO_CREDENTIAL: lane ${id} names no credential`);
+    if (!["any", "masked"].includes(lane?.floor)) out.push(`LANE_NO_FLOOR: lane ${id} needs floor "any" or "masked"`);
+    else if (lane.free && lane.floor !== "masked") out.push(`LANE_FLOOR_OPEN: free lane ${id} must take private text masked only`);
+    if (new RegExp(`(?<![a-z0-9_])${id}(?![a-z0-9_])`, "i").test(whole)) out.push(`LANE_NAMED: the list names the lane ${id}; it points at the order instead`);
+  }
+  for (const step of order) {
+    const lane = table.lanes[step?.lane];
+    if (!lane) out.push(`LANE_ORDER_UNKNOWN: ${LANE_ORDER_KIND} names a lane with no row`);
+    else if (lane.floor === "masked" && step.masked_only !== true) out.push(`LANE_FLOOR_UNKEPT: the chiefs' order takes ${step.lane} without masked_only`);
+  }
+  const proof = Array.isArray(pointer.proof) ? pointer.proof : [];
+  if (!proof.length) out.push("LANE_ORDER_NO_PROOF: the pointer cites no code that walks the order");
+  for (const p of proof) {
+    const text = typeof p?.path === "string" && !p.path.includes("..") ? read(p.path) : null;
+    if (text == null) out.push(`lane_order: proof ${p?.path ?? "(none)"} does not exist`);
+    else if (typeof p.shows !== "string" || !p.shows.trim()) out.push(`lane_order: proof ${p.path} names no text to find`);
+    else if (!text.includes(p.shows)) out.push(`lane_order: proof ${p.path} no longer holds ${JSON.stringify(p.shows)}`);
+  }
+  return out;
+}
+
 /** Every gap in the list, as one line each; an empty list means every chief is accounted for. Pure. */
 export function problems(data, { today, read, chiefs, pinned = { held: [], owed: [] } }) {
   const out = [];
@@ -151,6 +197,39 @@ export function selfTest() {
   check("not a chief", "not a chief of staff", (d) => { d.agents.Zed = d.agents.Wren; });
   check("a roster chief left off", "Walker: a chief of staff on the roster", () => {}, { ...opts, chiefs: ["Wren", "Walker"] });
   check("zero chiefs (Rule 0)", "NO_AGENTS", (d) => { d.agents = {}; });
+
+  // The lane pointer, judged against a small made-up order. `set` edits the order; null means the file is gone.
+  const order = () => ({
+    lanes: { $comment: "x", paid_one: { credential: "a", floor: "any" }, free_one: { credential: "b", floor: "masked", free: true } },
+    chief_session: { lanes: [{ lane: "paid_one" }, { lane: "free_one", masked_only: true }] },
+  });
+  const lanes = (name, expected, mutate, set = () => {}, raw = null) => {
+    cases += 1;
+    const d = { lane_order: { path: LANE_ORDER_FILE, kind: LANE_ORDER_KIND, proof: [{ path: "a.mjs", shows: "browse" }] } };
+    mutate(d);
+    const table = order();
+    const text = set === null ? null : (set(table), raw ?? JSON.stringify(table));
+    const got = laneOrderProblems(d, { read: (p) => (p === LANE_ORDER_FILE ? text : read(p)) });
+    if (expected === null ? got.length !== 0 : !got.some((line) => line.includes(expected))) bad.push(name);
+  };
+  lanes("a good pointer passes", null, () => {});
+  lanes("no pointer", "NO_LANE_ORDER", (d) => { delete d.lane_order; });
+  lanes("a lane list in the pointer", "LANE_ORDER_SHAPE", (d) => { d.lane_order.lanes = ["x"]; });
+  lanes("another file", "LANE_ORDER_FILE", (d) => { d.lane_order.path = "src/shared/ai/other.json"; });
+  lanes("another row", "LANE_ORDER_KIND", (d) => { d.lane_order.kind = "backup"; });
+  lanes("order file gone", "LANE_ORDER_UNREAD", () => {}, null);
+  lanes("order file unreadable", "LANE_ORDER_UNREAD", () => {}, () => {}, "{not json");
+  lanes("no lanes at all (Rule 0)", "LANE_ORDER_UNREAD", () => {}, (t) => { t.lanes = { $comment: "x" }; });
+  lanes("an empty order (Rule 0)", "LANE_ORDER_UNREAD", () => {}, (t) => { t.chief_session.lanes = []; });
+  lanes("a row with no credential", "LANE_NO_CREDENTIAL", () => {}, (t) => { delete t.lanes.paid_one.credential; });
+  lanes("a row with no floor", "LANE_NO_FLOOR", () => {}, (t) => { delete t.lanes.paid_one.floor; });
+  lanes("an open free lane", "LANE_FLOOR_OPEN", () => {}, (t) => { t.lanes.free_one.floor = "any"; });
+  lanes("a free lane the order takes unmasked", "LANE_FLOOR_UNKEPT", () => {}, (t) => { delete t.chief_session.lanes[1].masked_only; });
+  lanes("a step with no row", "LANE_ORDER_UNKNOWN", () => {}, (t) => { t.chief_session.lanes.push({ lane: "ghost" }); });
+  lanes("the list names a lane", "LANE_NAMED", (d) => { d.note = "runs on free_one first"; });
+  lanes("no proof", "LANE_ORDER_NO_PROOF", (d) => { d.lane_order.proof = []; });
+  lanes("cited code gone", "does not exist", (d) => { d.lane_order.proof[0].path = "gone.mjs"; });
+  lanes("cited symbol gone", "no longer holds", (d) => { d.lane_order.proof[0].shows = "walkTheOrder"; });
   check("zero capabilities (Rule 0)", "NO_CAPABILITIES", (d) => { d.capabilities = []; d.agents.Wren = {}; });
   return { cases, bad };
 }
@@ -167,7 +246,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const chiefs = rosterChiefs();
     const list = loadList();
     const today = centralToday();
-    const found = chiefs.length === 0 ? ["NO_CHIEFS: the roster names no chief of staff"] : problems(list, { today, read: readRepo, chiefs, pinned: PINNED });
+    const found = chiefs.length === 0 ? ["NO_CHIEFS: the roster names no chief of staff"] : [...problems(list, { today, read: readRepo, chiefs, pinned: PINNED }), ...laneOrderProblems(list, { read: readRepo })];
     if (found.length) {
       for (const p of found) console.error(`FAIL ${p}`);
       process.exit(1);
