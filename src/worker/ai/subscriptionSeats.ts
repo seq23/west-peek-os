@@ -635,6 +635,12 @@ export const PARTNER_ASK_FIRST = `CASE WHEN task_class IN ('instruction-interpre
   THEN 0 ELSE 1 END`;
 
 /**
+ * A LANDING IS CLAIMED BEFORE ANYTHING ELSE (1 Jan 2027). It is only queued once a partner approved it, it is short, and
+ * what it waits behind (a build, a chief's session) can hold the Mac for hours. Pure SQL.
+ */
+export const LANDING_FIRST = "CASE WHEN run_kind = 'LOCAL_JOB' AND json_extract(job_json, '$.phase') = 'LAND' THEN 0 ELSE 1 END";
+
+/**
  * A CLOSED CARD'S JOB IS NEVER RUN (13 Dec 2026, wc_911878f4). A developer's hand-back queued a BUILD at 03:51 and the
  * card closed DONE at 04:23 (topbarz-voting #29 had landed 10 Dec); nothing cancelled the job, so at 16:13 the Mac
  * claimed a three-hour Opus build of finished work, ahead of the partner's new ask. Whatever path closes a card, its
@@ -710,7 +716,7 @@ export async function claimRun(
     const candidates =
       (
         await env.WP_OS_DB.prepare(
-          `SELECT id, seat, attachments_json FROM subscription_seat_run WHERE ${OPERATIONS_ENABLED} AND status = 'QUEUED' AND seat IN (${placeholders}) AND run_kind IN (${kindPlaceholders})${canSearch ? "" : " AND needs_search = 0"}${laneCondition(lane, now.toISOString(), macAway)} ORDER BY ${PARTNER_ASK_FIRST}, created_at ASC LIMIT 25`,
+          `SELECT id, seat, attachments_json FROM subscription_seat_run WHERE ${OPERATIONS_ENABLED} AND status = 'QUEUED' AND seat IN (${placeholders}) AND run_kind IN (${kindPlaceholders})${canSearch ? "" : " AND needs_search = 0"}${laneCondition(lane, now.toISOString(), macAway)} ORDER BY ${LANDING_FIRST}, ${PARTNER_ASK_FIRST}, created_at ASC LIMIT 25`,
         )
           .bind(...seats, ...kinds)
           .all<{ id: string; seat: string; attachments_json: string | null }>()

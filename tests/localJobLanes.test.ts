@@ -130,6 +130,13 @@ describe("while the Mac runs a chief's session it can take a LAND and nothing el
     await parkRun(env(), { seat: "claude_code", purpose: "p", prompt: "x", modelAccess: "PUBLIC_MODEL_APPROVED" });
     expect(await claimRun(env(), "mac-jobs", ["claude_code"], new Date(), ["LOCAL_JOB", "ANSWER"], false, "mac-land")).toBeNull();
   });
+  // Approved by a partner, short, and what it waits behind can hold the Mac for hours (1 Jan 2027).
+  it("on the ordinary claim a LAND goes ahead of an older session and an older build", async () => {
+    await park("PARTNER_SESSION", 20);
+    await park("WEB_PROPERTY_CHANGE", 15, "BUILD");
+    const land = await park("WEB_PROPERTY_CHANGE", 0, "LAND");
+    expect((await claim("mac-jobs", "mac"))?.id).toBe(land);
+  });
   it("the claim route takes the lane by name and refuses one it does not know", async () => {
     const ask = (lane: string) => handleRequest(new Request("https://fixture.example/api/subscription-seats/claim", {
       method: "POST", headers: { "x-wpos-dev-user": PARTNERS[0]!.email, "content-type": "application/json" },
