@@ -1310,7 +1310,7 @@ async function handleInboundEmailOnce(
   // tagging or copying a chief, it is an instruction and goes on down the normal path.
   const joinCopied = async (): Promise<boolean> => {
     if (!mail || asked.length > 0 || addressesIn(message.headers.get("to")).some((a) => isChiefAddress(a) || a === INTAKE_MAILBOX.toLowerCase())) return false;
-    const card = await joinCopiedReply(env, { fromHeader: message.headers.get("from"), subject, inReplyTo, references, raw: kept.text ?? "", mail, emlKey: kept.key }, authority.partnerAddress!);
+    const card = await joinCopiedReply(env, { fromHeader: message.headers.get("from"), subject, inReplyTo, references, messageId: inboundMessageKey(message.headers), raw: kept.text ?? "", mail, emlKey: kept.key }, authority.partnerAddress!);
     if (!card) return false;
     await linkStoredMessage(env, kept, card);
     await appendEvent(env, {

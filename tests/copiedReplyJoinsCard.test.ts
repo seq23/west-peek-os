@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
+import { joinCopiedReply } from "../src/worker/services/emailThread";
 import { stripLateThreadPrefix } from "../src/shared/work/approvalReply";
 
 vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteStandIn")).withSiteRead(await orig()));
@@ -41,7 +42,8 @@ beforeEach(async () => {
 });
 
 let n = 0;
-async function mail(from: string, to: string, cc: string, words: string, extra: Record<string, string>): Promise<void> {
+type Part = { name: string; type: string; body: string };
+async function mail(from: string, to: string, cc: string, words: string, extra: Record<string, string>, parts: Part[] = []): Promise<void> {
   const headers = new Headers({
     from: `<${from}>`,
     to,
@@ -51,7 +53,15 @@ async function mail(from: string, to: string, cc: string, words: string, extra: 
     "authentication-results": `mx.cloudflare.net; spf=pass smtp.mailfrom=${from}; dkim=pass header.d=westpeek.ventures; dmarc=pass`,
     ...extra,
   });
-  const raw = [...headers].map(([k, v]) => `${k}: ${v}`).join("\r\n") + `\r\nContent-Type: text/plain\r\n\r\n${words}\r\n`;
+  const body = parts.length === 0
+    ? `Content-Type: text/plain\r\n\r\n${words}\r\n`
+    : [
+        'Content-Type: multipart/mixed; boundary="b1"', "",
+        "--b1", "Content-Type: text/plain; charset=UTF-8", "", words,
+        ...parts.flatMap((f) => ["--b1", `Content-Type: ${f.type}; name="${f.name}"`, `Content-Disposition: attachment; filename="${f.name}"`, "Content-Transfer-Encoding: base64", "", f.body]),
+        "--b1--", "",
+      ].join("\r\n");
+  const raw = [...headers].map(([k, v]) => `${k}: ${v}`).join("\r\n") + `\r\n${body}`;
   const bytes = new TextEncoder().encode(raw);
   await handleInboundEmail({ from, to: OS, headers, raw: new Blob([bytes]).stream(), rawSize: bytes.byteLength }, env);
 }
@@ -86,5 +96,63 @@ describe("a partner's reply to the other partner, with os@ copied, joins the thr
   it("the partner who was sent the preview still approves it by replying to all", async () => {
     await mail(SCOOTER, SEQUOIA, OS, "approved", { "in-reply-to": "<hers@mail.gmail.com>", references: `<${SES}> <${HIS_CHANGES}> <hers@mail.gmail.com>` });
     expect(await cards()).toEqual([{ id: CARD, state: "OPEN", block_answer: "approved" }]);
+  });
+
+  const copied = (words: string, parts: Part[] = [], extra: Record<string, string> = {}) =>
+    mail(SEQUOIA, SCOOTER, OS, words, { "in-reply-to": `<${HIS_CHANGES}>`, references: `<${SES}> <${HIS_CHANGES}>`, ...extra }, parts);
+  const description = async () => (await all<{ description: string | null }>("SELECT description FROM work_card"))[0]!.description ?? "";
+  const steers = () => all<{ body: string; message_id: string | null; from_card_id: string }>("SELECT body, message_id, from_card_id FROM work_steer");
+
+  it("keeps a long reply whole, on the note and on the steer a hand-back matches it by", async () => {
+    const long = `${"Move the pricing under the case studies. ".repeat(125)}LAST WORDS`;
+    await copied(long);
+    const [note] = await notes();
+    expect(stripLateThreadPrefix(note!.body).text).toBe(long);
+    expect(long.length).toBeGreaterThan(5000);
+    expect(await steers()).toEqual([{ body: long, message_id: `m${n}@mail.gmail.com`, from_card_id: CARD }]);
+  });
+
+  it("says where it stopped when a reply is longer than what is kept", async () => {
+    await copied("word ".repeat(1800));
+    const [note] = await notes();
+    expect(note!.body).toContain("cut here at 8,000 of 8,999 characters");
+    expect(note!.body).toContain("the rest is in the stored email");
+  });
+
+  it("names a voice note that could not be transcribed, never files it as words", async () => {
+    env = { ...env, AI: undefined } as Env;
+    await copied("Recording attached.", [{ name: "memo.m4a", type: "audio/mp4", body: btoa("bytes a phone attached") }]);
+    expect(await description()).toContain("could NOT be transcribed");
+    expect(await description()).toContain("memo.m4a");
+    expect((await all("SELECT id FROM event_record WHERE event_type = 'work_card.files_not_opened'")).length).toBe(1);
+  });
+
+  it("joins a voice note's words to what was typed", async () => {
+    const AI = { run: async () => ({ results: { channels: [{ alternatives: [{ transcript: "Make the hero say welcome home." }] }] } }) };
+    env = { ...env, AI } as unknown as Env;
+    await copied("Recording attached.", [{ name: "memo.m4a", type: "audio/mp4", body: btoa("bytes a phone attached") }]);
+    expect(stripLateThreadPrefix((await notes())[0]!.body).text).toContain("Make the hero say welcome home.");
+  });
+
+  it("names a file it could not keep", async () => {
+    await copied("Logo attached.", [{ name: "logo.png", type: "image/png", body: "" }]);
+    expect(await description()).toContain("Could NOT keep a reply's attachment: logo.png (it was empty).");
+  });
+
+  it("hears a second identical stop from a second email, and files one email once", async () => {
+    const first = `m${n + 1}@mail.gmail.com`;
+    await copied("stop");
+    await copied("stop");
+    expect((await notes()).length).toBe(2);
+    const replay = { fromHeader: `<${SEQUOIA}>`, subject: "Re: Porter: Preview ready", inReplyTo: `<${HIS_CHANGES}>`, references: `<${SES}>`, messageId: first, raw: "Content-Type: text/plain\r\n\r\nstop\r\n", emlKey: null };
+    const { mailOf } = await import("../src/worker/effects/mail");
+    expect(await joinCopiedReply(env, { ...replay, mail: await mailOf(replay.raw) }, SEQUOIA)).toBe(CARD);
+    expect((await notes()).length).toBe(2);
+  });
+
+  it("says on a waiting card that the words are there and answered nothing", async () => {
+    await copied("Use the orange.");
+    expect(await description()).toContain("Sequoia wrote to someone else on this job's thread");
+    expect(await description()).toContain("still waits for the answer it asked for");
   });
 });

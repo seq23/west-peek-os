@@ -170,6 +170,7 @@ export function changesTextOf(text: string): string {
  * that writes it and the runner that reads it.
  */
 export const LATE_THREAD_NOTE_PREFIX = "(Reply on the earlier email thread; read as instructions, never as an approval of the preview.) ";
+export const EARLIER_PREVIEW_NOTE_PREFIX = "(Reply to the preview sent before the latest changes.) ";
 
 /**
  * A NEW EMAIL (NOT A REPLY) THAT JOINED A BLOCKED CARD (9 Oct 2026, rule 1b). Its words are the
@@ -182,7 +183,7 @@ export const NEW_EMAIL_NOTE_PREFIX = "(A new email from the partner, not a reply
 export const COPIED_REPLY_NOTE_PREFIX = "(A partner's email to someone else, with this system copied; read as instructions for the work, never as an answer to the block or an approval.) ";
 
 export function stripLateThreadPrefix(body: string): { late: boolean; copied?: boolean; text: string } {
-  for (const prefix of [LATE_THREAD_NOTE_PREFIX, NEW_EMAIL_NOTE_PREFIX, COPIED_REPLY_NOTE_PREFIX]) {
+  for (const prefix of [LATE_THREAD_NOTE_PREFIX, EARLIER_PREVIEW_NOTE_PREFIX, NEW_EMAIL_NOTE_PREFIX, COPIED_REPLY_NOTE_PREFIX]) {
     if (body.startsWith(prefix)) return { late: true, ...(prefix === COPIED_REPLY_NOTE_PREFIX ? { copied: true } : {}), text: body.slice(prefix.length).trim() };
   }
   return { late: false, text: body };

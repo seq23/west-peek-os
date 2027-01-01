@@ -69,6 +69,8 @@ export interface ReplyIntent {
   landNow?: { part: string | null } | null;
   /** Instructions or answers to carry into the work, or null when the reply asks for nothing to change. */
   changes: string | null;
+  /** Explicitly asked to see the current build before the additional changes are made. */
+  previewBeforeRebuild?: boolean;
   /** The question the partner asked, when the reply is (or contains) one. */
   question: string | null;
   /**
@@ -175,6 +177,7 @@ const REPLY_FIELDS = z.object({
   seat: z.string().nullable().describe("the employee's first name when door is ROUTE, else null"),
   buildIn: z.enum(["OS", "EXISTING", "NEW"]).nullable().describe("where a BUILD goes, else null"),
   changes: z.string().nullable().describe("the instructions, corrections or answers to apply, in the partner's own words, or null"),
+  previewBeforeRebuild: z.boolean().optional().describe("true only when the partner adds changes but explicitly asks to receive the current build's preview without waiting for them"),
   question: z.string().nullable().describe("the one question asked, or null"),
   reason: z.string().describe("one short sentence"),
   landNow: z.object({ part: z.string().nullable() }).nullable().optional().describe("set only when he tells us, now, to put work live; part: his words naming the one part he means, null when he means all of it. null when he asks when, asks for a preview, or puts a condition on it"),
@@ -243,7 +246,7 @@ function fromReader(read: ReplyRead, text: string): Omit<ReplyIntent, "aiRunId">
     said === "STOP" ? { kind: "REFUSED", text: text.trim() } : changes && said !== "NOTHING" ? { kind: "CHANGES", text: changes } : approval !== "NONE" ? { kind: approval } : { kind: "ANSWERS", text: text.trim() };
   const sites = Array.isArray(read.sites) ? read.sites.map((h) => String(h).trim().toLowerCase()).filter(Boolean) : undefined;
   const landNow = said !== "STOP" && read.landNow ? { part: given(read.landNow.part) || null } : null;
-  const base = { ...(landNow ? { landNow } : {}), source: "MODEL" as const, door, seat: door === "ROUTE" ? seat : null, buildIn: door === "BUILD" || said === "FIX" ? buildIn : null, reason, reading, approves, ...(sites ? { sites } : {}), websiteJob: read.websiteJob };
+  const base = { ...(landNow ? { landNow } : {}), ...(read.previewBeforeRebuild && changes && (said === "CONTINUE" || said === "QUESTION") ? { previewBeforeRebuild: true } : {}), source: "MODEL" as const, door, seat: door === "ROUTE" ? seat : null, buildIn: door === "BUILD" || said === "FIX" ? buildIn : null, reason, reading, approves, ...(sites ? { sites } : {}), websiteJob: read.websiteJob };
   if (said === "FIX") {
     // A fault report is instructions to fix it, in his words — never a question to answer.
     const fix = (words ?? readChanges ?? "").slice(0, PARTNER_ANSWER_MAX - FAULT_PREFIX.length);

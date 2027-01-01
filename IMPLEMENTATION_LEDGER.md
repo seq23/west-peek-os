@@ -3,6 +3,24 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A partner's copied reply is kept whole and nothing in it is dropped silently (2027-01-01)
+
+Review repair of the copied-reply door (`joinCopiedReply`, #967).
+
+- The note and the steer keep the reply through the one stated cap (`keptWords`), not a silent 3,800-character slice.
+- Voice notes are transcribed as the ordinary reply door does; one that cannot be heard, and a file that cannot be kept, is named on the card.
+- One email files one note, keyed by its Message-ID; a second identical "stop" in a second email is still heard.
+- A waiting card says the words are there and that they did not answer it.
+
+Proof: `tests/copiedReplyJoinsCard.test.ts` 10 passed; each of six fixes undone turns its test red. Not proven on a real email.
+
+## Partner receipts, previews, and email links (2027-01-01)
+
+- A late first read keeps the asks on a finished card and settles the receipt without sending it.
+- A finished green preview's link always goes out at once (her ruling 1 Jan 2027: "all links get sent"), with a plain subject naming the job; changes said while it built are queued and rebuilt. Only the rebuilt preview asks for approval, and a reply to the earlier preview cannot approve it.
+- Executive email formatting preserves web URLs, including numeric query values, while bolding figures in the surrounding text.
+- PROVEN locally with synthetic requests and rendered email. Production delivery is UNPROVEN.
+
 ## Chief helper result receipts (2026-12-30)
 
 - A chief helper accepts one validated JSON result followed by a prose signoff. An absent, malformed, or ambiguous result still fails.

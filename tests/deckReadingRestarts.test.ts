@@ -109,6 +109,21 @@ describe("a deck no model finished reading", () => {
   });
 });
 
+describe("a company name longer than D1's 50-byte pattern limit", () => {
+  const name = "Example Northern Lantern Orchard Robotics and Storage Cooperative";
+
+  it("is found by its whole name or its start, past the pattern limit", async () => {
+    await env.WP_OS_DB.prepare("INSERT INTO canonical_company (id, canonical_name, sector, created_by) VALUES ('co_long', ?1, 'Robotics', 'test')")
+      .bind(`${name} Holdings`)
+      .run();
+    expect(new TextEncoder().encode(name).length).toBeGreaterThan(50);
+    for (const title of [`Deck: ${name} Holdings`, `Scouted: ${name.toUpperCase()}`]) {
+      expect((await companyKnowledge(env, title, "card")).join("\n")).toMatch(/sector Robotics/);
+    }
+    expect(await companyKnowledge(env, "Deal flow: Lantern Orchard", "card")).toEqual([]);
+  });
+});
+
 describe("a deck whose file is the trouble", () => {
   it("is FAILED at once", async () => {
     await queue("d1");
