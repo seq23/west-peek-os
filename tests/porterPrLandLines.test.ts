@@ -203,6 +203,7 @@ describe("a missing fresh review is arranged, and only an honest PASS lands", ()
     expect((await w.review()).reason).toMatch(/LAND_REVIEW_FAILED/);
     expect(w.turns()).toBe(0);
     expect(standingFail([fail], "c".repeat(40)), "a new commit is a new question").toBeNull();
+    expect(standingFail([{ ...fail, body: `VERDICT: fail\n\nCompare the form with ${"c".repeat(40)}` }], HEAD)).not.toBeNull();
     expect(standingFail([fail, { authorAssociation: "OWNER", body: "Ship-ready: PASS — someone looked at it" }], HEAD)).toBeNull();
     expect(standingFail([{ ...fail, authorAssociation: "NONE" }], HEAD), "a passer-by rules on nothing").toBeNull();
   });
@@ -216,10 +217,33 @@ describe("a missing fresh review is arranged, and only an honest PASS lands", ()
     }
   });
 
+  it("a failing owner review posted during the turn prevents an automatic sign-off", async () => {
+    const views = [
+      { head: HEAD, comments: [] },
+      { head: HEAD, comments: [{ authorAssociation: "OWNER", body: `VERDICT: fail at ${HEAD.slice(0, 12)}\n\nThe form drops a field.` }] },
+    ];
+    const postPass = vi.fn(async () => ({ ok: true }));
+    const postFail = vi.fn(async () => ({ ok: true }));
+    const result = await freshReview({ number: 41, runId: "run_sample", reviewer: wants }, {
+      view: async () => views.shift() ?? null,
+      turn: async () => ({ text: ruling() }),
+      postPass,
+      postFail,
+    });
+    expect(result.reason).toMatch(/LAND_REVIEW_FAILED/);
+    expect(postPass).not.toHaveBeenCalled();
+    expect(postFail).not.toHaveBeenCalled();
+  });
+
   it("a PASS that carries a blocking finding, or skipped the engineering list, is not a PASS", () => {
     expect(readFreshReview(ruling({ findings: [{ finding: "Anyone can read the list", blocking: true }] }))?.pass).toBe(false);
     expect(readFreshReview(ruling({ engineering: "FAIL", findings: [{ finding: "No test covers the new path", blocking: false }] }))?.pass).toBe(false);
     expect(readFreshReview(ruling({ findings: [{ finding: "The label could be shorter", blocking: false }] }))?.pass).toBe(true);
+  });
+
+  it("an incomplete finding cannot be read as a PASS", () => {
+    expect(readFreshReview(ruling({ findings: [{ finding: "An attachment is exposed" }] }))).toBeNull();
+    expect(readFreshReview(ruling({ findings: [{ finding: "", blocking: true }] }))).toBeNull();
   });
 
   it("a launch, a stop that is not a review, or a pull request with no address is never arranged", async () => {
@@ -245,7 +269,7 @@ describe("the landing's review through the real programs' doors", () => {
   afterEach(() => vi.unstubAllEnvs());
   const HEAD = "3091c0a7".padEnd(40, "b");
 
-  async function land(verdict: object) {
+  async function land(verdict: object, modelExit = 0) {
     const home = mkdtempSync(path.join(tmpdir(), "landreview-home-"));
     const bin = path.join(home, "bin");
     const jobDir = path.join(home, "job");
@@ -257,7 +281,7 @@ describe("the landing's review through the real programs' doors", () => {
     tool("land", `[ -f "${home}/passed" ] && exit 0\ncat "${home}/stop.txt"; exit 1`);
     tool("gh", `if [ "$2" = view ]; then echo '{"headRefOid":"${HEAD}","comments":[]}'; else printf '%s\\n' "$@" > "${home}/commented"; fi`);
     tool("pass-line", `printf '%s\\n' "$@" > "${home}/passed"`);
-    tool("claude", `cat > "${home}/prompt"\ncp "${home}/verdict.json" "${jobDir}/result-LAND-review-41.json"\necho '{}'`);
+    tool("claude", `cat > "${home}/prompt"\ncp "${home}/verdict.json" "${jobDir}/result-LAND-review-41.json"\necho '{}'\nexit ${modelExit}`);
     vi.stubEnv("HOME", home);
     vi.stubEnv("PATH", `${bin}:/usr/bin:/bin`);
     vi.stubEnv("WP_CLAUDE_CODE_OAUTH_TOKEN", "fixture");
@@ -281,5 +305,12 @@ describe("the landing's review through the real programs' doors", () => {
     expect(r.out.reason).toMatch(/LAND_REVIEW_FAILED/);
     expect(r.commented).toMatch(/VERDICT: fail at 3091c0a7bbbb[\s\S]*drops the phone number/);
     expect(r.passed).toBe("");
+  }, 30_000);
+
+  it("a model that exits unsuccessfully cannot sign off with a file it left behind", async () => {
+    const r = await land({ verdict: "PASS", engineering: "PASS", looked_at: "the whole diff and tests", findings: [] }, 1);
+    expect(r.out.reason).toMatch(/LAND_REVIEW_NOT_DONE/);
+    expect(r.passed).toBe("");
+    expect(r.commented).toBe("");
   }, 30_000);
 });

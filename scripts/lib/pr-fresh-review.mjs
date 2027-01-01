@@ -34,7 +34,9 @@ export function readFreshReview(text) {
     return null;
   }
   if (!j || typeof j !== "object" || !["PASS", "FAIL"].includes(j.verdict) || !["PASS", "FAIL"].includes(j.engineering) || !Array.isArray(j.findings)) return null;
-  const findings = j.findings.map((f) => ({ finding: publicLine(f?.finding, 600), blocking: f?.blocking === true })).filter((f) => f.finding);
+  if (typeof j.looked_at !== "string" || j.findings.some((f) => typeof f?.finding !== "string" || typeof f.blocking !== "boolean")) return null;
+  const findings = j.findings.map((f) => ({ finding: publicLine(f.finding, 600), blocking: f.blocking }));
+  if (findings.some((f) => !f.finding)) return null;
   const lookedAt = publicLine(j.looked_at, 300);
   const pass = j.verdict === "PASS" && j.engineering === "PASS" && !findings.some((f) => f.blocking);
   // A PASS says what was opened; a FAIL says what is wrong. Without that it is no ruling.
@@ -47,8 +49,8 @@ export function standingFail(comments, head) {
   const own = (Array.isArray(comments) ? comments : []).filter((c) => c?.authorAssociation === "OWNER").map((c) => String(c.body ?? ""));
   const at = own.findLastIndex((b) => /^\W*verdict:\W*fail\b/i.test(b));
   if (at < 0 || own.slice(at + 1).some((b) => /^[\s>*-]*Ship-ready: *PASS\b/im.test(b))) return null;
-  const named = (own[at].match(/\b[0-9a-f]{7,40}\b/gi) ?? []).filter((t) => /[a-f]/i.test(t));
-  return !named.length || named.some((t) => head.startsWith(t.toLowerCase())) ? own[at] : null;
+  const named = /^\W*verdict:\W*fail\s+at\s+([0-9a-f]{7,40})\b/i.exec(own[at].split("\n", 1)[0])?.[1];
+  return !named || head.startsWith(named.toLowerCase()) ? own[at] : null;
 }
 
 /** What the reviewer is told. Pure. */
@@ -93,10 +95,14 @@ export function freshReviewPrompt({ number, url, head, why, request, plan, outPa
 export async function freshReview({ number, runId, reviewer }, { view, turn, postPass, postFail }) {
   const notDone = (why, more = {}) => ({ ok: false, reason: `NAMED STOP [LAND_REVIEW_NOT_DONE] PR #${number} needs a fresh review before it lands and none was finished, so nothing was posted or landed: ${why}`.slice(0, 1200), ...more });
   const failed = (head, what) => ({ ok: false, reason: `NAMED STOP [LAND_REVIEW_FAILED] a fresh reviewer read PR #${number} at ${head.slice(0, 8)} and it does not pass, so it was not landed: ${what}`.slice(0, 1500) });
+  const alreadyFailed = ({ comments, head }) => {
+    const stands = standingFail(comments, head);
+    return stands ? failed(head, `this commit already has a failing review. ${publicLine(stands, 900)}`) : null;
+  };
   const before = await view();
   if (!before?.head) return notDone("GitHub did not give the pull request's commit");
-  const stands = standingFail(before.comments, before.head);
-  if (stands) return failed(before.head, `this commit already has a failing review. ${stands.replace(/\s+/g, " ").slice(0, 900)}`);
+  const previous = alreadyFailed(before);
+  if (previous) return previous;
 
   const said = await turn(before.head, reviewer.map((c) => c.why).join(" ").slice(0, 1000));
   if (said.spent) return notDone(said.spent.reason, { waits_seconds: said.spent.waits_seconds });
@@ -105,6 +111,8 @@ export async function freshReview({ number, runId, reviewer }, { view, turn, pos
   // A ruling is for the commit that was read. One pushed meanwhile was seen by nobody.
   const now = await view();
   if (now?.head !== before.head) return notDone("the branch changed, or could not be read again, while it was being reviewed");
+  const current = alreadyFailed(now);
+  if (current) return current;
 
   const head = before.head.slice(0, 12);
   const notes = ruling.findings.map((f) => `- ${f.blocking ? "Blocking" : "Note"}: ${f.finding}`).join("\n");

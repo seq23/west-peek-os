@@ -81,11 +81,12 @@ export function eachMissingOnce(items: readonly MissingMaterial[], known: readon
 /** The email section. Null when nothing is missing, so a card without a gap renders exactly as before. */
 export function missingMaterialsSection(items: readonly MissingMaterial[], stage: "ASK" | "STILL"): { label: string; bullets: string[] } | null {
   if (items.length === 0) return null;
+  const visible = stage === "STILL" ? eachMissingOnce(items) : items;
   return {
     label: stage === "ASK" ? "Missing materials — please send these" : "Still missing",
     bullets: [
       // Plain bullets: the email renderer bullets them, and strips a leading number anyway.
-      ...items.map((m) => `${m.item} — for ${m.where}`),
+      ...visible.map((m) => `${m.item} — for ${m.where}`),
       stage === "ASK" ? HOW_TO_SEND_MATERIALS : `These went out as marked placeholders. ${HOW_TO_SEND_MATERIALS}`,
     ],
   };

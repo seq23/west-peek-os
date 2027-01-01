@@ -2079,7 +2079,7 @@ async function reviewForLanding({ job, names, jobDir, packageDir, ctx, progress,
       writeFileSync(path.join(jobDir, `prompt-LAND-review-${number}.md`), prompt);
       const r = await runReview({ job, prompt, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir, skills].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal, onLine: progress });
       writeFileSync(path.join(jobDir, `claude-LAND-review-${number}.out`), `${r.out}\n--- stderr ---\n${r.err}`);
-      const text = existsSync(outPath) ? readFileSync(outPath, "utf8") : null;
+      const text = r.code === 0 && !signal.aborted && existsSync(outPath) ? readFileSync(outPath, "utf8") : null;
       return { text, spent: spentReport("LAND", r, text) };
     },
     postPass: (line) => tried(path.join(homedir(), "bin", "pass-line"), [String(url).replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/.*$/, "$1"), String(number), line]),

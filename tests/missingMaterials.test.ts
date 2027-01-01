@@ -398,4 +398,9 @@ describe("one missing item is one entry (1 Jan 2027)", () => {
     expect(eachMissingOnce(two, [beat])).toEqual(two);
     expect(knownMissing("Sample beat", [beat]), "part of a name is not the item").toBeNull();
   });
+
+  it("a previously stored duplicate renders once in the Still missing section", () => {
+    const section = missingMaterialsSection([whole, beat], "STILL");
+    expect(section?.bullets.filter((bullet) => bullet.includes(beat.item))).toEqual([`${beat.item} — for ${beat.where}`]);
+  });
 });
