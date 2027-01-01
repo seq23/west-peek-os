@@ -15,3 +15,6 @@ export declare function problems(
 ): string[];
 export declare function rosterChiefs(read?: (path: string) => string | null): string[];
 export declare function selfTest(): { cases: number; bad: string[] };
+export declare const LANE_ORDER_FILE: string;
+export declare const LANE_ORDER_KIND: string;
+export declare function laneOrderProblems(data: unknown, opts: { read: (path: string) => string | null }): string[];

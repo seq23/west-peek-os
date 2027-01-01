@@ -216,6 +216,11 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   | Chiefs' sessions (Wren, Walker) | their own turns | West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → Codex (her plan) → agy Claude (her plan) → agy Gemini (her plan) → Cloudflare Workers AI → Gemini free → OpenRouter free |
   <!-- model-order:end -->
 
+  Each lane in `modelOrder.json` also names its `credential` (the key, seat or allowance it spends) and its privacy
+  `floor` (`any`, or `masked`: private text only with names masked first). The full-agents list points at the chiefs'
+  order (`lane_order`) and repeats no lane; `npm run validate:full-agents` refuses a row without either field, a free
+  lane open to unmasked text, and a cited symbol the code no longer has.
+
   How to read the table (all of it from `modelOrder.json`, nothing here is a second copy): West Peek's own Claude comes
   first (its seat, then its Claude API key **only while that key has credit**: out of credit or a billing error moves
   on, it is not a stop). Next come her own Codex and agy (owner, 18 Dec 2026: "i dont care if westpeek OS uses my

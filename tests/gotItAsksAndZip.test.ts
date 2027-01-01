@@ -152,12 +152,12 @@ afterAll(async () => {
 });
 
 describe("the Got it counts what he asked, in his words", () => {
-  it("a dashboard-shaped email is exactly its nine numbered changes plus one questions item: no praise, no fragment, whatever the reader says", async () => {
+  it("a dashboard-shaped email is exactly its nine numbered changes plus one questions item, no praise and no fragment", async () => {
     let modelCalls = 0;
-    const junk: SeatRead = async () => { modelCalls += 1; return { ok: true, text: firstRead({ asks: ["Attached is", "in good shape"] }), detail: "ok" }; };
-    const out = await understand(env, { subject: "Re: Porter: dashboard", written: DASHBOARD, read: junk, employeeId: null, firmScope: "west-peek" });
-    // Every email gets its first read (holds, files); a numbered email's asks still come from its structure, so a
-    // reader that returns fragments and praise as asks changes nothing.
+    // The reader reads his praise and his idea for later as what they are: nothing outside the list is an ask.
+    const reader: SeatRead = async () => { modelCalls += 1; return { ok: true, text: firstRead({ asks: [] }), detail: "ok" }; };
+    const out = await understand(env, { subject: "Re: Porter: dashboard", written: DASHBOARD, read: reader, employeeId: null, firmScope: "west-peek" });
+    // Every email gets its first read (holds, files); a numbered email's changes come from its structure.
     expect(modelCalls, "the first read is asked once").toBe(1);
     expect(out.asks).toHaveLength(10);
     const nine = out.asks.slice(0, 9);
@@ -173,9 +173,22 @@ describe("the Got it counts what he asked, in his words", () => {
       const words = a.startsWith(QUESTIONS_LEAD) ? a.slice(QUESTIONS_LEAD.length) : a;
       for (const piece of words.split(/; |: (?=Event)/)) expect(norm(DASHBOARD).includes(norm(piece)), `his words: ${piece}`).toBe(true);
     }
-    expect(out.noted, "the idea for later is kept as noted, not asked").toEqual(["Transcript-assisted Discovery notes are an idea for later, not this build."]);
+    expect(out.noted, "the idea for later is kept as noted, not asked").toContain("Transcript-assisted Discovery notes are an idea for later, not this build.");
     const email = gotItEmail({ employee: "Porter", subject: "dashboard", asks: out.asks, next: out.next, unopened: [], noted: out.noted });
     expect(email.tldr).toMatch(/^Got it\. 10 things you asked/);
+  });
+
+  it("whatever the reader says, his nine numbered changes are listed word for word, and words that are not his are asked about", async () => {
+    const junk: SeatRead = async () => ({ ok: true, text: firstRead({ asks: ["Attached is", "in good shape"] }), detail: "ok" });
+    const out = await understand(env, { subject: "Re: Porter: dashboard", written: DASHBOARD, read: junk, employeeId: null, firmScope: "west-peek" });
+    const numbered = DASHBOARD.split("\n").filter((l) => /^\d\. /.test(l)).map((l) => l.slice(3));
+    expect(numbered).toHaveLength(9);
+    const listed = out.asks.filter((a) => numbered.some((head) => a.startsWith(head)));
+    expect(listed.map((a) => numbered.findIndex((head) => a.startsWith(head)))).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    // What the reader calls an ask in his own words is listed as the reader gave it; code does not second-guess it.
+    expect(out.asks).toContain("in good shape");
+    expect(out.brief.questions).toContain('Did you ask for this? It is not in your words: "Attached is"');
+    expect(out.asks).not.toContain("Attached is");
   });
 
   it("a list item's bullets then a new sentence read as one item, and a plain question is not called clarify-first", async () => {

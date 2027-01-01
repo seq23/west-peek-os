@@ -477,10 +477,8 @@ function unwrapped(words: string): string {
     .join("\n\n");
 }
 
-/** A remark on how something IS (praise, status, a greeting), not something he asked for. */
-const REMARK = /^(?:hi|hey|hello|thanks|thank you|cheers|best|regards|changes)\b[^a-z]*\w*[,!.:]?$|\b(?:in (?:good|great) shape|looks? (?:good|great)|love (?:it|this|the)|nice work|great work|well done|thank you|thanks)\b/i;
-/** Too short to be a thing he asked for on its own: a fragment of a sentence. A line holding a web address never is. */
-const isFragment = (s: string): boolean => !holdsAddress(s) && (s.split(/\s+/).filter((w) => /[a-z]/i.test(w)).length < 3 || /[:,;–—-]$/.test(s.trim()));
+/** A remark on how something IS (praise, status, thanks, a greeting), and nothing after it: never a clause inside an ask. */
+const REMARK = /^(?:hi|hey|hello|thanks|thank you|cheers|best|regards|changes)\b[^a-z]*\w*[,!.:]?$|^(?:thanks|thank you)(?: so much| very much| again| both| all)?(?: for\b[^,;:]*)?[.!]*$|\b(?:in (?:good|great) shape|looks? (?:good|great)|love (?:it|this)|nice work|great work|well done)(?: now| overall| so far| to me)?[\s.!]*$|^(?:i )?love the\b[^,;:]{0,30}$/i;
 
 /** A heading that only says "a list follows": it changes nothing about what an item under it means. */
 const PLAIN_HEADING = /^(?:(?:my|the|some|a few|more|other|two|three|four|five|six|\d+) )?(?:changes|asks|requests|items|things|notes|list|updates|edits|feedback|to-?dos?)$/i;
@@ -532,16 +530,15 @@ export function underHeading(ask: string, words: string): string[] {
   return [...new Set(found.map((x) => `${x.heading}: ${ask}`))];
 }
 
-/** "Remove: Logo" is a whole ask, however short: its heading says what to do with it. */
-const hasHeading = (ask: string, words: string): boolean => headedItems(words).some((x) => ask.startsWith(`${x.heading}: `));
-
-/** His sentences, as written: the no-model "Got it" when the email has no list. Whole sentences, never fragments. */
+/** His sentences, as written: the no-model "Got it" when the email has no list. Every one but praise and greetings. */
 export function sentencesOf(words: string): string[] {
   return unwrapped(words)
     .split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9"“(])/)
     .map((s) => s.replace(/^[\s\-–—•*]+|\s+$/g, "").replace(/\s+/g, " "))
     .flatMap((s) => underHeading(s, words))
-    .filter((s) => /[a-z]{2}/i.test(s) && (hasHeading(s, words) || !isFragment(s)) && !REMARK.test(s));
+    .filter((s) => /[a-z]{2}/i.test(s) && !REMARK.test(s))
+    // "Remove:" alone says nothing once each item under it carries it.
+    .filter((s, _i, all) => !(s.endsWith(":") && all.some((o) => o.startsWith(`${s} `))));
 }
 
 /** The one item his clarify-first questions become: it says so, and carries his words. */
@@ -551,18 +548,30 @@ export const QUESTIONS_PLAIN = "Your questions: ";
 const BEFORE_BUILDING = /^(?:before (?:building|you build|you start|starting|we build|going)|let'?s (?:clarify|confirm))/i;
 /** A paragraph that asks to clarify or answer something before the work goes on. */
 const CLARIFY_FIRST = /\?|^(?:before (?:building|you build|you start|starting|we build|going)|let'?s (?:clarify|confirm|talk)|can you (?:confirm|clarify|tell)|please (?:confirm|clarify)|what (?:can|is|are|do)|which\b|how (?:do|does|should|will))/i;
+const LATER = /\b(?:ideas? for later|for later|not (?:part of )?this round|parking lot|someday)\b/i;
 
-/**
- * HIS ASKS, FROM THE EMAIL'S OWN STRUCTURE (15 Nov 2026). When he numbered his changes, each numbered item is one ask
- * (its sub-bullets with it), his clarify-first paragraphs together are ONE item that says so, and everything else (a
- * greeting, "X is in good shape", a "Changes:" heading, an idea for later) is not an ask: it is listed as noted, never
- * dropped in silence. No model is involved, so the count cannot drift. Null when the email has no numbered list. Pure.
- */
-export function structuredAsks(words: string): { asks: string[]; noted: string[] } | null {
+/** One sentence or one bullet of a paragraph, as he wrote it. */
+interface Unit { text: string; bullet: boolean }
+/** His numbered items and the paragraphs around them, in the order he wrote them. */
+type ListPart = { item: string } | { para: string; units: Unit[] };
+/** Each bullet of his stands on its own, and so does each sentence. Lines a mail client wrapped are already joined. */
+const unitsOf = (lines: readonly string[]): Unit[] =>
+  lines.flatMap((line) => {
+    const bullet = /^\s*[-*•]\s+/.test(line);
+    return line.replace(/^\s*[-*•]\s+/, "").split(/(?<=[.!?])\s+(?=[A-Z0-9"“(])/).map((t) => ({ text: t.replace(/\s+/g, " ").trim(), bullet })).filter((u) => u.text);
+  });
+
+/** Words only, so a quote is found in his sentence whatever the punctuation around it. Pure. */
+const wordsKey = (s: string): string => ` ${norm(s).replace(/[.!?,;:()\-–—•*]+/g, " ").replace(/\s+/g, " ").trim()} `;
+
+/** The sentences or bullets a quote of his stands in, or that stand in it. Pure. */
+const unitsHolding = (units: readonly Unit[], quote: string): Unit[] =>
+  units.filter((u) => wordsKey(u.text).includes(wordsKey(quote)) || wordsKey(quote).includes(wordsKey(u.text)));
+
+/** Null when the email has no numbered list. Pure. */
+function listParts(words: string): ListPart[] | null {
   const paras = unwrapped(words).split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-  const asks: string[] = [];
-  const questions: string[] = [];
-  const noted: string[] = [];
+  const parts: ListPart[] = [];
   let heading: string | null = null;
   for (const [i, para] of paras.entries()) {
     const lines = para.split("\n");
@@ -575,7 +584,7 @@ export function structuredAsks(words: string): { asks: string[]; noted: string[]
         let item = head.trim();
         if (bullets.length) item = `${item}${/:$/.test(item) ? " " : "; "}${bullets.join("; ")}`;
         if (tail.length) item = `${item}${/[.!?]$/.test(item) ? " " : ". "}${tail.join(" ")}`;
-        asks.push(`${heading ? `${heading}: ` : ""}${item.replace(/\s+/g, " ").trim()}`);
+        parts.push({ item: `${heading ? `${heading}: ` : ""}${item.replace(/\s+/g, " ").trim()}` });
         head = ""; bullets = []; tail = [];
       };
       for (const line of lines) {
@@ -589,19 +598,70 @@ export function structuredAsks(words: string): { asks: string[]; noted: string[]
       const flat = para.replace(/\s+/g, " ").trim();
       // A heading standing alone over a numbered list belongs to each item of that list.
       heading = lines.length === 1 && /^\s*\d+[.)]\s+/.test(paras[i + 1] ?? "") ? headingOf(flat) : null;
-      if (heading) continue;
-      if (CLARIFY_FIRST.test(questionText(flat))) questions.push(flat);
-      else if ((!REMARK.test(flat) || holdsAddress(flat)) && !isFragment(flat)) noted.push(flat);
+      if (!heading) parts.push({ para: flat, units: unitsOf(lines) });
     }
   }
-  if (asks.length === 0) return null;
-  const items = [...asks];
+  return parts.some((p) => "item" in p) ? parts : null;
+}
+
+/**
+ * HIS ASKS, NUMBERED (1 Jan 2027). Each numbered item is one ask. The reader's asks are used as it gave them, each
+ * beside the paragraph it quotes, one it joined from several lines after the rest. Only a repeat is left out: an ask a
+ * numbered item already holds, or one the reader also gave as a question. A sentence or bullet outside his list that no
+ * ask or question holds is noted. With no reader (`said` null) no paragraph is guessed to be an ask. Questions are ONE
+ * item. Every brief also carries his email word for word, so this list only numbers it. Pure.
+ */
+function askList(parts: readonly ListPart[], said: { asks: readonly string[]; questions: readonly string[] } | null): { asks: string[]; noted: string[] } {
+  const items = parts.flatMap((p) => ("item" in p ? [wordsKey(p.item)] : []));
+  const paras = parts.flatMap((p) => ("item" in p ? [] : [p.para]));
+  // "Remove: Footer" stands in a paragraph that reads "Remove: - Footer": his words under his heading.
+  const standsIn = (para: string, words: string) => norm(para).includes(norm(words)) || norm(para).includes(norm(words.replace(/^[^:]{2,60}:\s+/, "")));
+  const outside = (a: string) => !paras.some((p) => standsIn(p, a));
+  const open = (said?.asks ?? []).filter((a) => !said!.questions.some((q) => wordsKey(q).includes(wordsKey(a))) && !(outside(a) && items.some((item) => item.includes(wordsKey(a)))));
+  const joined = open.filter(outside);
+  const asks: string[] = [];
+  const add = (a: string) => { if (!asks.some((x) => norm(x) === norm(a))) asks.push(a); };
+  const questions: string[] = [];
+  const noted: string[] = [];
+  for (const part of parts) {
+    if ("item" in part) { add(part.item); continue; }
+    const here = open.filter((a) => standsIn(part.para, a));
+    here.forEach(add);
+    let question: string | null = null;
+    if (!said) {
+      if (CLARIFY_FIRST.test(questionText(part.para))) question = part.para;
+    } else {
+      const asked = said.questions.filter((q) => standsIn(part.para, q));
+      // With an ask beside it, only the whole sentence(s) of the question; alone, the paragraph is the question.
+      if (asked.length) question = here.length ? [...new Set(asked.map((q) => unitsHolding(part.units, q).map((u) => u.text).join(" ") || q))].join(" ") : part.para;
+      // A question mark is never lost to a reader that missed it.
+      else if (!here.length && questionText(part.para).includes("?")) question = part.para;
+    }
+    if (question) questions.push(question);
+    // A numbered item repeated inside a longer sentence does not stand for the rest of that sentence.
+    const held = [...here, ...joined, ...(question ? [question] : [])].map(wordsKey).filter((h) => !items.some((item) => item.includes(h)));
+    noted.push(...part.units
+      .filter((u) => !held.some((h) => h.includes(wordsKey(u.text)) || wordsKey(u.text).includes(h)))
+      // Praise, a greeting and a lone word (a signature) are not things he asked for. A bullet or an address always is.
+      .filter((u) => u.bullet || holdsAddress(u.text) || (!REMARK.test(u.text) && wordsKey(u.text).trim().includes(" ")))
+      .map((u) => u.text));
+  }
+  joined.forEach(add);
   if (questions.length) {
     const first = questions.join(" ");
-    items.push(`${BEFORE_BUILDING.test(first) ? QUESTIONS_LEAD : QUESTIONS_PLAIN}${first}`);
+    asks.push(`${BEFORE_BUILDING.test(first) ? QUESTIONS_LEAD : QUESTIONS_PLAIN}${first}`);
   }
-  // The first four notes, and every later one that holds a link: a link of his is never cut.
-  return { asks: items, noted: noted.filter((n, i) => i < 4 || holdsAddress(n)) };
+  return { asks, noted };
+}
+
+/**
+ * HIS ASKS, FROM THE EMAIL'S OWN STRUCTURE (15 Nov 2026). When he numbered his changes, each numbered item is one ask
+ * (its sub-bullets with it), whoever reads it. This is the whole read when no model answers: clarify-first paragraphs
+ * become one item and the rest is noted, never dropped. Null with no numbered list. Pure.
+ */
+export function structuredAsks(words: string): { asks: string[]; noted: string[] } | null {
+  const parts = listParts(words);
+  return parts ? askList(parts, null) : null;
 }
 
 /**
@@ -710,6 +770,8 @@ export interface Brief {
   decision: FirstReadDecision | null;
   /** Every separate ask, in his words. */
   asks: string[];
+  /** His email word for word (typed text and transcripts): every builder gets it beside the asks. */
+  words: string;
   /** What he said must not happen yet, in his words ("preview first", "no client names without written OK"). */
   holds: string[];
   /** What he asked to clarify or left open, in his words: answered or asked about, never assumed and never a hold. */
@@ -743,7 +805,7 @@ export async function understand(
     const m = /^Voice note \((.+?)\), his words transcribed:\s*([\s\S]*)$/.exec(b);
     return m ? `${m[1]}: heard and transcribed (${m[2]!.split(/\s+/).filter(Boolean).length} words)` : null;
   }).filter((x): x is string => Boolean(x));
-  const structured = typed ? structuredAsks(typed) : null;
+  const parts = typed ? listParts(typed) : null;
   /*
    * THE FIRST READ (15 Nov 2026). Every reader in her order is asked until one gives a usable read: his asks (a
    * numbered email keeps the asks its structure gives; the reader fills the gaps), his holds and what each file is for.
@@ -772,7 +834,7 @@ export async function understand(
       const p = parseUnderstood(out.text, written, fileNames);
       // A reading says something: an ask, nothing asked, a hold, a question, a file, or a decision ("Approved. Land it
       // now." asks for no new thing). A numbered email has its asks already, so asks reworded count there too.
-      if (p.couldRead && (p.none || p.asks.length || p.holds.length || p.questions.length || p.unclear.length || p.files.length || decisionSays(p.decision) || (structured && p.rawAsks))) {
+      if (p.couldRead && (p.none || p.asks.length || p.holds.length || p.questions.length || p.unclear.length || p.files.length || decisionSays(p.decision) || (parts && p.rawAsks))) {
         readersTried.push(`${r.name}: read it`);
         parsed = p;
         reader = out.reader ?? r.name;
@@ -790,10 +852,10 @@ export async function understand(
    * by the word lists (HOLD, QUESTION_SHAPED, LATER) ONLY when no model answered, and the log says so. His brain's
    * standing holds are added either way: they are records, not a read.
    */
-  if (!parsed && written) console.warn(`${NO_MODEL_READER}: no model read his email "${input.subject.slice(0, 80)}"; his holds and questions are the word lists' (${readersTried.join("; ").slice(0, 300)})`);
+  if (!parsed && written) console.warn(`${NO_MODEL_READER}: no model read his email "${input.subject.slice(0, 80)}"; his holds and questions are the word lists', and any other paragraph outside a numbered list is only noted (${readersTried.join("; ").slice(0, 300)})`);
   // An idea for later ("… is an idea for later, not part of this round") is kept as noted, never also as a hold.
-  const notedLines = structured?.noted ?? [];
-  const LATER = /\b(?:ideas? for later|for later|not (?:part of )?this round|parking lot|someday)\b/i;
+  const listed = parts ? askList(parts, parsed) : null;
+  const notedLines = listed?.noted ?? [];
   const emailHolds = parsed ? parsed.holds : holdsOf(written).filter((h) => !(LATER.test(h) && notedLines.some((n) => norm(n) === norm(h))));
   const holds = mergeHolds(emailHolds, input.standingHolds ?? []);
   /*
@@ -804,19 +866,18 @@ export async function understand(
    */
   const placed = (l: string) => [...emailHolds, ...(parsed?.questions ?? []), ...(parsed?.asks ?? [])].map(norm).filter(Boolean).some((x) => x === norm(l) || x.includes(norm(l)) || norm(l).includes(x));
   const askedHolds = parsed ? holdsOf(written).filter((h) => !LATER.test(h) && !placed(h)).map((h) => `Did you mean this as a hold? "${h}"`) : [];
-  const questions = parsed ? [...parsed.questions, ...askedHolds] : questionsOf(written);
+  // An ask the reader listed in words that are not his is asked about: never built as written, never silently gone.
+  const askedWords = (parsed?.unfound ?? []).map((u) => `Did you ask for this? It is not in your words: "${u}"`);
+  const questions = parsed ? [...parsed.questions, ...askedHolds, ...askedWords] : questionsOf(written);
   const unclear = parsed ? parsed.unclear : [];
   const files = fileNames.map((filename) => ({ filename, purpose: parsed?.files.find((f) => f.filename === filename)?.purpose ?? null }));
-  const brief = (asks: string[]): Brief => ({ asks, holds, questions, unclear, files, reader, decision: parsed?.decision ?? null, reading: parsed?.reading ?? null });
+  const brief = (asks: string[]): Brief => ({ asks, words: written, holds, questions, unclear, files, reader, decision: parsed?.decision ?? null, reading: parsed?.reading ?? null });
   const common = { runId, runIds, readerFailed: parsed ? false : readerFailed, declined: !parsed && declinedBy !== null, readersTried };
   // A line is shown to him once: one the reader kept as a hold is not listed again as noted.
   const notHold = (n: string) => !holds.some((h) => norm(h) === norm(n));
-  if (structured) return { ...common, none: false, asks: structured.asks, noted: [...structured.noted.filter(notHold), ...heard], next: ON_IT, via: parsed ? "MODEL" : "STRUCTURE", brief: brief(structured.asks) };
+  if (listed) return { ...common, none: false, asks: listed.asks, noted: [...listed.noted.filter(notHold), ...heard], next: ON_IT, via: parsed ? "MODEL" : "STRUCTURE", brief: brief(listed.asks) };
   if (parsed?.none) return { ...common, none: true, asks: ["nothing asked"], noted: [], next: ON_IT, via: "MODEL", brief: brief([]) };
-  if (parsed && parsed.asks.length) {
-    const asks = parsed.asks.filter((a) => hasHeading(a, written) || !isFragment(a));
-    return { ...common, none: false, asks, noted: [], next: parsed.next ?? ON_IT, via: "MODEL", brief: brief(asks) };
-  }
+  if (parsed && parsed.asks.length) return { ...common, none: false, asks: parsed.asks, noted: [], next: parsed.next ?? ON_IT, via: "MODEL", brief: brief(parsed.asks) };
   const asks = sentencesOf(written);
   // Read, and what it said was a decision, a hold or a question rather than a new ask: his sentences carry the work.
   if (parsed) return { ...common, none: false, asks, noted: [], next: parsed.next ?? ON_IT, via: "MODEL", brief: brief(asks) };
@@ -875,26 +936,44 @@ export const UNDERSTOOD_OUTPUT = structuredOutput(
   }),
 );
 
-const unquote = (s: string) => s.trim().replace(/^["“]|["”]$/g, "").trim();
+/** Quote marks around the whole of it come off; one that is part of his words (a title in quotes) stays. */
+const unquote = (s: string) => s.trim().replace(/^["“]([\s\S]*)["”]$/, "$1").trim();
+/** Words a joined ask may add without having no basis: never a verb, a "no" or a "not". */
+const JOINING = new Set(["a", "an", "the", "of", "on", "to", "from", "in", "and", "for", "at", "with"]);
 
 /** The checked first read, kept only where it is his: asks, holds, questions and unclear words must be found in what he wrote; a file must really be on the card. */
-export function parseUnderstood(text: string, written: string, files: readonly string[] = []): { asks: string[]; next: string | null; none: boolean; holds: string[]; questions: string[]; unclear: Array<{ words: string; missing: string }>; files: Array<{ filename: string; purpose: string }>; decision: FirstReadDecision | null; reading: AskReading | null; couldRead: boolean; rawAsks: number } {
+export function parseUnderstood(text: string, written: string, files: readonly string[] = []): { asks: string[]; unfound: string[]; next: string | null; none: boolean; holds: string[]; questions: string[]; unclear: Array<{ words: string; missing: string }>; files: Array<{ filename: string; purpose: string }>; decision: FirstReadDecision | null; reading: AskReading | null; couldRead: boolean; rawAsks: number } {
   const read = readStructured(UNDERSTOOD_OUTPUT, text);
   // Unreadable, or the reader says it did not read the email: nothing it answered beside that is kept.
-  if (!read || read.could_read !== true) return { couldRead: false, rawAsks: 0, decision: null, reading: null, asks: [], next: null, none: false, holds: [], questions: [], unclear: [], files: [] };
+  if (!read || read.could_read !== true) return { couldRead: false, rawAsks: 0, decision: null, reading: null, asks: [], unfound: [], next: null, none: false, holds: [], questions: [], unclear: [], files: [] };
   const body = norm(written);
   const his = (w: string) => w.length >= 3 && body.includes(norm(w));
-  // An ask is his words as they stand, or his heading and the words under it ("Remove: the totals line").
+  /*
+   * AN ASK IS USED AS THE READER GAVE IT (1 Jan 2027). Its basis is his text: his words as they stand, or every word of
+   * it one of his, joining words aside (a lead line put into each item: "take the old flyer off the Memphis page"). His
+   * heading is put in front of an item that stands under it. One with no basis is set apart to be asked about.
+   */
+  const wordList = (s: string): string[] => norm(s).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const vocabulary = new Set(wordList(written));
+  const grounded = (ask: string) => wordList(ask).length > 0 && wordList(ask).every((w) => vocabulary.has(w) || JOINING.has(w));
   const inHisWords = (ask: string): string[] => {
     if (his(ask)) return underHeading(ask, written);
     const m = /^([^:]{2,60}):\s+(.+)$/s.exec(ask);
-    if (!m || !his(m[2]!)) return [];
-    const at = norm(written).indexOf(norm(m[1]!));
-    return at >= 0 && norm(written).indexOf(norm(m[2]!), at) > at && written.split("\n").some((l) => norm(headingOf(l) ?? "") === norm(m[1]!)) ? [ask] : underHeading(m[2]!, written);
+    if (m && his(m[2]!)) {
+      // "Keep: Totals line" where it stands under "Remove": his own heading is put back.
+      const mine = underHeading(m[2]!, written);
+      if (mine[0] !== m[2] && !mine.some((x) => norm(x) === norm(ask))) return mine;
+    }
+    return grounded(ask) ? [ask] : [];
   };
   const asks: string[] = [];
+  const unfound: string[] = [];
+  const addTo = (list: string[], a: string) => { if (a && !list.some((x) => norm(x) === norm(a))) list.push(a); };
   for (const raw of read.asks) {
-    for (const ask of inHisWords(unquote(raw))) if (!asks.some((a) => norm(a) === norm(ask))) asks.push(ask);
+    const given = unquote(raw);
+    const kept = inHisWords(given);
+    for (const ask of kept) addTo(asks, ask);
+    if (!kept.length) addTo(unfound, given);
   }
   const none = read.none && read.asks.length === 0;
   const next = read.next?.trim() || null;
@@ -920,7 +999,7 @@ export function parseUnderstood(text: string, written: string, files: readonly s
   }
   const decision = parseDecision(read.decision);
   if (decision?.elsewhere) decision.elsewhere = decision.elsewhere.map((e) => ({ ...e, words: unquote(e.words) })).filter((e) => his(e.words));
-  return { couldRead: true, rawAsks: read.asks.length, decision, asks, next: next ? next.slice(0, 280) : null, none, holds, questions, unclear, files: purposes, reading: readingOf(read) };
+  return { couldRead: true, rawAsks: read.asks.length, decision, asks, unfound, next: next ? next.slice(0, 280) : null, none, holds, questions, unclear, files: purposes, reading: readingOf(read) };
 }
 
 /** How much of the OS's OTHER context (profile, practices, the card) rides beside the brain's sections, which are never cut. */
@@ -930,6 +1009,7 @@ export function understoodPrompt(subject: string, written: string, files: readon
   return [
     "A Managing Partner of the firm just emailed the work below. List each separate thing he is asking for.",
     "Rules: copy his EXACT words for each ask (a phrase or sentence from his email, unchanged, no rewording, no summary): asks. List every one, however many there are.",
+    "Keep with each ask its verb and any condition or limit he put on it. A line above a list applies to every item in it: put its words into each ask (\"Take these off the Memphis page:\" over \"- the old flyer\" is \"take the old flyer off the Memphis page\").",
     "An ask whose meaning depends on the heading it stands under keeps that heading in front, both in his words: \"- Totals line\" under \"Remove\" is \"Remove: Totals line\", never \"Totals line\".",
     "holds: ONLY a constraint, something he says must not happen, must wait for him, or must always or never be done (don't, must, never, not yet, nothing live, no client names without his written OK), in his exact words.",
     "questions: anything he asks, wonders about, wants clarified or says is still open, in his exact words. A question is never a hold.",
@@ -1106,7 +1186,8 @@ export async function knownFor(
     const partner = partnerByEmail(email);
     // The brain's sections first and whole: his own section, each business the card and the email are about, the lookup.
     const brain = await brainSectionsFor(env, { partnerName: partner?.fullName ?? null, cardText: card ? `${card.title}\n${card.kind ?? ""}\n${card.request_json ?? ""}` : "", words });
-    const practices = cardId ? await practicesForCard(env, cardId, firmScope) : email ? await (await import("./partnerProfile")).profileBlockFor(env, email) : "";
+    // His full emails stay out of the reader's known facts: they would push the card's own lines past the cut.
+    const practices = cardId ? await practicesForCard(env, cardId, firmScope, undefined, { hisWords: false }) : email ? await (await import("./partnerProfile")).profileBlockFor(env, email) : "";
     const other = [practices, card ? `The card: ${card.title}${card.description ? `\n${card.description.slice(-1500)}` : ""}` : ""].filter(Boolean).join("\n\n").slice(0, KNOWN_OTHER_MAX);
     // STANDING HOLDS (her ruling): a constraint line in his own brain section is a hold whether or not this email repeats it.
     const mine = partner ? brain.split(/\n(?=### )/).find((sec) => sec.startsWith(`### ${partner.fullName}`)) ?? "" : "";
@@ -1130,6 +1211,7 @@ async function saveBrief(env: Env, messageId: string, brief: Brief): Promise<voi
   await env.WP_OS_DB.prepare("UPDATE partner_understood SET brief_json = ?2, reader = ?3 WHERE inbound_message_id = ?1")
     .bind(messageId, JSON.stringify({
       decision: brief.decision,
+      words: brief.words,
       holds: brief.holds.slice(0, BRIEF_LIST_BOUND),
       questions: brief.questions.slice(0, BRIEF_LIST_BOUND),
       unclear: brief.unclear.slice(0, BRIEF_LIST_BOUND),
@@ -1145,7 +1227,7 @@ async function saveBrief(env: Env, messageId: string, brief: Brief): Promise<voi
  * files with what each is for, for this card's latest partner emails. `practicesForCard` puts it in every employee's
  * input (Porter's Mac job, a partner session, the general step loop), so the Got it and the work start from one read.
  */
-export async function briefBlockFor(env: Env, cardId: string): Promise<string> {
+export async function briefBlockFor(env: Env, cardId: string, opts: { hisWords?: boolean } = {}): Promise<string> {
   const rows = (
     await env.WP_OS_DB.prepare(
       `SELECT u.inbound_message_id AS id, u.brief_json, u.reader, u.state, m.received_at FROM partner_understood u JOIN inbound_message m ON m.id = u.inbound_message_id
@@ -1158,7 +1240,7 @@ export async function briefBlockFor(env: Env, cardId: string): Promise<string> {
   const blocks: string[] = [];
   for (const r of rows.reverse()) {
     const asks = ((await env.WP_OS_DB.prepare("SELECT words FROM partner_ask WHERE inbound_message_id = ?1 ORDER BY seq").bind(r.id).all<{ words: string }>()).results ?? []).map((a) => a.words);
-    let brief: { holds?: string[]; questions?: string[]; unclear?: Array<{ words: string; missing: string }>; more?: { holds?: number; questions?: number; unclear?: number }; files?: Array<{ filename: string; purpose: string | null }> } = {};
+    let brief: { words?: string; holds?: string[]; questions?: string[]; unclear?: Array<{ words: string; missing: string }>; more?: { holds?: number; questions?: number; unclear?: number }; files?: Array<{ filename: string; purpose: string | null }> } = {};
     try {
       brief = JSON.parse(r.brief_json) as typeof brief;
     } catch {
@@ -1177,6 +1259,7 @@ export async function briefBlockFor(env: Env, cardId: string): Promise<string> {
         ...(questions.length ? ["His questions (answer each in your result):", ...questions.map((q) => `  - ${q}`), ...more(brief.more?.questions)] : []),
         ...(unclear.length ? ["Unclear. Before asking, try to resolve each one from the brain (on the Mac: ~/Brains/<the business's slug>.md, Settled decisions), this card, the repo and the data (for example a tracker column that tells Productions from Top Barz). Ask him only what is still open: every such item, numbered, in one email; never merge, drop or guess. Build everything else meanwhile, and say in your result how each one was resolved:", ...unclear.map((u) => `  - "${u.words}": ${u.missing}`), ...more(brief.more?.unclear)] : []),
         ...(files.length ? ["His files:", ...files.map((f) => `  - ${f.filename}: ${f.purpose ?? "what it is for was not said"}`)] : []),
+        ...(brief.words && opts.hisWords !== false ? ["His email, word for word (the list above only numbers it; where the two differ, his words here win):", brief.words] : []),
       ].join("\n"),
     );
   }
