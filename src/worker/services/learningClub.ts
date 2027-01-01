@@ -2871,7 +2871,10 @@ async function runTrendStory(env: Env, card: SweepCard, now: Date, search: TlcSe
   if (!found.ok) return searchFailed(env, card, "Wynn", found, now);
   const raw = jsonIn(found.text) ?? {};
   const story = str(raw.story);
-  const sources = ((raw.sources as Array<Record<string, unknown>>) ?? []).map((s) => ({ title: str(s.title), publisher: str(s.publisher) || null, url: str(s.url), published_on: str(s.published_on) || null, claim: str(s.claim) })).filter((s) => s.title && s.claim && isUrl(s.url));
+  // A citation [n] is the nth entry of Wynn's own list, so numbers are read against it before any entry is dropped.
+  const listed = ((raw.sources as Array<Record<string, unknown>>) ?? []).map((s) => ({ title: str(s.title), publisher: str(s.publisher) || null, url: str(s.url), published_on: str(s.published_on) || null, claim: str(s.claim) }));
+  const sources = listed.filter((s) => s.title && s.claim && isUrl(s.url));
+  const cited = citedNumbers(story);
   const live: typeof sources = [];
   const dead: typeof sources = [];
   // A page that turned our check away was never opened: it is not dead, and it is not one of the live ones.
@@ -2887,12 +2890,21 @@ async function runTrendStory(env: Env, card: SweepCard, now: Date, search: TlcSe
   }
   const unopened = refused.length ? `${refused.length} that would not open to our check: ${refused.map((s) => `${s.url} (answered ${s.status})`).join("; ")}` : "";
   // A citation to a dead page is a claim we cannot show; three opened pages is the least a story stands on.
-  if (!story || live.length < 3 || dead.length > 0 && citesDead(story, sources, dead)) {
+  const deadUrls = new Set(dead.map((d) => d.url));
+  if (!story || live.length < 3 || cited.some((n) => deadUrls.has(listed[n - 1]?.url ?? ""))) {
     return nothingGood(env, card, "Wynn", `The story did not stand on live sources (${live.length} live, ${dead.length} dead${story ? "" : ", no story"}${unopened ? `, ${unopened}` : ""}). Point Wynn at sources, or reply "try again".${failed.length ? ` Did not open: ${failed.join("; ")}.` : ""}`);
   }
+  // The stored text says itself which of its numbers our check never opened: the reader has no other place to learn it.
+  const unseen = cited.flatMap((n) => {
+    const page = listed[n - 1];
+    if (page && live.includes(page)) return [];
+    const turned = page && refused.find((r) => r.url === page.url);
+    return [turned ? `[${n}] ${turned.url} (answered ${turned.status})` : `[${n}] (no page we could check)`];
+  });
+  const stored = unseen.length ? `Not opened by our check, so not confirmed: ${unseen.join("; ")}.\n\n${story}` : story;
   const quarter = quarterOf(now);
   const storyId = `tls_${crypto.randomUUID()}`;
-  await env.WP_OS_DB.prepare("INSERT INTO tlc_story (id, quarter, story, card_id) VALUES (?1, ?2, ?3, ?4)").bind(storyId, quarter, story, card.id).run();
+  await env.WP_OS_DB.prepare("INSERT INTO tlc_story (id, quarter, story, card_id) VALUES (?1, ?2, ?3, ?4)").bind(storyId, quarter, stored, card.id).run();
   for (const s of live) {
     await env.WP_OS_DB.prepare("INSERT INTO tlc_source (id, story_id, title, publisher, url, published_on, claim, checked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
       .bind(`tsrc_${crypto.randomUUID()}`, storyId, s.title, s.publisher, s.url, s.published_on, s.claim, now.toISOString()).run();
@@ -2902,7 +2914,7 @@ async function runTrendStory(env: Env, card: SweepCard, now: Date, search: TlcSe
    * The story and every fact under it go into the research library on the Rooms page, dated and sourced,
    * and nobody is emailed. Parker and Wynn read the library whenever they build or sell a club.
    */
-  await addResearch(env, { kind: "TREND_STORY", title: `Trend story ${quarter}`, body: story, foundAt: now.toISOString(), foundBy: "Wynn", cardId: card.id, firmScope: card.firm_scope });
+  await addResearch(env, { kind: "TREND_STORY", title: `Trend story ${quarter}`, body: stored, foundAt: now.toISOString(), foundBy: "Wynn", cardId: card.id, firmScope: card.firm_scope });
   // A refused page goes into the library marked as not opened. It gets no tlc_source row: that table is the checked pages.
   for (const s of [...live.map((p) => ({ ...p, body: null })), ...refused.map((p) => ({ ...p, body: notOpened(p.status) }))]) await addResearch(env, { kind: "TREND_STORY", title: s.claim, body: s.body, sourceTitle: `${s.title}${s.publisher ? `, ${s.publisher}` : ""}`, sourceUrl: s.url, publishedOn: s.published_on, foundAt: now.toISOString(), foundBy: "Wynn", cardId: card.id, firmScope: card.firm_scope });
   // Wynn's research feeds the ideas list, each labelled with where it came from.
@@ -2923,11 +2935,9 @@ async function runTrendStory(env: Env, card: SweepCard, now: Date, search: TlcSe
 /** What the Research library says under a page that turned our check away. */
 const notOpened = (status: number | null): string => `Not opened: this page would not open to our check (answered ${status}), so we have not confirmed what it says.`;
 
-/** True when the story cites, by number, a source whose page was dead. */
-function citesDead(story: string, all: ReadonlyArray<{ url: string }>, dead: readonly unknown[]): boolean {
-  const deadUrls = new Set((dead as Array<{ url: string }>).map((d) => d.url));
-  return all.some((s, i) => deadUrls.has(s.url) && story.includes(`[${i + 1}]`));
-}
+/** The numbers a story cites, in order: [3], and each of [1, 2]. */
+const citedNumbers = (story: string): number[] =>
+  [...new Set([...story.matchAll(/\[(\d+(?:\s*,\s*\d+)*)\]/g)].flatMap((m) => m[1]!.split(",").map(Number)))].sort((a, b) => a - b);
 
 // ── Wynn: the partners' decision on one brand ──────────────────────────────────────────────────
 

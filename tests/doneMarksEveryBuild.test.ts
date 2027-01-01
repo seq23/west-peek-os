@@ -92,11 +92,18 @@ describe("the DONE marking reads his email word for word beside the numbered ask
   });
 
   it("his email reaches a free lane with every name masked", async () => {
+    await env.WP_OS_DB.prepare("INSERT INTO budget_policy (id,firm_scope,cost_mode,privacy_mode,daily_cap_usd,per_run_cap_usd,honours_pins,prefers_frontier,spend_lever,defer_non_critical,set_by) VALUES ('bp_words','west-peek','NORMAL','FRONTIER',500,500,1,0,'FREE_ONLY',0,'fu_sequoia_taylor')").run();
     await env.WP_OS_DB.prepare("INSERT INTO lp_record (id, legal_name, lp_type, status, created_by) VALUES ('lpr_words', 'Larkspur Lantern Holdings', 'FAMILY_OFFICE', 'COMMITTED', 'test')").run();
     const ai = { run: async (_m: string, input: unknown) => ((sent = JSON.stringify(input)), { response: askMarks([{ number: 1, status: "NOT_DONE", why: "no legal answer" }]) }) };
     let sent = "";
     const free = makeTestEnv(t.db, { AI: ai as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true" } as Partial<Env>);
-    await asksAtDone(env, await seed("wc_words_2", 2), "Published the page.", (_e, input) => maskedFreeRead(free, input, "workers_ai"));
+    let read = false;
+    await asksAtDone(env, await seed("wc_words_2", 2), "Published the page.", async (_e, input) => {
+      const out = await maskedFreeRead(free, input, "workers_ai");
+      read = out.ok;
+      return out;
+    });
+    expect(read).toBe(true);
     expect(sent).toContain("unless legal says no");
     expect(sent).toContain("[Investor A]");
     expect(sent).not.toMatch(/Larkspur/i);
