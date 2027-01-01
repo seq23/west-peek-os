@@ -10,6 +10,14 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
   A list already stored with both wordings is shown once.
 - PROVEN with synthetic reports and local D1 in `tests/missingMaterials.test.ts`. UNPROVEN: a live build and its email.
 
+## A link is not a question (2027-01-01)
+
+- The word-list read of a partner's email (used when no model answers, and for the paragraphs outside a numbered list) no longer takes the "?" inside a web address for a question of his. A "?" he types after an address still counts. His words are stored with the address unchanged.
+- An address is `http(s)://`, `www.`, or a bare domain followed by a path or a query; brackets inside it are part of it.
+- A line of his holding an address is never dropped as a fragment or a remark, and a note holding a link is kept past the four-note cap.
+- `src/shared/intake/genuineQuestion.ts` is unchanged: any "?" still counts there, on purpose, because a false yes costs one extra note and a missed question goes unanswered.
+- Synthetic parser tests only. Production behaviour UNPROVEN.
+
 ## A large deck's reading goes on its card and with a takeover (2026-12-31)
 
 - A successful read of a large emailed deck is now added to its card (its claims and what it does not say) while the
