@@ -2110,10 +2110,13 @@ async function reviewForLanding({ job, names, jobDir, packageDir, ctx, progress,
       writeFileSync(path.join(jobDir, `prompt-LAND-review-${number}.md`), prompt);
       const addDirs = [jobDir, packageDir, skills].filter(existsSync);
       const claudeArgs = (model) => reviewClaudeArgs({ model, outPath, readPage: READ_PAGE, addDirs, denied: MODEL_DENIED_TOOLS });
+      // Deal terms or fund figures in its words or the partner's files make it private. The job folder is left out here: it
+      // holds the diff as a .patch, which the material reader cannot open and would call private every time.
+      const priv = routeFor({ kind: job.card_kind, phase: "LAND", prompt, materialDirs: [packageDir], privateModelOnly: job.private_model_only === true }).private;
       const r = await runReview({ job, prompt, model: job.model, cwd: names.worktree, addDirs, jobDir, materialDirs: [jobDir, packageDir], signal, onLine: progress, claudeOnly: true, claudeArgs });
       writeFileSync(path.join(jobDir, `claude-LAND-review-${number}.out`), `${r.out}\n--- stderr ---\n${r.err}`);
       const text = r.code === 0 && !signal.aborted && existsSync(outPath) ? readFileSync(outPath, "utf8") : null;
-      return { text, spent: spentReport("LAND", r, text) };
+      return { text, private: priv, spent: spentReport("LAND", r, text) };
     },
     postPass: (line) => tried(path.join(homedir(), "bin", "pass-line"), [String(url).replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/.*$/, "$1"), String(number), line]),
     postFail: (body) => tried("gh", ["pr", "comment", url, "--body", body]),

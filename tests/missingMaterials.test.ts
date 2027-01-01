@@ -403,4 +403,15 @@ describe("one missing item is one entry (1 Jan 2027)", () => {
     const section = missingMaterialsSection([whole, beat], "STILL");
     expect(section?.bullets.filter((bullet) => bullet.includes(beat.item))).toEqual([`${beat.item} — for ${beat.where}`]);
   });
+
+  it("two names that differ only in punctuation stay two; a different kind of dash is still the same item", () => {
+    const files = [{ item: "hero-mobile.png", where: "the hero" }, { item: "hero_mobile.png", where: "the hero" }];
+    expect(eachMissingOnce(files)).toEqual(files);
+    expect(knownMissing("Sample beat audio (MP3) - the player on /beats", [beat])).toEqual(beat);
+  });
+
+  it("the first ask lists an item once too", () => {
+    const section = missingMaterialsSection([whole, beat], "ASK");
+    expect(section?.bullets.filter((bullet) => bullet.includes(beat.item))).toEqual([`${beat.item} — for ${beat.where}`]);
+  });
 });
