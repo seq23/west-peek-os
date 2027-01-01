@@ -13,6 +13,7 @@
  */
 import { z } from "zod";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
+import { NEVER_RETRY_REASONS } from "../../shared/work/blocks";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { LANDING_HANDED_OUT } from "../ai/subscriptionSeats";
@@ -24,9 +25,6 @@ import { isOwnerAddress, type OwnerMailKind } from "../../shared/email/ownerMail
 export const OWN_WORK_LIMIT = 20;
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const words = z.string().trim().min(3).max(2000);
-/** A hand-back never re-opens these: a partner's answer, a partner's permission, or a day's limit clears them (chiefCards RETRY_INSTEAD). */
-const HAND_BACK_STAYS_BLOCKED = new Set(["a_question_for_you", "permission_to_open_a_page", "daily_limit_reached"]);
-
 export const scheduleArgs = z.discriminatedUnion("op", [
   z.object({ op: z.literal("list") }).strict(),
   z.object({
@@ -234,14 +232,20 @@ async function takeOver(env: Env, chief: string, args: { op: "take_over"; card_i
   const at = now.toISOString();
   if (args.op === "hand_back") {
     // The sweep claims only OPEN and IN_PROGRESS: a blocked card goes back OPEN with its attempts reset, or nobody works it again.
-    const reopen = card.state === "BLOCKED" && !HAND_BACK_STAYS_BLOCKED.has(card.block_reason ?? "");
+    const { RETRY_CAP, timesReopened } = await import("./chiefCards");
+    const retryable = card.state === "BLOCKED" && !NEVER_RETRY_REASONS.includes(card.block_reason ?? "");
+    const capped = retryable && (await timesReopened(env, card.id, card.block_reason)) >= RETRY_CAP;
+    const reopen = retryable && !capped;
     const reopened = reopen ? "state = 'OPEN', work_attempts = 0, work_steps = 0, work_last_failure = NULL, work_last_failure_at = NULL, lease_until = NULL, block_nag_at = NULL, " : "";
-    const out = await db.prepare(`UPDATE work_card SET ${reopened}held_reason = NULL, held_by = NULL, held_at = NULL, next_action = 'Handed back by Wren; carry on from her note.',
-        description = substr(COALESCE(description, '') || char(10) || '• Wren handed this back: ' || ?2, 1, 16000), updated_at = ?3 WHERE id = ?1 AND held_by = 'aie_wren'`)
-      .bind(card.id, args.note, at).run();
+    const next = capped ? `Handed back by Wren; still stopped: put back ${RETRY_CAP} times already this week, so it needs a repair filed.` : "Handed back by Wren; carry on from her note.";
+    // A reopen writes only over the BLOCKED it read: a card a partner cancelled in between stays cancelled.
+    const out = await db.prepare(`UPDATE work_card SET ${reopened}held_reason = NULL, held_by = NULL, held_at = NULL, next_action = ?4,
+        description = substr(COALESCE(description, '') || char(10) || '• Wren handed this back: ' || ?2, 1, 16000), updated_at = ?3
+        WHERE id = ?1 AND held_by = 'aie_wren'${reopen ? " AND state = 'BLOCKED'" : ""}`)
+      .bind(card.id, args.note, at, next).run();
     if (!out.meta.changes) return { ok: false, code: "NOT_TAKEN_OVER_BY_YOU" } as const;
-    await appendEvent(env, { eventType: "work_card.handed_back_by_chief", actorType: "ai_employee", actorId: chief, objectType: "work_card", objectId: card.id, payload: { note: args.note.slice(0, 300) } });
-    return { ok: true, card_id: card.id, handed_back: true } as const;
+    await appendEvent(env, { eventType: "work_card.handed_back_by_chief", actorType: "ai_employee", actorId: chief, objectType: "work_card", objectId: card.id, payload: { note: args.note.slice(0, 300), ...(reopen ? { reopened_from: card.block_reason } : {}) } });
+    return { ok: true, card_id: card.id, handed_back: true, ...(capped ? { stays_blocked: "RETRIED_TOO_OFTEN_FILE_A_REPAIR" } : {}) } as const;
   }
   if (card.held_by || !["OPEN", "IN_PROGRESS", "BLOCKED"].includes(card.state)) return { ok: false, code: "NOTHING_TO_TAKE_OVER" } as const;
   await db.batch([

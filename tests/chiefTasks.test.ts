@@ -977,9 +977,15 @@ it("Wren's mandate over managed agents: rerun, reschedule, merge, start, take ov
     return db.db.prepare("SELECT state, work_attempts, held_at FROM work_card WHERE id = ?1").bind(card).first();
   };
   expect(await afterHandBack("stopped_part_way")).toEqual({ state: "OPEN", work_attempts: 0, held_at: null });
-  for (const reason of ["a_question_for_you", "permission_to_open_a_page", "daily_limit_reached"]) {
+  for (const reason of ["a_question_for_you", "permission_to_open_a_page", "daily_limit_reached", "the_request_is_gone", "asked_for_something_this_work_cannot_do"]) {
     expect(await afterHandBack(reason), reason).toEqual({ state: "BLOCKED", work_attempts: 3, held_at: null });
   }
+  // Take over and hand back cannot loop past the retry cap: the third reopen for one reason is the last.
+  for (const time of [2, 3]) expect(await afterHandBack("stopped_part_way"), `reopen ${time}`).toMatchObject({ state: "OPEN" });
+  await blocked("stopped_part_way");
+  expect(await sw({ op: "take_over", card_id: card, reason: "blocked" })).toMatchObject({ ok: true });
+  expect(await sw({ op: "hand_back", card_id: card, note: "Again." })).toMatchObject({ ok: true, handed_back: true, stays_blocked: "RETRIED_TOO_OFTEN_FILE_A_REPAIR" });
+  expect(await db.db.prepare("SELECT state, held_at FROM work_card WHERE id = ?1").bind(card).first()).toEqual({ state: "BLOCKED", held_at: null });
   const events = (await db.db.prepare(`SELECT event_type FROM event_record WHERE event_type IN ('scheduled_job.chief_rerun', 'scheduled_job.chief_rescheduled',
     'scheduled_job.chief_started', 'scheduled_job.chief_merged', 'work_card.taken_over_by_chief', 'work_card.handed_back_by_chief')`).all<{ event_type: string }>()).results;
   expect(new Set(events.map((e) => e.event_type)).size).toBe(6);
