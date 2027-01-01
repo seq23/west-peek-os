@@ -22,7 +22,7 @@ import {
 } from "../ai/subscriptionSeats";
 import { readRefs } from "../ai/seatAttachments";
 import { backupLanesOn } from "../ai/backupLanes";
-import { carriesAlertWords } from "./alertMarks";
+import { turnIsDataOnly } from "./alertMarks";
 
 /**
  * THE THREE ROUTES THE CLAIMER ON HER MAC SPEAKS, AND NOTHING ELSE.
@@ -188,10 +188,10 @@ export async function handleSubscriptionSeatClaim(ctx: RouteContext): Promise<Re
      * (model-roles.mjs#macLanes, partner-session.mjs#chiefSeats); a job without it, or a failed read, is off.
      */
     if (job && typeof job === "object") job = { ...(job as Record<string, unknown>), backup_lanes_on: await backupLanesOn(ctx.env) };
-    // AN ALERT TURN IS READ-ONLY ON THE MAC TOO (30 Dec 2026). The card carries text from outside, so the Mac offers
+    // AN ALERT OR OUTSIDE-WORDS TURN IS READ-ONLY ON THE MAC TOO (30 Dec 2026, p0-split). The card carries text from outside, so the Mac offers
     // that turn read tools and hand_to_chief only. A failed read is an alert turn: fewer tools, never more.
     if (job && typeof job === "object" && run.work_card_id) {
-      const alert = await carriesAlertWords(ctx.env, run.work_card_id).catch(() => true);
+      const alert = await turnIsDataOnly(ctx.env, run.work_card_id).catch(() => true);
       if (alert) job = { ...(job as Record<string, unknown>), alert_turn: true };
     }
   }

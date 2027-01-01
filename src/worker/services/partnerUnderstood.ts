@@ -28,6 +28,7 @@ import { PREVIEW_PARTNER } from "../../shared/registry/partners";
 import { READING_FIELDS, READING_PROMPT, readingOf, type AskReading } from "../../shared/intake/askReading";
 import { SECTION_MAX_LINES } from "../../shared/email/execEmail";
 import { gotItKey } from "./emailThread";
+import { wordsAreOutside } from "./alertMarks";
 
 /**
  * EMAILING THE OS FEELS LIKE TYPING TO CLAUDE — steps 1 and 7 (her ruling, 14 Nov 2026, west-peek-ventures brain).
@@ -1535,7 +1536,7 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
    * never "I'm starting on it now". Sequoia's desk hears that he replied, once per reply, with the card.
    */
   const takenOver = isTakenOver(row.held_reason);
-  const next = gotItNext(row.held_reason, understood.next);
+  const next = gotItNext(row.held_reason, understood.next, !!row.card_id && (await wordsAreOutside(env, row.card_id)));
   if (takenOver) {
     await notifyQuietly(env, {
       firmUserId: PREVIEW_PARTNER.firmUserId,
@@ -1591,8 +1592,13 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
 /** What a Got it on a taken-over card says happens next: the truth, nothing started. */
 export const TAKEN_OVER_NEXT = "I'll start on these as soon as the current round is wrapped up; nothing is lost.";
 
+/** A forward with nothing typed over it is data only (p0-split): nothing starts, and the Got it says so. */
+export const FORWARD_NEXT =
+  "This reached me as a forward with nothing from you typed over it, so I filed it and I won't build, send or change anything from it. Reply with what you want done and I'll start.";
+
 /** The Got it's "what happens next", the one rule both the live send and the dry run use. Pure. */
-export function gotItNext(heldReason: string | null | undefined, next: string): string {
+export function gotItNext(heldReason: string | null | undefined, next: string, forwardOnly = false): string {
+  if (forwardOnly) return FORWARD_NEXT;
   return isTakenOver(heldReason) ? TAKEN_OVER_NEXT : next;
 }
 

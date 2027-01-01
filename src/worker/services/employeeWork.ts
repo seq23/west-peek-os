@@ -21,7 +21,7 @@ import { guidanceBlock } from "../../shared/skills/library";
 import { writtenGuidance } from "./firmSkills";
 import { AI_EMPLOYEE_ROSTER } from "../../shared/registry/aiEmployees";
 import { createWorkCardInternal } from "./workCards";
-import { carriesAlertWords, carryAlerts, holdsAlert } from "./alertMarks";
+import { carriesAlertWords, carryAlerts, carryWords, holdsAlert, markWords, turnIsDataOnly } from "./alertMarks";
 import { blockCard } from "./blocks";
 import { executorsFor, ownerAskRefusal } from "../../shared/work/ownerAsk";
 import { seatId } from "../../shared/intake/emailTriggers";
@@ -325,6 +325,7 @@ export async function assignCard(
     payload: { from_card: card.id, to: target.id, requested_by_email: card.requested_by_email ?? null },
   });
   await carryAlerts(env, card.id, created.id, card.firm_scope);
+  await carryWords(env, card.id, created.id);
   return { ok: true, cardId: created.id, toName: target.name };
 }
 
@@ -346,7 +347,7 @@ export async function handBuildToPorter(
   const card = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(cardId).first<CardRow & { kind: string | null }>();
   if (!card) return { ok: false, detail: "no such card", cardId: null };
   // A partner's own reply may ask for a build; nothing else on an alert card does.
-  if (!fromReply && (await carriesAlertWords(env, card.id))) return { ok: false, detail: "words from an alert are never built automatically", cardId: null };
+  if (!fromReply && (await turnIsDataOnly(env, card.id))) return { ok: false, detail: "words from an alert or from outside the firm are never built automatically", cardId: null };
   const { parseWebPropertyAsk, sitesChosen, OS_PROPERTY, OS_REPO } = await import("../../shared/intake/webPropertyChange");
   const { loadRegistry, registryEntryFor, registerNewRepo } = await import("./webPropertyRegistry");
   const { openWebPropertyChange, sendReceived, PORTER_NAME } = await import("./webPropertyChange");
@@ -380,6 +381,8 @@ export async function handBuildToPorter(
   await env.WP_OS_DB.prepare("UPDATE work_card SET kind = 'WEB_PROPERTY_CHANGE', request_json = ?2 WHERE id = ?1").bind(handed.cardId, JSON.stringify(ask)).run();
   await openWebPropertyChange(env, { cardId: handed.cardId, ask, firmScope: card.firm_scope });
   if (fromReply) {
+    // The build is from the partner's own reply, so it is his instruction whatever the old card carries.
+    await markWords(env, handed.cardId, false).run();
     await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• A reply asked for a build; Porter is building it as work card ' || ?2 || '. This card carries on as it was.', 1, 16000) WHERE id = ?1").bind(card.id, handed.cardId).run();
     // A site only guessed from the words written (the read named none) is never stated as fact in the Got it.
     const target = ask.new_repo ? `its own new repo, seq23/${ask.target_repo}, with a free preview link` : ask.target_repo === OS_REPO ? "inside West Peek OS" : ask.property_host && ask.site_from === "READ" ? ask.property_host : null;

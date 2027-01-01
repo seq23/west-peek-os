@@ -18,7 +18,7 @@ import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { LANDING_HANDED_OUT } from "../ai/subscriptionSeats";
 import { HOME_FIRM_SCOPE } from "./authorize";
-import { carriesAlertWords, carryAlerts, holdAlertTurn } from "./alertMarks";
+import { carriesAlertWords, carryAlerts, carryWords, holdAlertTurn } from "./alertMarks";
 import { computeNextRun, type ScheduledJobRow } from "./jobs";
 import { isOwnerAddress, type OwnerMailKind } from "../../shared/email/ownerMail";
 
@@ -265,6 +265,7 @@ async function takeOver(env: Env, chief: string, args: { op: "take_over"; card_i
     HOME_FIRM_SCOPE, `Taken over: ${card.title}`.slice(0, 120), alerted ? (id) => holdAlertTurn(env, id, HOME_FIRM_SCOPE) : undefined);
   // The taken-over turn owes what the card owed: its deadline, and the proof it closes on.
   if (alerted) await carryAlerts(env, card.id, session, HOME_FIRM_SCOPE);
+  await carryWords(env, card.id, session);
   return { ok: true, card_id: card.id, session } as const;
 }
 
@@ -354,6 +355,7 @@ export async function handToChief(env: Env, chief: string, raw: unknown, fromCar
       alerted ? { also: (id) => holdAlertTurn(env, id, HOME_FIRM_SCOPE) } : undefined);
     if (joined) return { ok: true, card, already: true, ...(asked ? { answers: asked.by } : {}) } as const;
     if (alerted) await carryAlerts(env, fromCardId!, card, HOME_FIRM_SCOPE);
+    if (fromCardId) await carryWords(env, fromCardId, card);
     return asked ? { ok: true, card, answers: asked.by, say: `Handed to ${toName}; ${toName} answers ${asked.by} by email.` } as const : { ok: true, card } as const;
   } catch (err) {
     // The other chief switched off is said, never a silent drop: the handing chief reports it in its own reply.

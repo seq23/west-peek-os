@@ -25,6 +25,7 @@ import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { abandonRun, parkRun, readRun, withdrawUntouchedRun, type SeatRunRow } from "../ai/subscriptionSeats";
 import { redactInputs } from "../ai/scrub";
+import { fenceQuoted } from "../../shared/intake/replyBody";
 import modelOrder from "../../shared/ai/modelOrder.json";
 import { cardReading } from "./askReading";
 import { privateCard } from "./partnerUnderstood";
@@ -221,7 +222,7 @@ function sessionStatements(env: Env, input: SessionFiling): D1PreparedStatement[
     env.WP_OS_DB.prepare(
       `INSERT OR IGNORE INTO partner_session (work_card_id, firm_scope, requested_by, request_text, source)
          SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM work_card WHERE id = ?1)`,
-    ).bind(input.cardId, input.firmScope ?? "west-peek", input.requestedBy.trim().toLowerCase(), input.request.slice(0, MAX_REQUEST_CHARS), input.source ?? "EMAIL"),
+    ).bind(input.cardId, input.firmScope ?? "west-peek", input.requestedBy.trim().toLowerCase(), fenceQuoted(input.request).slice(0, MAX_REQUEST_CHARS), input.source ?? "EMAIL"),
   ];
 }
 

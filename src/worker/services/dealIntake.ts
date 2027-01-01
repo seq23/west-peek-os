@@ -8,7 +8,8 @@ import { GAVE_EMAIL_TO } from "./partnerUnderstood";
 import { AI_EMPLOYEE_ROSTER } from "../../shared/registry/aiEmployees";
 import { mailOf, topHeadersOf, type Mail } from "../effects/mail";
 import { storeAttachments } from "./requestMaterials";
-import { isReplyMessage, splitQuoted } from "../../shared/intake/replyBody";
+import { fenceQuoted, isReplyMessage, partnerTyped, splitQuoted } from "../../shared/intake/replyBody";
+import { markWords } from "./alertMarks";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import type { FirmUserIdentity } from "../auth";
@@ -1078,7 +1079,9 @@ export async function openAssignmentCard(
    * request reached Porter as 6,000 characters of Received: and DKIM headers. What the card
    * carries is the text the partner typed — decoded, and with any quoted reply stripped.
    */
-  const written = await readableMessage(input.raw, 100_000, input.mail);
+  // p0-split: a forwarded or quoted block is fenced as data, and a mail with nothing typed over it is all data.
+  const written = fenceQuoted(await readableMessage(input.raw, 100_000, input.mail));
+  const theirs = partnerTyped((await mailOf(input.raw, input.mail)).text, input.subject);
   const { card, joined } = await fileWorkCard(env, systemIdentity(), {
     title: `From ${input.partnerAddress}: ${strippedSubject(input.subject) || "(no subject)"}`,
     description: [
@@ -1109,10 +1112,12 @@ export async function openAssignmentCard(
   await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1")
     .bind(card.id, input.partnerAddress.toLowerCase())
     .run();
+  // MARKED BEFORE ANY HAND-OFF BELOW, so the card the work moves to carries it (`carryWords`).
+  await markWords(env, card.id, !theirs).run();
   // "CC SCOOTER" IN THE REQUEST ITSELF (0239) — the partner's own written words, never a quote.
   // A hand-off below (`assignCard`) carries the list to the card that does the work.
   const { recordCcFrom } = await import("./ccPartners");
-  await recordCcFrom(env, card.id, written, input.partnerAddress);
+  await recordCcFrom(env, card.id, splitQuoted(written).written, input.partnerAddress);
   // R21 (0254, addendum item 10): every Drive folder the ask names is watched until its files arrive —
   // loaded on arrival with no new email, "still empty" said once. Any kind; see services/driveWatches.ts.
   const { recordDriveWatches } = await import("./driveWatches");
@@ -1171,6 +1176,15 @@ export async function openAssignmentCard(
    * is registered HERE, as a step of the job — never a block, never "not a West Peek property" — and
    * the parse below reads the registry with that row in it. A seeded host is never re-pointed.
    */
+  // p0-split: words a partner only forwarded start nothing. The card waits on the chief's desk, read-only.
+  if (!theirs) {
+    if (!joined) {
+      await env.WP_OS_DB.prepare("UPDATE work_card SET next_action = ?2 WHERE id = ?1")
+        .bind(card.id, "Forwarded or quoted words only, none typed by a partner. Read them and file what they need; nothing is built, changed or sent from them until a partner writes what they want.")
+        .run();
+    }
+    return card.id;
+  }
   let registry = await loadRegistry(env);
   const registrations = registrationsIn(written, registry);
   let registeredNow: string[] = [];
