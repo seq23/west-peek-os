@@ -916,6 +916,46 @@ describe("a job that left out part of the original request is reopened by the sy
     return id;
   }
 
+  it("an unapproved preview never changes the site's stored address; the plan of a fresh job and the landing do (#968 review)", async () => {
+    const open = async (tag: string) => {
+      const chiefId = await openAssignmentCard(env, { subject: `ventures address ${tag}`, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: `Hey Porter! Please refresh westpeek.ventures and build the members area — package: https://drive.google.com/drive/folders/${FOLDER}${tag}`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
+      const id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
+      await tickFor(id);
+      return { id, repo: (await readWebPropertyChange(env, id))!.target_repo! };
+    };
+    const plan = { phase: "PLAN", status: "ok", accounting: [{ ask: "refresh the ventures site", how: "build", done_when: ["it works on the preview"] }], document: "# Plan\n\nnothing to ask", decided: ["as asked"], asks: [], publish_ready: true };
+    const first = await open("addr1");
+    type Site = { id: string; host: string | null; seeded: number; words_json: string; aliases_json: string };
+    const saved = (await env.WP_OS_DB.prepare("SELECT id, host, seeded, words_json, aliases_json FROM web_property_registry WHERE repo = ?1").bind(first.repo).all<Site>()).results;
+    const hostNow = async () => (await env.WP_OS_DB.prepare("SELECT host FROM web_property_registry WHERE repo = ?1 ORDER BY seeded DESC, position ASC LIMIT 1").bind(first.repo).first<{ host: string | null }>())!.host;
+    const restore = async () => {
+      for (const s of saved) await env.WP_OS_DB.prepare("UPDATE web_property_registry SET host = ?2, seeded = ?3, words_json = ?4, aliases_json = ?5 WHERE id = ?1").bind(s.id, s.host, s.seeded, s.words_json, s.aliases_json).run();
+    };
+    try {
+      await env.WP_OS_DB.prepare("UPDATE web_property_registry SET seeded = 0 WHERE repo = ?1").bind(first.repo).run();
+      const before = await hostNow();
+      await macReports(first.id, { ...plan, repo_facts: { repo: first.repo, host: "plan.example.test" } });
+      expect(await hostNow(), "nothing built yet: what the plan read is what is live").toBe("plan.example.test");
+      await restore();
+      await env.WP_OS_DB.prepare("UPDATE web_property_registry SET seeded = 0 WHERE repo = ?1").bind(first.repo).run();
+
+      const job = await open("addr2");
+      await macReports(job.id, plan);
+      await tickFor(job.id);
+      await macReports(job.id, { phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }], pr_url: "https://github.com/seq23/join-west-peek-main/pull/91", pr_number: 91, branch: "work/wpc-addr2", check_state: "GREEN", preview_url: "https://addr2.west-peek-ventures.pages.dev", proof: "validate green", repo_facts: { repo: job.repo, host: "preview.example.test" } });
+      await tickFor(job.id);
+      expect(await hostNow(), "a preview nobody approved").toBe(before);
+
+      const token = (await env.WP_OS_DB.prepare("SELECT token FROM email_thread WHERE object_id = ?1 ORDER BY created_at DESC LIMIT 1").bind(job.id).first<{ token: string }>())!.token;
+      expect((await replyFrom(SCOOTER, "approved", token)).answered).toBe(true);
+      await tickFor(job.id);
+      await macReports(job.id, { phase: "LAND", status: "ok", merge_sha: "bbbbbbbbbbccccccccccddddddddddeeeeeeeeee", live_proof: "https://westpeek.ventures → 200", repo_facts: { repo: job.repo, host: "landed.example.test" } });
+      expect(await hostNow(), "landed: the site's address is the one its repo declares").toBe("landed.example.test");
+    } finally {
+      await restore();
+    }
+  });
+
   it("the left-out ask, in the partner's own words, queues a BUILD carrying the instruction; nothing is approved and no partner is recorded as saying it", async () => {
     const id = await atPreview("orig1");
     const out = await finishOriginalAsk(env, id, { ask: "the members area", instruction: INSTRUCTION, enteredBy: "test" });

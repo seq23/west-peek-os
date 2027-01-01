@@ -143,7 +143,7 @@ export async function registerFromEmail(
 export async function recordRepoFacts(
   env: Env,
   repo: string,
-  facts: { host?: string | null; pagesHost?: string | null; secretNames?: readonly string[] | null; githubRepo?: string | null; constraints?: readonly string[] | null },
+  facts: { host?: string | null; hosts?: readonly string[] | null; pagesHost?: string | null; secretNames?: readonly string[] | null; githubRepo?: string | null; constraints?: readonly string[] | null },
 ): Promise<void> {
   const row = await env.WP_OS_DB.prepare("SELECT id, host, seeded, words_json, aliases_json FROM web_property_registry WHERE repo = ?1 ORDER BY seeded DESC, position ASC LIMIT 1").bind(repo).first<Pick<RegistryRow, "id" | "host" | "seeded" | "words_json" | "aliases_json">>();
   if (!row) return;
@@ -167,7 +167,9 @@ export async function recordRepoFacts(
    * The host the repo declares, never on a seeded row and only if no other row holds it (as its host or an alias).
    * A SITE THAT MOVED KEEPS ITS OLD ADDRESS AS AN ALIAS (30 Dec 2026), so an email naming either still finds it.
    */
-  const host = facts.host?.trim().toLowerCase();
+  // A repo may declare several addresses: the stored one stays while the repo still declares it.
+  const stored = row.host?.toLowerCase();
+  const host = stored && (facts.hosts ?? []).some((h) => h.toLowerCase() === stored) ? stored : facts.host?.trim().toLowerCase();
   if (host && host !== row.host?.toLowerCase()) {
     const taken = await env.WP_OS_DB.prepare(
       "SELECT 1 AS x FROM web_property_registry WHERE id <> ?2 AND (lower(host) = ?1 OR EXISTS (SELECT 1 FROM json_each(aliases_json) WHERE lower(value) = ?1)) LIMIT 1",

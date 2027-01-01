@@ -2645,8 +2645,9 @@ function repoFactsOf(worktree) {
   }
   const constraints = constraintsIn(docs);
   const host = hostFromRoutes(wrangler?.routes ?? []);
+  const hosts = (wrangler?.routes ?? []).map((r) => hostFromRoutes([r])).filter(Boolean);
   const pagesProject = wrangler?.pages_build_output_dir ? wrangler.name ?? null : null;
-  return { pkg, wrangler, sourceNames, host, pagesProject, pagesHost: pagesProject ? `${pagesProject}.pages.dev` : null, constraints };
+  return { pkg, wrangler, sourceNames, host, hosts, pagesProject, pagesHost: pagesProject ? `${pagesProject}.pages.dev` : null, constraints };
 }
 
 function readdirSafe(dir) {
@@ -2975,7 +2976,7 @@ async function carriedFacts({ book, secrets, result, runsDone, job, outDir, work
     ...(domain.lines.length ? { dns_proof: domain.lines } : {}),
     ...(runsDone.length ? { runs: runsDone } : {}),
     ...(deliverables.length ? { deliverables: deliverables.map((d) => ({ filename: d.filename, bytes: d.bytes, via: d.via, drive_url: d.drive_url ?? null })) } : {}),
-    repo_facts: { repo: book.repo, host: book.facts.host, pages_host: book.facts.pagesHost, secret_names: all.allowed, github_repo: book.githubRepo ?? null, runbook_generated: book.generated, constraints: book.facts.constraints ?? [] },
+    repo_facts: { repo: book.repo, host: book.facts.host, hosts: book.facts.hosts, pages_host: book.facts.pagesHost, secret_names: all.allowed, github_repo: book.githubRepo ?? null, runbook_generated: book.generated, constraints: book.facts.constraints ?? [] },
     // Addenda 5 + 6: dated deferred work and per-item done-lines, as the model wrote them (validated shapes).
     // #363: EVERY entry is carried, a malformed one included: the Worker fails loudly on an item it cannot file, and
     // refuses a plan that defers what the partner did not date. Nothing is thinned here in silence.

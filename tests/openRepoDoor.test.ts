@@ -216,6 +216,9 @@ describe("a registered site that moved", () => {
       const back = await rowOf("sample-moved");
       expect(back.host, "a site can move back").toBe("app.example-old.test");
       expect(JSON.parse(back.aliases_json)).toEqual(["first.example.test", "app.example-new.test"]);
+
+      await recordRepoFacts(env, "sample-moved", { host: "second.example.test", hosts: ["second.example.test", "app.example-old.test"] });
+      expect((await rowOf("sample-moved")).host, "the stored address is still declared: it stays").toBe("app.example-old.test");
     } finally {
       await env.WP_OS_DB.prepare("DELETE FROM web_property_registry WHERE repo IN ('sample-moved', 'sample-other')").run();
     }
