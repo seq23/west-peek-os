@@ -135,6 +135,10 @@ export async function ringForSession(env: Env, runId: string, now: Date = new Da
   }
 }
 
+/**
+ * WHERE A SESSION IS STARTED WHEN THE MAC DOES NOT TAKE IT: GitHub. A third place (Cloudflare) plugs in here, after
+ * GitHub answers, and claims the same queued run through `claimRun`, so exactly one place wins. Not built.
+ */
 async function startForSession(env: Env, fetchImpl: Fetch): Promise<"started" | "no token" | `refused ${number}` | "unreachable"> {
   const token = env.WP_OS_WAKE_DISPATCH_TOKEN || env.WP_OS_RUNNER_DISPATCH_TOKEN;
   return token ? dispatchRunner(token, fetchImpl) : "no token";

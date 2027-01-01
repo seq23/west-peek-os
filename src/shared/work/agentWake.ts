@@ -39,6 +39,9 @@ export const LOOK_CHIEFS = [
 export const lookTitle = (name: string) => `${name} look`;
 export const isLookTitle = (title: string | null | undefined) => LOOK_CHIEFS.some((c) => lookTitle(c.name) === title);
 
+/** A turn that ran to its end: reported, and not a report saying it failed. Pure SQL on `subscription_seat_run`. */
+export const TURN_FINISHED = `status = 'REPORTED' AND CASE WHEN json_valid(output_text) THEN COALESCE(json_extract(output_text, '$.status'), '') ELSE '' END <> 'failed'`;
+
 /** 1 for a run that is a four-hour look: ordered after every other queued run. Pure SQL. */
 export const LOOK_RUN_LAST = `EXISTS (SELECT 1 FROM work_card c WHERE c.id = subscription_seat_run.work_card_id
               AND c.title IN (${LOOK_CHIEFS.map((c) => `'${lookTitle(c.name)}'`).join(", ")}))`;

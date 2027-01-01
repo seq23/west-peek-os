@@ -8,6 +8,7 @@ import {
   CHIEF_HEALTH_KIND, COSTLY_HISTORY_DAYS, QUIET_AFTER_HOURS, STUCK_RUNS, chiefHealthTitle, judgeAsleep, judgeCostly, judgeQuiet, judgeStuck,
   type ChiefCondition, type ChiefVerdict,
 } from "../../shared/work/chiefHealth";
+import { TURN_FINISHED } from "../../shared/work/agentWake";
 import { employeeCommittedUsd } from "../ai/spend";
 import type { Env } from "../env";
 import { appendEvent, claimEvent } from "../events";
@@ -63,7 +64,7 @@ async function costly(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict> 
 }
 
 async function asleep(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict> {
-  const row = await env.WP_OS_DB.prepare(`WITH f AS (SELECT MAX(reported_at) AS at FROM subscription_seat_run WHERE ai_employee_id = ?1 AND status = 'REPORTED')
+  const row = await env.WP_OS_DB.prepare(`WITH f AS (SELECT MAX(reported_at) AS at FROM subscription_seat_run WHERE ai_employee_id = ?1 AND ${TURN_FINISHED})
       SELECT (SELECT value FROM agent_wake_setting WHERE chief_id = '*' AND key = 'check_ok_at') AS checkOkAt, (SELECT at FROM f) AS finishedAt,
         (SELECT MIN(json_extract(payload_json, '$.at')) FROM event_record WHERE event_type = 'agent.look' AND object_id = ?1
             AND json_extract(payload_json, '$.at') > COALESCE((SELECT at FROM f), '')) AS lookAt`)

@@ -785,7 +785,7 @@ async function stopOnDailyLimit(env: Env, card: SessionCard, runId: string, limi
     eventType: "partner_session.zero_run", actorType: "system", actorId: "partner_session", objectType: "work_card", objectId: card.id,
     firmScope: card.firm_scope, payload: { run_id: runId, retry: false, cause: `daily limit on ${limit}` },
   });
-  if (row.source !== "EMAIL" && !isLookTitle(card.title)) {
+  if (row.source !== "EMAIL") {
     const chief = chiefSessionFor(card.owner_id)?.employee.name ?? "The chief of staff";
     await notifyPartners(env, {
       kind: "EMPLOYEE_EXCEPTION", severity: "INFO",
@@ -902,11 +902,25 @@ async function draftAfterSeatOutage(env: Env, card: SessionCard, job: string | n
   }
 }
 
+/**
+ * A FOUR-HOUR LOOK ENDS AFTER ITS ONE TURN, whatever it said: done with its one line, or closed as not finished. No
+ * retry, no block, no email to anybody; the next one comes on its own (services/agentWake.ts). Looks that never finish
+ * are what the asleep alarm reads (services/chiefHealth.ts).
+ */
+async function closeLook(env: Env, card: SessionCard, report: PartnerSessionReport | null, problem: string | null | undefined, now: Date): Promise<SessionOutcome> {
+  const ok = report?.status === "ok";
+  const line = (ok ? (report.reply ?? "").trim().split("\n")[0] || "Looked; nothing to report." : `The look did not finish: ${problem ?? "no report"}`).slice(0, 500);
+  await env.WP_OS_DB.prepare("UPDATE work_card SET state = ?2, next_action = ?3, updated_at = ?4 WHERE id = ?1")
+    .bind(card.id, ok ? "DONE" : "CANCELLED", line, now.toISOString()).run();
+  return { finished: true, blocked: false, progressed: ok, detail: line };
+}
+
 async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionRow, run: SeatRunRow, now: Date): Promise<SessionOutcome> {
   const claimed = await env.WP_OS_DB.prepare(`UPDATE partner_session SET applied_run_id = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
     WHERE work_card_id = ?1 AND current_run_id = ?2 AND applied_run_id IS NOT ?2`).bind(card.id, run.id).run();
   if (!claimed.meta.changes) return { finished: false, blocked: false, progressed: false, held: true, detail: "The session report has already been picked up or superseded." };
   const read = run.status === "REPORTED" ? readPartnerSessionReport(run.output_text) : { report: null, problem: run.error ?? `the run ended ${run.status}` };
+  if (isLookTitle(card.title)) return closeLook(env, card, read.report, read.report?.reason ?? read.problem, now);
   // Read again after the run ended: every ask the session saved as it went (saveSessionAsk) is on the row now.
   const earlier = savedSessionReport((await readSession(env, card.id)) ?? row);
   const savedThisRun = earlier.saves_run === run.id ? Number(earlier.saves ?? 0) : 0;
@@ -986,8 +1000,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   // A TURN WATCHING A PREVIEW THE PARTNER ALREADY HOLDS ASKS THEM NOTHING (25 Dec 2026): the preview email is the one
   // request, so a question here is closed unsent and no closing note goes to them either.
   const alreadyAsked = row.source === "SCHEDULE" ? await (await import("./webPropertyChange")).partnerAlreadyAsked(env, card.id) : null;
-  // A four-hour look emails nobody: no report and no question (services/agentWake.ts).
-  const quiet = isLookTitle(card.title) || (alreadyAsked !== null && alreadyAsked === sessionAsker(card, row).trim().toLowerCase());
+  const quiet = alreadyAsked !== null && alreadyAsked === sessionAsker(card, row).trim().toLowerCase();
   const unsent = quiet && report.asks.some((a) => a.status === "QUESTION");
   if (unsent) report.asks = report.asks.map((a) => a.status === "QUESTION" ? { ...a, status: "NOT_DONE" as const, settled: true, why: "not asked: the preview email already asked, and the card waits on that answer" } : a);
   // NO QUESTION TO TURN BRAND EMAILS ON (owner ruling, 25 Dec 2026): the question is dropped unsent and the other work

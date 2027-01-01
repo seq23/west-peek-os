@@ -11,7 +11,7 @@
  * ids and titles. Never two waiting, claimed after all other work, and it emails nobody.
  */
 import type { Env } from "../env";
-import { LOOK_CHIEFS, WAKE, lookTitle } from "../../shared/work/agentWake";
+import { LOOK_CHIEFS, TURN_FINISHED, WAKE, lookTitle } from "../../shared/work/agentWake";
 import { claimEvent } from "../events";
 import { MAX_WORK_ATTEMPTS, UNRUNG_BLOCKED_SQL, UNRUNG_RUNS_SQL, claimableCards, sweepIdentity } from "./workSweep";
 
@@ -80,6 +80,7 @@ async function digest(env: Env, chief: string, now: Date): Promise<{ text: strin
       "A short look: you have finished no turn for four hours and nothing is queued for you. Below is what the system holds, ids and titles only.",
       "If something needs you, do it or move it on with your tools, keeping this turn short. If nothing does, answer with one line saying so.",
       "This look is no reason to email either partner.",
+      "Your result names one ask, the look itself, marked DONE, with your one line as the reply.",
       part("Your open cards", own.results),
       part("Blocked cards of others", blocked.results),
       part("Jobs that failed in the last day", runs.results),
@@ -96,7 +97,7 @@ async function lookIfDue(env: Env, chief: (typeof LOOK_CHIEFS)[number], now: Dat
       (SELECT value FROM agent_wake_setting WHERE chief_id = ?1 AND key = 'looks_off') AS looks_off,
       EXISTS (SELECT 1 FROM subscription_seat_run WHERE ai_employee_id = ?1 AND status IN ('QUEUED', 'CLAIMED')) AS waiting,
       EXISTS (SELECT 1 FROM work_card WHERE owner_id = ?1 AND title = ?2 AND state NOT IN ('DONE', 'CANCELLED')) AS open_look,
-      (SELECT MAX(reported_at) FROM subscription_seat_run WHERE ai_employee_id = ?1 AND status = 'REPORTED') AS finished,
+      (SELECT MAX(reported_at) FROM subscription_seat_run WHERE ai_employee_id = ?1 AND ${TURN_FINISHED}) AS finished,
       (SELECT COUNT(*) FROM event_record WHERE event_type = 'agent.look' AND object_id = ?1 AND json_extract(payload_json, '$.at') > ?3) AS today,
       (SELECT MAX(json_extract(payload_json, '$.at')) FROM event_record WHERE event_type = 'agent.look' AND object_id = ?1) AS last_look`)
     .bind(chief.id, title, ago(now, 24 * 3600))
@@ -132,7 +133,7 @@ export async function sweepAgentWake(env: Env, now: Date): Promise<{ woken: numb
   for (const chief of LOOK_CHIEFS) {
     await lookIfDue(env, chief, now).then((filed) => { if (filed) out.looks.push(chief.name); }, failed(`${chief.name}'s look`));
   }
-  if (!out.failed.includes("waiting items")) {
+  if (!out.failed.length) {
     await env.WP_OS_DB.prepare(`INSERT INTO agent_wake_setting (chief_id, key, value, updated_by, updated_at) VALUES ('*', 'check_ok_at', ?1, 'agent_wake', ?1)
         ON CONFLICT (chief_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
       .bind(now.toISOString()).run().catch(failed("the check stamp"));
