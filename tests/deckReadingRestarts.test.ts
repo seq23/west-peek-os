@@ -117,7 +117,7 @@ describe("a company name longer than D1's 50-byte pattern limit", () => {
       .bind(`${name} Holdings`)
       .run();
     expect(new TextEncoder().encode(name).length).toBeGreaterThan(50);
-    for (const title of [`Deck: ${name} Holdings`, `Scouted: ${name.toUpperCase()}`]) {
+    for (const title of [`Deck: ${name} Holdings`, `Scouted: ${name.toUpperCase()} HOLDINGS`]) {
       expect((await companyKnowledge(env, title, "card")).join("\n")).toMatch(/sector Robotics/);
     }
     expect(await companyKnowledge(env, "Deal flow: Lantern Orchard", "card")).toEqual([]);

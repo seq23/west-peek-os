@@ -2,7 +2,7 @@
 
 This is the runbook for what shipped in migration `0246` and what only the owner's Mac can settle.
 Nothing below changes the repo. Everything marked **UNPROVEN** is labelled that way in
-`IMPLEMENTATION_LEDGER.md` until the output has been read.
+`IMPLEMENTATION_LEDGER.md` (newer changes: `ledger/`) until the output has been read.
 
 ## 0 · Nothing changes until the claimer on the Mac is updated
 

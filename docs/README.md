@@ -53,7 +53,8 @@ most surprising behaviour in the codebase traces back to one of them.
 
 | | |
 |---|---|
-| [../IMPLEMENTATION_LEDGER.md](../IMPLEMENTATION_LEDGER.md) | What was built, phase by phase. |
+| [../ledger/](../ledger/README.md) | What each change built, one file per change, from 1 January 2027. |
+| [../IMPLEMENTATION_LEDGER.md](../IMPLEMENTATION_LEDGER.md) | What was built up to 1 January 2027, phase by phase. |
 | [../ARCHITECTURAL_DECISIONS.md](../ARCHITECTURAL_DECISIONS.md) | The D-numbered decisions the code cites — D15 for append-only, D16 for evidence, and the rest. |
 | [WEST_PEEK_BLUEPRINT_COMPLIANCE_LEDGER.md](WEST_PEEK_BLUEPRINT_COMPLIANCE_LEDGER.md) | Canon section → implementation. |
 | [WEST_PEEK_COMPLETION_BLUEPRINT_v2.md](WEST_PEEK_COMPLETION_BLUEPRINT_v2.md) | The completion blueprint. |

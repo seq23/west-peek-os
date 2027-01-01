@@ -935,6 +935,7 @@ describe("a job that left out part of the original request is reopened by the sy
       await env.WP_OS_DB.prepare("UPDATE web_property_registry SET seeded = 0 WHERE repo = ?1").bind(first.repo).run();
       const before = await hostNow();
       await macReports(first.id, { ...plan, repo_facts: { repo: first.repo, host: "plan.example.test" } });
+      await tickFor(first.id);
       expect(await hostNow(), "nothing built yet: what the plan read is what is live").toBe("plan.example.test");
       await restore();
       await env.WP_OS_DB.prepare("UPDATE web_property_registry SET seeded = 0 WHERE repo = ?1").bind(first.repo).run();
@@ -950,6 +951,7 @@ describe("a job that left out part of the original request is reopened by the sy
       expect((await replyFrom(SCOOTER, "approved", token)).answered).toBe(true);
       await tickFor(job.id);
       await macReports(job.id, { phase: "LAND", status: "ok", merge_sha: "bbbbbbbbbbccccccccccddddddddddeeeeeeeeee", live_proof: "https://westpeek.ventures → 200", repo_facts: { repo: job.repo, host: "landed.example.test" } });
+      await tickFor(job.id);
       expect(await hostNow(), "landed: the site's address is the one its repo declares").toBe("landed.example.test");
     } finally {
       await restore();
