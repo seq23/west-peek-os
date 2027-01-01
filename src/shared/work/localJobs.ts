@@ -142,7 +142,8 @@ export const LOCAL_JOB_KINDS: readonly LocalJobKindSpec[] = [
        * run was thrown away at the cap and his preview waited another round. The ceiling now covers build + review loop.
        */
       BUILD: { model: CLAUDE_SEAT_START, maxSeconds: BUILD_CEILING_SECONDS, purpose: "Build it in a worktree, prove it with the repo's validators and screenshots, open the PR.", runsOn: "mac" },
-      LAND: { model: CLAUDE_SEAT_START, maxSeconds: 40 * 60, purpose: "Land on green with ~/bin/land and prove it live with curl.", runsOn: "mac" },
+      // An hour (1 Jan 2027): the landing may first have to arrange a fresh review (15 minutes at most).
+      LAND: { model: CLAUDE_SEAT_START, maxSeconds: 60 * 60, purpose: "Land on green with ~/bin/land and prove it live with curl.", runsOn: "mac" },
     },
     queueMaxSeconds: LOCAL_JOB_QUEUE_SECONDS,
   },
