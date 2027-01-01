@@ -35,11 +35,13 @@ falls to the next rung, as it already does on the Mac when a seat is away.
 The Mac claims a github-lane kind only after it has waited 30 minutes (`GITHUB_FALLBACK_SECONDS`), so
 a stopped runner never strands a card. A claimer that sends no lane claims everything (old behaviour).
 
-## A landing beside a chief's session
+## A landing beside another job
 
-The Mac runs one job at a time, with one exception. While it runs a PARTNER_SESSION it also asks for a queued LAND
-(claim lane `mac-land`, every 30 seconds, one at a time), so a session waiting for a pull request to merge never holds
-back the LAND that merges it. That lane hands out nothing but a LAND. A BUILD still waits for the session to end.
+The Mac runs one job at a time, with one exception. While it runs any job but a LAND (a build or a chief's session,
+either of which can hold it for hours) it also asks for a queued LAND (claim lane `mac-land`, every 30 seconds, one at
+a time), so a publish a partner approved never waits behind it, and a session waiting for a pull request to merge never
+holds back the LAND that merges it. That lane hands out nothing but a LAND. On the ordinary claim a LAND goes first too
+(`LANDING_FIRST`, `src/worker/ai/subscriptionSeats.ts`).
 
 ## Mac away: the GitHub lane for the chiefs
 

@@ -3,16 +3,26 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
-## A partner's copied reply is kept whole and nothing in it is dropped silently (2027-01-01)
+## A landing gets the review it is missing, and does not wait behind a build (2027-01-01)
 
-Review repair of the copied-reply door (`joinCopiedReply`, #967).
-
-- The note and the steer keep the reply through the one stated cap (`keptWords`), not a silent 3,800-character slice.
-- Voice notes are transcribed as the ordinary reply door does; one that cannot be heard, and a file that cannot be kept, is named on the card.
-- One email files one note, keyed by its Message-ID; a second identical "stop" in a second email is still heard.
-- A waiting card says the words are there and that they did not answer it.
-
-Proof: `tests/copiedReplyJoinsCard.test.ts` 10 passed; each of six fixes undone turns its test red. Not proven on a real email.
+- A landing that `land` stops only for a fresh review starts one (`scripts/lib/pr-fresh-review.mjs`): a model turn that
+  did not build the change reads the diff of that exact commit. A PASS is posted through `~/bin/pass-line` and
+  `land --check` is read again; findings are posted as `VERDICT: fail` and the card stops as `LAND_REVIEW_FAILED`. An
+  existing failing review of that commit stands, including one posted while the turn runs. An unsuccessful or
+  unreadable turn, or a diff that cannot be read, posts nothing.
+- NOT ARRANGED: a change the review gate protects (`.github/` and the like) is left for a person's review, whatever a
+  model would say. A first launch keeps its own stop.
+- The review turn can read the diff and the page and write its result file, nothing else: no push, commit, `gh`, `land`
+  or other file. A job whose words are private posts its findings on the card, never on the public pull request.
+- A job over several repos writes its lines and gets its reviews for every repo before any of them lands. The LAND
+  ceiling is 60 minutes (it was 40) and one review may take 15, so a job over four repos may not finish its reviews in
+  one run; passes already posted are kept, so the next run gets further.
+- A queued LAND is now claimed beside a running build too (it was only beside a chief's session), and first on an
+  ordinary claim (`docs/LOCAL_JOBS_LANES.md`).
+- PROVEN with synthetic pull requests, reports and local D1 in `tests/porterPrLandLines.test.ts`,
+  `tests/localJobLanes.test.ts` and `tests/claimerPackages.test.ts`, and one real model turn held to the review's
+  permissions on a synthetic checkout. UNPROVEN: a live review of a real pull request, a live PASS comment and a live
+  landing beside a build.
 
 ## A link is not a question (2027-01-01)
 

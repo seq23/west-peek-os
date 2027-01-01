@@ -151,7 +151,7 @@ employee, the health board, site forms, test traps) is `docs/OPERATIONS.md`; dep
 ## Validation honesty
 
 - Never claim a test/proof ran when it did not. Never weaken a valid failing test to force green.
-- Label every provider/external layer PROVEN or UNPROVEN accurately in `IMPLEMENTATION_LEDGER.md`.
+- Label every provider/external layer PROVEN or UNPROVEN accurately in the change's ledger entry (`ledger/`).
 - Forbidden test claims: legal/securities compliance, MNPI sufficiency, LP-marketing permissibility,
   valuation/investment/accounting/fund-performance correctness (approved task §12.4).
 - A financial formula enters the system only with independent hand-worked verification
@@ -170,7 +170,7 @@ employee, the health board, site forms, test traps) is `docs/OPERATIONS.md`; dep
   note. The fix keeps every approval it would normally need: a partner's money, account, sign-in or legal yes,
   a lock-in or the fund deck, or a send that needs a partner or the gates waits for that yes, named with why. Every AI employee
   carries the same line in `VETERAN_STANDARD` (`src/shared/registry/aiEmployeePersonas.ts`).
-- Keep changes minimal and scoped. Record what each change built in `IMPLEMENTATION_LEDGER.md`.
+- Keep changes minimal and scoped. Record what each change built in a new file, `ledger/<yyyy-mm-dd>-<slug>.md` (see `ledger/README.md`).
 - Record canon deviations as ADRs in `ARCHITECTURAL_DECISIONS.md` (canon stays frozen).
 - Do not add dependencies without checking existing usage first; prefer Node/Worker built-ins.
 - Do not add Cloudflare products (Durable Objects, Vectorize, Queues…) without a real requirement.
