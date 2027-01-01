@@ -104,6 +104,19 @@ afterAll(async () => {
   await disposeTestDb(t);
 });
 
+describe("a build whose pull request waits on a reviewer (31 Dec 2026)", () => {
+  it("the card says so while the preview is out, and the preview email is unchanged by it", async () => {
+    const need = "PR #501 needs a fresh reviewer's PASS before it can land (REVIEW_REQUIRED): it is protected";
+    const before = sent.length;
+    const id = await atFirstPreview("review page", { review_needed: need });
+    expect(String((await card(id)).description)).toContain(`Review needed now, the preview still goes out: ${need}`);
+    const mail = sent.slice(before).filter((m) => m.to === SEQUOIA && /: Preview ready$/.test(m.subject));
+    expect(mail).toHaveLength(1);
+    expect(mail[0]!.text).not.toMatch(/reviewer|REVIEW_REQUIRED/);
+    sent.splice(before);
+  });
+});
+
 describe("preview 1 comes straight after the plan, with placeholders, and nothing polls while it waits", () => {
   let id = "";
   it("the first preview email goes out with the branch alias and the placeholders still showing", async () => {
