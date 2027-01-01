@@ -10,7 +10,7 @@ import { loadRegistry, registerFromEmail, recordRepoFacts } from "../src/worker/
 import { readSecretLines, secretNameProblem, RESERVED_SECRET_NAMES } from "../src/worker/services/secretHandoff";
 import { outboundFilesFor } from "../src/worker/services/workCardFiles";
 import { DNS_RECHECK_MINUTES, recordDnsWaits, recordProblem, sweepDnsWaits } from "../src/worker/services/dnsWaits";
-import { missingSecretsOf, readWebPropertyChange, resumeForSecret } from "../src/worker/services/webPropertyChange";
+import { absorbRepoReport, missingSecretsOf, readWebPropertyChange, resumeForSecret } from "../src/worker/services/webPropertyChange";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
 import { sweepIdentity } from "../src/worker/services/workSweep";
 import { OS_PROPERTY, WEB_PROPERTIES, githubReposIn, hostsSentence, propertiesIn, registrationsIn, sitesOf } from "../src/shared/intake/webPropertyChange";

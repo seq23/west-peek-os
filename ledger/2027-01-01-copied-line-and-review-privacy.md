@@ -9,3 +9,5 @@
 - PROVEN by the changed tests on a local D1. UNPROVEN in production.
 - Not covered: a moved site takes its new address only for a site whose root wrangler file declares a route; a signature
   domain can still appear as "your words also named X" (a note, blocks nothing).
+
+- A job merged into another brings its privacy sentence with it, never its live word (`askReading.ts`, #984 review).

@@ -52,6 +52,16 @@ export async function cardReading(
       if (reading) readings.push(reading);
       else missing = true;
     }
+    // A job merged into this one brings its privacy sentence with it, never its live word (#984 review).
+    const merged = (await env.WP_OS_DB.prepare(
+      "WITH RECURSIVE m(id) AS (SELECT id FROM work_card WHERE merged_into_card_id = ?1 UNION SELECT w.id FROM work_card w JOIN m ON w.merged_into_card_id = m.id) " +
+        "SELECT brief_json FROM partner_understood WHERE work_card_id IN (SELECT id FROM m) AND brief_json IS NOT NULL ORDER BY rowid",
+    ).bind(card.id).all<{ brief_json: string }>()).results;
+    for (const r of merged) {
+      let privacy: string | null = null;
+      try { privacy = readingOf((JSON.parse(r.brief_json) as { reading?: unknown }).reading as { privacy?: unknown; live?: unknown } | undefined)?.privacy ?? null; } catch { privacy = null; }
+      if (privacy) readings.push({ privacy, live: "unstated" });
+    }
     const words = texts.map((t) => (t ?? "").trim()).filter(Boolean).join("\n\n");
     if (missing && words) {
       const hash = await hashOf(words);

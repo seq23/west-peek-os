@@ -64,6 +64,18 @@ describe("the reading of a partner's email rides on its card", () => {
     expect(privateMaterialConstraint((r as { privacy: string }).privacy)).toContain(PLAN_ASK);
   });
 
+  it("a job merged into another brings its privacy sentence with it", async () => {
+    await deliver("Folded plan job", `Hi Porter. Please build the site from the folder. ${PLAN_ASK}`);
+    await sendUnderstoodReplies(env, new Date(), async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: firstRead({ asks: ["Please build the site from the folder."], privacy: PLAN_ASK, live: "preview_only" }) }));
+    await deliver("Kept job", "Hi Porter. Please add a header link.");
+    await sendUnderstoodReplies(env, new Date(), async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: firstRead({ asks: ["Please add a header link."], privacy: null, live: "unstated" }) }));
+    const from = await cardOf("Folded plan job");
+    const into = await cardOf("Kept job");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED', merged_into_card_id = ?2 WHERE id = ?1").bind(from!.id, into!.id).run();
+    // The folded job's privacy follows; its "do not publish yet" stays its own.
+    expect(await cardReading(env, into!, ["Please add a header link."], noModel)).toEqual({ ok: true, privacy: PLAN_ASK, live: "unstated" });
+  });
+
   it("a first read with NO reading in it is 'not read': the card waits for the chief, never 'no privacy'", async () => {
     await deliver("Older read", "Hi Porter. Please add a footer link.");
     const read: SeatRead = async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: firstRead({ asks: ["Please add a footer link."] }) });
