@@ -367,7 +367,15 @@ const HOLD = /\b(?:preview (?:it )?first|nothing (?:goes )?live|not live|don'?t 
 const QUESTION_SHAPED = /\?\s*["”]?$|\b(?:still open|(?:is|are) open|questioning|wonder(?:ing)?|not sure|unsure|let'?s (?:clarify|confirm|discuss|talk)|clarify|whether)\b/i;
 /** A "?" inside a quotation is the quoted thing's ("Keep "How did you hear about us?""), not his question. */
 const unquoted = (line: string): string => line.replace(/"[^"]*"|“[^”]*”/g, "\"\"").trim();
-const isQuestionShaped = (line: string): boolean => QUESTION_SHAPED.test(unquoted(line));
+/**
+ * A web address: http(s), www., or a bare domain followed by a path or a query. Brackets inside it are the address's;
+ * sentence marks and closing brackets at its end are his.
+ */
+const WEB_ADDRESS = /(?:\bhttps?:\/\/|\bwww\.|(?<![@\p{L}\p{N}._-])(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?=\/|\?[\w%-]+=))[^\s<>"”]*[^\s<>"”?.!,:;)\]}'’]/giu;
+const holdsAddress = (line: string): boolean => line.search(WEB_ADDRESS) >= 0;
+/** A web address's "?" (a query string) is the address's, not his question. A "?" typed after it is still his. */
+const questionText = (line: string): string => unquoted(line).replace(WEB_ADDRESS, "").trim();
+const isQuestionShaped = (line: string): boolean => QUESTION_SHAPED.test(questionText(line));
 /**
  * NOTHING HE SAID IS DROPPED (Sequoia, 15 Nov 2026). Holds, questions and unclear items are kept whole; this bound is
  * only a safety net against a runaway reader, and the brief says "and N more" when it is ever reached.
@@ -382,7 +390,7 @@ export function questionsOf(words: string): string[] {
   return unwrapped(typed)
     .split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9"“(])/)
     .map((s) => s.replace(/^[\s\-–—•*]+|\s+$/g, "").replace(/^\d+[.)]\s+/, "").replace(/\s+/g, " "))
-    .filter((s) => s.length > 8 && (isQuestionShaped(s) || CLARIFY_FIRST.test(unquoted(s))) && !REMARK.test(s));
+    .filter((s) => s.length > 8 && (isQuestionShaped(s) || CLARIFY_FIRST.test(questionText(s))) && !REMARK.test(s));
 }
 export function holdsOf(words: string): string[] {
   return unwrapped(words)
@@ -471,8 +479,8 @@ function unwrapped(words: string): string {
 
 /** A remark on how something IS (praise, status, a greeting), not something he asked for. */
 const REMARK = /^(?:hi|hey|hello|thanks|thank you|cheers|best|regards|changes)\b[^a-z]*\w*[,!.:]?$|\b(?:in (?:good|great) shape|looks? (?:good|great)|love (?:it|this|the)|nice work|great work|well done|thank you|thanks)\b/i;
-/** Too short to be a thing he asked for on its own: a fragment of a sentence. */
-const isFragment = (s: string): boolean => s.split(/\s+/).filter((w) => /[a-z]/i.test(w)).length < 3 || /[:,;–—-]$/.test(s.trim());
+/** Too short to be a thing he asked for on its own: a fragment of a sentence. A line holding a web address never is. */
+const isFragment = (s: string): boolean => !holdsAddress(s) && (s.split(/\s+/).filter((w) => /[a-z]/i.test(w)).length < 3 || /[:,;–—-]$/.test(s.trim()));
 
 /** A heading that only says "a list follows": it changes nothing about what an item under it means. */
 const PLAIN_HEADING = /^(?:(?:my|the|some|a few|more|other|two|three|four|five|six|\d+) )?(?:changes|asks|requests|items|things|notes|list|updates|edits|feedback|to-?dos?)$/i;
@@ -582,8 +590,8 @@ export function structuredAsks(words: string): { asks: string[]; noted: string[]
       // A heading standing alone over a numbered list belongs to each item of that list.
       heading = lines.length === 1 && /^\s*\d+[.)]\s+/.test(paras[i + 1] ?? "") ? headingOf(flat) : null;
       if (heading) continue;
-      if (CLARIFY_FIRST.test(unquoted(flat))) questions.push(flat);
-      else if (!REMARK.test(flat) && !isFragment(flat)) noted.push(flat);
+      if (CLARIFY_FIRST.test(questionText(flat))) questions.push(flat);
+      else if ((!REMARK.test(flat) || holdsAddress(flat)) && !isFragment(flat)) noted.push(flat);
     }
   }
   if (asks.length === 0) return null;
@@ -592,7 +600,8 @@ export function structuredAsks(words: string): { asks: string[]; noted: string[]
     const first = questions.join(" ");
     items.push(`${BEFORE_BUILDING.test(first) ? QUESTIONS_LEAD : QUESTIONS_PLAIN}${first}`);
   }
-  return { asks: items, noted: noted.slice(0, 4) };
+  // The first four notes, and every later one that holds a link: a link of his is never cut.
+  return { asks: items, noted: noted.filter((n, i) => i < 4 || holdsAddress(n)) };
 }
 
 /**
