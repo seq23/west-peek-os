@@ -20,7 +20,7 @@ import { withStillMissing } from "./requestMaterials";
 import { deliver } from "./deliverables";
 import { notifyQuietly } from "./notifications";
 import { isoWeekOf } from "./jobs";
-import { standingSteer } from "./emailThread";
+import { NOT_A_COPIED_STEER, standingSteer } from "./emailThread";
 import type { ExecEmailInput } from "../../shared/email/execEmail";
 import { guidanceBlock } from "../../shared/skills/library";
 import {
@@ -1106,7 +1106,7 @@ export async function keepGoingIsDue(env: Env, firmScope: string): Promise<boole
 export async function hireSearchPaused(env: Env, firmScope: string, reader?: ReplyIntentReader): Promise<{ paused: boolean; words: string | null }> {
   const asked = await env.WP_OS_DB.prepare(`SELECT MAX(created_at) AS at FROM event_record WHERE event_type = '${KEEP_GOING_ASKED}' AND firm_scope = ?1`).bind(firmScope).first<{ at: string | null }>();
   if (!asked?.at) return { paused: false, words: null };
-  const reply = await env.WP_OS_DB.prepare("SELECT body, from_card_id FROM work_steer WHERE card_kind = ?1 AND firm_scope = ?2 AND created_at > ?3 ORDER BY created_at DESC LIMIT 1")
+  const reply = await env.WP_OS_DB.prepare(`SELECT body, from_card_id FROM work_steer WHERE card_kind = ?1 AND firm_scope = ?2 AND created_at > ?3 AND ${NOT_A_COPIED_STEER} ORDER BY created_at DESC LIMIT 1`)
     .bind(HIRE_CARD_KIND, firmScope, asked.at)
     .first<{ body: string; from_card_id: string | null }>();
   if (!reply) return { paused: false, words: null };

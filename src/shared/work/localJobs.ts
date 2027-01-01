@@ -392,7 +392,7 @@ export interface LocalJobReport {
   /** 0253: a host outside the firm's Cloudflare zones — the record Cloudflare asked for, read from its API. */
   dns?: DnsRecordAsked[];
   /** 0253: what the repo's own config says — the host it serves, its Pages project, its RUNBOOK's secret names, the package's standing constraints. Never from the email. */
-  repo_facts?: { repo: string; host?: string | null; pages_host?: string | null; secret_names?: string[]; github_repo?: string | null; runbook_generated?: boolean; constraints?: string[] } | null;
+  repo_facts?: { repo: string; host?: string | null; hosts?: string[]; pages_host?: string | null; secret_names?: string[]; github_repo?: string | null; runbook_generated?: boolean; constraints?: string[] } | null;
   /** 0253 (addendum 5): work the partner dated for later ("for next week …") — its own card, leased until its week. */
   /**
    * `site_change` (#363, 13 Nov 2026): true only when the later work is a change to THIS job's own
@@ -595,6 +595,8 @@ export function readLocalJobReport(text: string | null | undefined): { report: L
      * Mac writes them; `absorbRepoReport` still refuses a missing key named without a vault lookup.
      */
     ...(Array.isArray(r.missing_secrets) ? { missing_secrets: readMissingSecrets(r.missing_secrets) } : {}),
+    // 1 Jan 2027: THIS READER DROPPED `repo_facts` TOO, so a site that moved never took its new address (#968).
+    ...(readRepoAddress(r.repo_facts) ? { repo_facts: readRepoAddress(r.repo_facts) } : {}),
     ...(typeof r.keys_check === "string" && r.keys_check.trim() ? { keys_check: r.keys_check.slice(0, 600) } : {}),
     ...(r.vault_lookup && typeof r.vault_lookup === "object"
       ? { vault_lookup: { searched: strs((r.vault_lookup as Record<string, unknown>).searched).slice(0, 200), found: strs((r.vault_lookup as Record<string, unknown>).found).slice(0, 200), missing: strs((r.vault_lookup as Record<string, unknown>).missing).slice(0, 200) } }
@@ -606,6 +608,18 @@ export function readLocalJobReport(text: string | null | undefined): { report: L
   if (report.status === "unchanged" && !report.materials) return { report: null, problem: "an unchanged report must carry the material set it compared" };
   if (report.status !== "ok" && report.status !== "unchanged" && !report.reason) return { report: null, problem: `a ${report.status} report must say why` };
   return { report, problem: null };
+}
+
+/** The repo and web addresses a run read from the repo's own config. Only these: key names and constraints are not carried. */
+function readRepoAddress(v: unknown): LocalJobReport["repo_facts"] {
+  if (!v || typeof v !== "object") return null;
+  const f = v as Record<string, unknown>;
+  const name = (x: unknown) => (typeof x === "string" && /^[a-z0-9.-]{1,200}$/i.test(x.trim()) && x.includes(".") ? x.trim().toLowerCase() : null);
+  const repo = typeof f.repo === "string" ? f.repo.trim() : "";
+  if (!repo) return null;
+  const hosts = Array.isArray(f.hosts) ? f.hosts.slice(0, 20).flatMap((h) => name(h) ?? []) : [];
+  const pages = name(f.pages_host);
+  return { repo, host: name(f.host), hosts, pages_host: pages?.endsWith(".pages.dev") ? pages : null, runbook_generated: f.runbook_generated === true };
 }
 
 /** The keys a run says the vault does not hold: a bare name or `{ name, vendor_url, searched }`, entry for entry. */

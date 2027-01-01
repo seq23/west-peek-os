@@ -198,11 +198,15 @@ async function companyForTitle(env: Env, title: string): Promise<CompanyForTitle
   const m = /^(?:Deck|Deal flow|Scouted):\s*(.+?)(?:\s+Deck)?$/i.exec(title.trim());
   if (!m) return null;
   const name = m[1]!.trim();
-  // A prefix test with instr, not LIKE: D1 refuses a LIKE pattern over 50 bytes, and a company's name can be longer.
+  // THE WHOLE NAME, NEVER ITS START (1 Jan 2027): a prefix test handed "Deck: Example" the record of "Example Quill".
+  // The second spelling keeps a company whose own name ends in "Deck". `=`, not LIKE: D1 refuses a pattern over 50 bytes.
+  const asWritten = title.trim().slice(title.trim().indexOf(":") + 1).trim();
   return env.WP_OS_DB.prepare(
-    "SELECT id, canonical_name, website, sector, one_liner, description FROM canonical_company WHERE instr(lower(canonical_name), lower(?1)) = 1 LIMIT 1",
+    `SELECT id, canonical_name, website, sector, one_liner, description FROM canonical_company
+      WHERE lower(trim(canonical_name)) IN (lower(?1), lower(?2))
+      ORDER BY lower(trim(canonical_name)) = lower(?1) DESC LIMIT 1`,
   )
-    .bind(name)
+    .bind(asWritten, name)
     .first<CompanyForTitle>();
 }
 

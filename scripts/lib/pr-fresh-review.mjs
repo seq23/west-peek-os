@@ -148,14 +148,16 @@ export async function freshReview({ number, runId, reviewer, privateJob = false 
   const current = alreadyFailed(now);
   if (current) return current;
 
+  // Private as the Worker marked it, or as the script routed this very turn: either keeps the notes off the public PR.
+  const held = privateJob || said.private === true;
   const head = before.head.slice(0, 12);
   const notes = ruling.findings.map((f) => `- ${f.blocking ? "Blocking" : "Note"}: ${f.finding}`).join("\n");
   if (!ruling.pass) {
-    const posted = await postFail(`VERDICT: fail at ${head}\n\nA fresh reviewer (landing run ${runId}), not the builder, read this commit.\n\n${privateJob ? "It does not pass; findings are on the card." : notes}`);
+    const posted = await postFail(`VERDICT: fail at ${head}\n\nA fresh reviewer (landing run ${runId}), not the builder, read this commit.\n\n${held ? "It does not pass; findings are on the card." : notes}`);
     return failed(before.head, `${ruling.findings.map((f) => f.finding).join("; ").slice(0, 1000)}${posted.ok ? "" : " (the findings could not be posted on the pull request)"}`);
   }
-  const looked = privateJob ? "the whole diff of this commit" : ruling.lookedAt;
-  const posted = await postPass(`Ship-ready: PASS — fresh reviewer of landing run ${runId} looked at ${looked} at ${head}; Engineering: PASS${notes && !privateJob ? `\n\n${notes}` : ""}`);
+  const looked = held ? "the whole diff of this commit" : ruling.lookedAt;
+  const posted = await postPass(`Ship-ready: PASS — fresh reviewer of landing run ${runId} looked at ${looked} at ${head}; Engineering: PASS${notes && !held ? `\n\n${notes}` : ""}`);
   if (!posted.ok) return notDone(`it passed, but the line could not be posted: ${String(posted.out ?? "").trim().slice(-400)}`);
   return { ok: true, line: `PR #${number}: a fresh reviewer passed ${head.slice(0, 8)}` };
 }
