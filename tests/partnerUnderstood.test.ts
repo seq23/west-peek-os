@@ -6,7 +6,7 @@ import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
 import { claimNextCard, sweepOnce } from "../src/worker/services/workSweep";
-import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, questionsOf, sentencesOf, structuredAsks, understand, type SeatRead } from "../src/worker/services/partnerUnderstood";
+import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, holdsOf, questionsOf, sentencesOf, structuredAsks, understand, type SeatRead } from "../src/worker/services/partnerUnderstood";
 import type { Env } from "../src/worker/env";
 
 /**
@@ -308,6 +308,41 @@ describe("a link is not a question (1 Jan 2027)", () => {
     expect(questionsOf(beside)).toEqual([beside]);
     expect(questionsOf(after)).toEqual([after]);
     expect(structuredAsks(`1. Update the title\n\n${beside}`)?.asks).toEqual(["Update the title", `Your questions: ${beside}`]);
+  });
+
+  const notedUnderAList = (...lines: string[]) => structuredAsks(["1. Update the title", ...lines].join("\n\n"))?.noted;
+
+  it("never drops a short line with a link: \"Photos:\" and the address", () => {
+    expect(notedUnderAList("Photos: https://example.test/view?usp=sharing")).toEqual(["Photos: https://example.test/view?usp=sharing"]);
+  });
+
+  it("never drops a link on its own, in brackets or not", () => {
+    for (const bare of ["https://example.test/view", "<https://example.test/view?usp=sharing>", "www.example.test"]) expect(notedUnderAList(bare)).toEqual([bare]);
+  });
+
+  it("keeps a link said with thanks or praise, and keeps it in a read with no list", () => {
+    expect(notedUnderAList("Love this one: https://example.test/view")).toEqual(["Love this one: https://example.test/view"]);
+    expect(sentencesOf("Photos: https://example.test/view")).toEqual(["Photos: https://example.test/view"]);
+  });
+
+  it("cuts no note under a numbered list, the fifth and the link included", () => {
+    const notes = ["header", "footer", "team page", "contact page", "sign-up page"].map((p) => `The ${p} stays as it is.`);
+    const link = "The sizes are all in https://example.test/sizes";
+    expect(notedUnderAList(...notes, link)).toEqual([...notes, link]);
+  });
+
+  it("reads no question into a www address, one with no https, or one with brackets", () => {
+    for (const address of ["www.example.test/photos?set=one", "example.test/photos?set=one", "https://example.test/a_(b)?set=one"]) {
+      expect(questionsOf(`Photos for reference: ${address}`)).toEqual([]);
+      const after = `Should we use the ones at ${address}?`;
+      expect(questionsOf(after)).toEqual([after]);
+    }
+  });
+
+  it("keeps a hold that carries a link as a hold", () => {
+    const hold = "Don't publish https://example.test/whether?x=1 until I ok it.";
+    expect(holdsOf(hold)).toEqual([hold]);
+    expect(questionsOf(hold)).toEqual([]);
   });
 });
 

@@ -367,8 +367,14 @@ const HOLD = /\b(?:preview (?:it )?first|nothing (?:goes )?live|not live|don'?t 
 const QUESTION_SHAPED = /\?\s*["”]?$|\b(?:still open|(?:is|are) open|questioning|wonder(?:ing)?|not sure|unsure|let'?s (?:clarify|confirm|discuss|talk)|clarify|whether)\b/i;
 /** A "?" inside a quotation is the quoted thing's ("Keep "How did you hear about us?""), not his question. */
 const unquoted = (line: string): string => line.replace(/"[^"]*"|“[^”]*”/g, "\"\"").trim();
+/**
+ * A web address: http(s), www., or a bare domain followed by a path or a query. Brackets inside it are the address's;
+ * sentence marks and closing brackets at its end are his.
+ */
+const WEB_ADDRESS = /(?:\bhttps?:\/\/|\bwww\.|(?<![@\p{L}\p{N}._-])(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?=\/|\?[\w%-]+=))[^\s<>"”]*[^\s<>"”?.!,:;)\]}'’]/giu;
+const holdsAddress = (line: string): boolean => line.search(WEB_ADDRESS) >= 0;
 /** A web address's "?" (a query string) is the address's, not his question. A "?" typed after it is still his. */
-const questionText = (line: string): string => unquoted(line).replace(/\bhttps?:\/\/[^\s<>)"”]*[^\s<>)"”?.!,:;]/gi, "").trim();
+const questionText = (line: string): string => unquoted(line).replace(WEB_ADDRESS, "").trim();
 const isQuestionShaped = (line: string): boolean => QUESTION_SHAPED.test(questionText(line));
 /**
  * NOTHING HE SAID IS DROPPED (Sequoia, 15 Nov 2026). Holds, questions and unclear items are kept whole; this bound is
@@ -473,8 +479,8 @@ function unwrapped(words: string): string {
 
 /** A remark on how something IS (praise, status, a greeting), not something he asked for. */
 const REMARK = /^(?:hi|hey|hello|thanks|thank you|cheers|best|regards|changes)\b[^a-z]*\w*[,!.:]?$|\b(?:in (?:good|great) shape|looks? (?:good|great)|love (?:it|this|the)|nice work|great work|well done|thank you|thanks)\b/i;
-/** Too short to be a thing he asked for on its own: a fragment of a sentence. */
-const isFragment = (s: string): boolean => s.split(/\s+/).filter((w) => /[a-z]/i.test(w)).length < 3 || /[:,;–—-]$/.test(s.trim());
+/** Too short to be a thing he asked for on its own: a fragment of a sentence. A line holding a web address never is. */
+const isFragment = (s: string): boolean => !holdsAddress(s) && (s.split(/\s+/).filter((w) => /[a-z]/i.test(w)).length < 3 || /[:,;–—-]$/.test(s.trim()));
 
 /** A heading that only says "a list follows": it changes nothing about what an item under it means. */
 const PLAIN_HEADING = /^(?:(?:my|the|some|a few|more|other|two|three|four|five|six|\d+) )?(?:changes|asks|requests|items|things|notes|list|updates|edits|feedback|to-?dos?)$/i;
@@ -601,7 +607,7 @@ function askList(parts: readonly ListPart[], read: ParaRead): { asks: string[]; 
     // NOTHING HE SAID IS DROPPED: what stands beside an ask in the same paragraph is noted.
     const taken = [...got.asks, ...(got.question ? [got.question] : [])].map(norm);
     const left = taken.length ? part.para.split(/(?<=[.!?])\s+/).filter((x) => !taken.some((t) => norm(x).includes(t) || t.includes(norm(x)))) : [part.para];
-    noted.push(...left.filter((x) => !REMARK.test(x) && !isFragment(x)));
+    noted.push(...left.filter((x) => (!REMARK.test(x) || holdsAddress(x)) && !isFragment(x)));
   }
   if (questions.length) {
     const first = questions.join(" ");
@@ -634,7 +640,9 @@ const byModel = (said: { asks: readonly string[]; questions: readonly string[] }
         !questions.some((q) => norm(q).includes(norm(a)) || norm(a).includes(norm(q))) &&
         (hasHeading(a, written) || (!isFragment(a) && opensSentence(para, a))),
     );
-    return { asks, question: questions.length ? (asks.length ? questions.join(" ") : para) : null };
+    // A question mark is never lost to a reader that missed it: with nothing else read there, the paragraph is a question.
+    const missed = !asks.length && questionText(para).includes("?");
+    return { asks, question: questions.length ? (asks.length ? questions.join(" ") : para) : missed ? para : null };
   };
 };
 
