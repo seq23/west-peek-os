@@ -125,7 +125,7 @@ describe("the DONE marking finds his words wherever the email went", () => {
     expect(seen[0]).toContain("[The report was cut here: ");
   });
 
-  it("merging two jobs moves his asks and words to the surviving one", async () => {
+  it("merging two jobs moves his asks to the surviving one; his words stay and are found by their email", async () => {
     await card("wc_from");
     await card("wc_into");
     await email("inm_m", "wc_from", "2026-12-30T10:00:00Z");
@@ -134,6 +134,6 @@ describe("the DONE marking finds his words wherever the email went", () => {
     const out = await mergeCard(env, { fromCardId: "wc_from", intoCardId: "wc_into", actor: "fu_scooter_taylor" });
     expect(out.ok).toBe(true);
     expect((await env.WP_OS_DB.prepare("SELECT work_card_id AS id FROM partner_ask WHERE id = 'pa_m'").first<{ id: string }>())?.id).toBe("wc_into");
-    expect((await env.WP_OS_DB.prepare("SELECT work_card_id AS id FROM partner_understood WHERE inbound_message_id = 'inm_m'").first<{ id: string }>())?.id).toBe("wc_into");
+    expect((await env.WP_OS_DB.prepare("SELECT work_card_id AS id FROM partner_understood WHERE inbound_message_id = 'inm_m'").first<{ id: string }>())?.id).toBe("wc_from");
   });
 });

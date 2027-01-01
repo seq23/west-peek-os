@@ -98,13 +98,13 @@ describe("the trend story through its own link check", () => {
   });
 
   it("names in the stored story, by Wynn's own numbers, each cited page that was not opened", async () => {
-    const answer = JSON.parse(storyOn(["a", "b", "c", "d-403"]));
+    const answer = JSON.parse(storyOn(["a", "d-403", "b", "c"]));
     answer.sources.unshift({ title: "No page", url: "", claim: "Fact with no page" });
-    answer.story = "People are gathering to learn [1][2, 3][4] and [5].";
+    answer.story = "People are gathering to learn [1] [2\u20134] and [4-5].";
     const { out, library } = await runByDefault("2028-04-05T10:00:00Z", JSON.stringify(answer));
     expect(out.blocked).toBe(false);
     const body = library.find((r) => r.title.startsWith("Trend story"))!.body!;
-    expect(body.split("\n")[0]).toBe("Not opened by our check, so not confirmed: [1] (no page we could check); [5] https://news.example/d-403 (answered 403).");
+    expect(body.split("\n")[0]).toBe("Not opened by our check, so not confirmed: [1] (no page we could check); [3] https://news.example/d-403 (answered 403).");
     expect(body).toContain(answer.story);
     const kept = (await env.WP_OS_DB.prepare("SELECT story FROM tlc_story").all<{ story: string }>()).results ?? [];
     expect(kept.map((k) => k.story)).toContain(body);

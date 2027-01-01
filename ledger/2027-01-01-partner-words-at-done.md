@@ -17,3 +17,4 @@
 - A long report keeps its end and says it was cut; the report and emails are named as material, not instructions; each email carries its writer and date.
 - Merging two jobs moves his asks and words to the surviving one.
 - Proof: tests/wordsFold.test.ts, local only. UNPROVEN: a real model on a real email, and live data.
+- Re-check at 227f806c: a merge no longer moves the words rows (the survivor keeps its own rules) and now carries the private reading; the trend story's citation check reads a range such as [1-3] as three numbers.

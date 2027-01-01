@@ -2935,9 +2935,13 @@ async function runTrendStory(env: Env, card: SweepCard, now: Date, search: TlcSe
 /** What the Research library says under a page that turned our check away. */
 const notOpened = (status: number | null): string => `Not opened: this page would not open to our check (answered ${status}), so we have not confirmed what it says.`;
 
-/** The numbers a story cites, in order: [3], and each of [1, 2]. */
+/** The numbers a story cites, in order: [3], each of [1, 2], and every one of a range like [1-3] (a very wide one gives its ends). */
 const citedNumbers = (story: string): number[] =>
-  [...new Set([...story.matchAll(/\[(\d+(?:\s*,\s*\d+)*)\]/g)].flatMap((m) => m[1]!.split(",").map(Number)))].sort((a, b) => a - b);
+  [...new Set([...story.matchAll(/\[(\d+(?:\s*[,\u2013-]\s*\d+)*)\]/g)].flatMap((m) => m[1]!.split(",").flatMap((part) => {
+    const ends = part.split(/[\u2013-]/).map(Number);
+    const from = ends[0]!, to = ends[ends.length - 1]!;
+    return to > from && to - from < 50 ? Array.from({ length: to - from + 1 }, (_, k) => from + k) : ends;
+  })))].sort((a, b) => a - b);
 
 // ── Wynn: the partners' decision on one brand ──────────────────────────────────────────────────
 
