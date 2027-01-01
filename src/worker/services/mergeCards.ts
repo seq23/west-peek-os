@@ -134,6 +134,11 @@ export async function mergeCard(env: Env, input: MergeInput): Promise<MergeOutco
   for (const r of runs) if (await abandonRun(env, r.id, `The card was merged into ${i.id}; this run is not wanted.`, now)) runsAbandoned += 1;
 
   const messages = await env.WP_OS_DB.prepare("UPDATE inbound_message SET work_card_id = ?2 WHERE work_card_id = ?1").bind(f.id, i.id).run();
+  // HIS ASKS GO TOO (1 Jan 2027): left behind, the surviving job's final reply never listed them. His words are found by
+  // each ask's email, so their rows stay put: moving them hid the surviving job's own typed privacy sentence.
+  await env.WP_OS_DB.prepare("UPDATE partner_ask SET work_card_id = ?2 WHERE work_card_id = ?1").bind(f.id, i.id).run();
+  // PRIVATE STAYS PRIVATE: a private job's email is now read on the survivor, which must keep the same models.
+  await env.WP_OS_DB.prepare("UPDATE work_card SET model_access = 'PRIVATE_MODEL_ONLY' WHERE id = ?2 AND EXISTS (SELECT 1 FROM work_card WHERE id = ?1 AND model_access = 'PRIVATE_MODEL_ONLY')").bind(f.id, i.id).run();
   const threads = await env.WP_OS_DB.prepare("UPDATE email_thread SET object_id = ?2 WHERE object_type = 'work_card' AND object_id = ?1").bind(f.id, i.id).run();
   // A file the survivor already holds from the same stored message stays behind (27 Sep 2026): the
   // reply matcher can read a message onto the survivor before its stray card is merged in, and moving
