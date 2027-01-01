@@ -30,6 +30,7 @@ import { cardKind, startableByHand } from "../../shared/work/cardKinds";
 import { originBadgeText, originOf } from "../../shared/work/origin";
 import { hostsSentence, type WebPropertyAsk } from "../../shared/intake/webPropertyChange";
 import { loadRegistry } from "./webPropertyRegistry";
+import { queueStamp } from "./workQueue";
 import { PARTNER_SESSION_KIND, WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { plainTitle, siteTries } from "../../shared/work/siteChange";
 import { CARD_STATES } from "../../shared/work/workCards";
@@ -634,7 +635,7 @@ export async function fileWorkCard(
       input.request_json ?? null,
       ...(unless?.binds ?? []),
     );
-  const statements = [insert, ...(filing.also?.(id) ?? [])];
+  const statements = [insert, queueStamp(env.WP_OS_DB, id), ...(filing.also?.(id) ?? [])];
   if (unless) statements.push(env.WP_OS_DB.prepare(unless.sql).bind(...unless.binds));
   const results = await env.WP_OS_DB.batch(statements);
   if (unless && !results[0]!.meta.changes) {
