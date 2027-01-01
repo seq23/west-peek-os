@@ -36,6 +36,7 @@ import { PRODUCTIONS_PARTNER } from "../../shared/registry/partners";
 import { confidentialSeatRead, privateCard } from "./partnerUnderstood";
 import { businessesFor } from "../../shared/brain/brainSections";
 import { PARTNER_SESSION_KIND, WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
+import { LOOK_CHIEFS, lookTitle } from "../../shared/work/agentWake";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { carriesAlertWords, markAlertWords } from "./alertMarks";
 import { isFaultOnOurSide, isOurSideReason, isTechnicalBlock } from "../../shared/work/blocks";
@@ -192,34 +193,22 @@ function sweepContext(env: Env, firmScope: string): RouteContext {
  * work. 3: everything else, a page or scheduled session included.
  */
 const ORDINARY_RANK = 3;
+const IS_LOOK_SQL = `title IN (${LOOK_CHIEFS.map((c) => `'${lookTitle(c.name)}'`).join(", ")})`;
 const CLAIM_RANK_SQL = `CASE WHEN kind = '${PARTNER_SESSION_KIND}'
                   AND EXISTS (SELECT 1 FROM partner_session s WHERE s.work_card_id = work_card.id AND s.source = 'EMAIL')
              THEN CASE WHEN priority = 'URGENT' THEN 0 ELSE 1 END
-             WHEN priority = 'URGENT' THEN 2 ELSE ${ORDINARY_RANK} END`;
+             WHEN priority = 'URGENT' THEN 2
+             WHEN ${IS_LOOK_SQL} THEN ${ORDINARY_RANK + 1} ELSE ${ORDINARY_RANK} END`;
 
 /** RANKED: by `CLAIM_RANK_SQL`, then oldest. OLDEST: age alone, the turn that keeps ordinary work from starving (`sweepTick`). */
 export type ClaimTurn = "RANKED" | "OLDEST";
 
-/**
- * Claim the next waiting card, or null. The claim is the lock: the UPDATE is conditional on the
- * lease being free, so two runners racing for the same card cannot both win it.
- */
-export async function claimNextCard(env: Env, now: Date, turn: ClaimTurn = "RANKED"): Promise<SweepCard | null> {
-  const nowIso = now.toISOString();
+/** The cards a sweep may claim now: one WHERE, used by the claim and by the minute check (services/agentWake.ts). */
+export async function claimableCards(now: Date, maxAttempts: number): Promise<{ where: string; binds: unknown[] }> {
   const { UNDERSTOOD_WINDOW_MINUTES, UNREAD_HELD_DAYS, WAITING_FOR_READER } = await import("./partnerUnderstood");
-  const candidate = await env.WP_OS_DB.prepare(
-    `SELECT id, title, kind, owner_id, state, COALESCE(work_attempts, 0) AS work_attempts, firm_scope,
-            requested_by_email, preview_first, result_recipient, preview_owner_id,
-            -- 0224: her words on the finished email. 0160: who handed the work on. Both ride to
-            -- replyToRequester on the card, because the reply is built in one place from one row.
-            requester_notes, requester_notes_by, assigned_from_card_id,
-            -- PARTNER_MESSAGE's whole instruction lives here — "how to do it", the Create door's own
-            -- field, and the email door's parsed ask (services/dealIntake.ts). Carried, never
-            -- interpreted here; see services/partnerMessage.ts.
-            prompt, next_action, waiting_until,
-            ${CLAIM_RANK_SQL} AS claim_rank
-       FROM work_card
-      WHERE owner_type = 'AI' AND owner_id IS NOT NULL
+  return {
+    where: `
+      owner_type = 'AI' AND owner_id IS NOT NULL
         AND state IN ('OPEN', 'IN_PROGRESS')
         -- HELD (0227, Wave D). Not a state value — see the long comment on that migration — so
         -- this clause, not the one above, is what keeps a held card out of the sweep's hands. A
@@ -261,11 +250,43 @@ export async function claimNextCard(env: Env, now: Date, turn: ClaimTurn = "RANK
                (m.received_at >= ?3 AND NOT EXISTS (SELECT 1 FROM partner_understood u WHERE u.inbound_message_id = m.id AND u.state <> 'CLAIMED'))
                OR (m.received_at >= ?5 AND EXISTS (SELECT 1 FROM partner_understood w WHERE w.inbound_message_id = m.id AND w.state = 'CLAIMED' AND w.detail LIKE '${WAITING_FOR_READER}%'))
              )
-        )
+        )`,
+    binds: [now.toISOString(), maxAttempts, new Date(now.getTime() - UNDERSTOOD_WINDOW_MINUTES * 60_000).toISOString(), new Date(now.getTime() + 60_000).toISOString(), new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString()],
+  };
+}
+
+/** Blocked and not handed to a chief in the last day (?1 a day ago). */
+export const UNRUNG_BLOCKED_SQL = `c.state = 'BLOCKED' AND COALESCE(c.owner_id, '') NOT IN ('aie_wren', 'aie_walker') AND c.kind IS NOT '${PARTNER_SESSION_KIND}'
+        AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
+                         AND e.event_type = 'work_card.stuck_chief_handed' AND e.created_at > MAX(?1, COALESCE(c.blocked_at, '')))`;
+/** A job run of the last day (?1) that failed and no chief was told of. */
+export const UNRUNG_RUNS_SQL = `r.status IN ('FAILED', 'DEAD_LETTER') AND r.started_at > ?1
+        AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'job_run' AND e.object_id = r.id AND e.event_type = 'job_run.chief_rung')`;
+
+/**
+ * Claim the next waiting card, or null. The claim is the lock: the UPDATE is conditional on the
+ * lease being free, so two runners racing for the same card cannot both win it.
+ */
+export async function claimNextCard(env: Env, now: Date, turn: ClaimTurn = "RANKED"): Promise<SweepCard | null> {
+  const nowIso = now.toISOString();
+  const { where, binds } = await claimableCards(now, MAX_WORK_ATTEMPTS);
+  const candidate = await env.WP_OS_DB.prepare(
+    `SELECT id, title, kind, owner_id, state, COALESCE(work_attempts, 0) AS work_attempts, firm_scope,
+            requested_by_email, preview_first, result_recipient, preview_owner_id,
+            -- 0224: her words on the finished email. 0160: who handed the work on. Both ride to
+            -- replyToRequester on the card, because the reply is built in one place from one row.
+            requester_notes, requester_notes_by, assigned_from_card_id,
+            -- PARTNER_MESSAGE's whole instruction lives here — "how to do it", the Create door's own
+            -- field, and the email door's parsed ask (services/dealIntake.ts). Carried, never
+            -- interpreted here; see services/partnerMessage.ts.
+            prompt, next_action, waiting_until,
+            ${CLAIM_RANK_SQL} AS claim_rank
+       FROM work_card
+      WHERE ${where}
       ORDER BY ${turn === "RANKED" ? "claim_rank ASC, " : ""}created_at ASC
       LIMIT 1`,
   )
-    .bind(nowIso, MAX_WORK_ATTEMPTS, new Date(now.getTime() - UNDERSTOOD_WINDOW_MINUTES * 60_000).toISOString(), new Date(now.getTime() + 60_000).toISOString(), new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString())
+    .bind(...binds)
     .first<SweepCard>();
   if (!candidate) return null;
   const lease = new Date(now.getTime() + LEASE_MINUTES * 60_000).toISOString();
@@ -756,11 +777,9 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
   const dayAgo = new Date(now.getTime() - 24 * 3600_000).toISOString();
   const cards = await env.WP_OS_DB.prepare(
     `SELECT c.* FROM work_card c
-      WHERE c.state = 'BLOCKED' AND COALESCE(c.owner_id, '') NOT IN ('aie_wren', 'aie_walker') AND c.kind IS NOT ?3
-        AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
-                         AND e.event_type = 'work_card.stuck_chief_handed' AND e.created_at > MAX(?1, COALESCE(c.blocked_at, '')))
+      WHERE ${UNRUNG_BLOCKED_SQL}
       ORDER BY c.blocked_at ASC LIMIT ?2`,
-  ).bind(dayAgo, limit, PARTNER_SESSION_KIND).all<SweepCard & { block_raw: string | null; block_reason: string | null }>();
+  ).bind(dayAgo, limit).all<SweepCard & { block_raw: string | null; block_reason: string | null }>();
   let n = 0;
   const { previewAskStands, resendMissingPreview } = await import("./webPropertyChange");
   for (const card of cards.results ?? []) {
@@ -788,8 +807,7 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
   // A failed scheduled job is a stop too: the newest failures of the last day, once each.
   const jobs = await env.WP_OS_DB.prepare(
     `SELECT r.id, r.job_id, r.status, r.error, r.outcome_summary, r.firm_scope, j.name FROM job_run r JOIN scheduled_job j ON j.id = r.job_id
-      WHERE r.status IN ('FAILED', 'DEAD_LETTER') AND r.started_at > ?1
-        AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'job_run' AND e.object_id = r.id AND e.event_type = 'job_run.chief_rung')
+      WHERE ${UNRUNG_RUNS_SQL}
       ORDER BY r.started_at DESC LIMIT ?2`,
   ).bind(dayAgo, limit).all<{ id: string; job_id: string; status: string; error: string | null; outcome_summary: string; firm_scope: string; name: string }>();
   for (const run of jobs.results ?? []) {

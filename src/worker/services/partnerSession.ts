@@ -31,6 +31,7 @@ import { privateCard } from "./partnerUnderstood";
 import { EMAILED_TASK_LIMITS } from "../../shared/intake/partnerAuthority";
 import { partnerByEmail, PREVIEW_PARTNER } from "../../shared/registry/partners";
 import { notifyPartners, notifyQuietly } from "./notifications";
+import { isLookTitle } from "../../shared/work/agentWake";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { personaPrompt } from "../../shared/registry/aiEmployeePersonas";
 import { BLOCK_PROVIDERS, PARTNER_ANSWER_MAX, type BlockReason } from "../../shared/work/blocks";
@@ -784,7 +785,7 @@ async function stopOnDailyLimit(env: Env, card: SessionCard, runId: string, limi
     eventType: "partner_session.zero_run", actorType: "system", actorId: "partner_session", objectType: "work_card", objectId: card.id,
     firmScope: card.firm_scope, payload: { run_id: runId, retry: false, cause: `daily limit on ${limit}` },
   });
-  if (row.source !== "EMAIL") {
+  if (row.source !== "EMAIL" && !isLookTitle(card.title)) {
     const chief = chiefSessionFor(card.owner_id)?.employee.name ?? "The chief of staff";
     await notifyPartners(env, {
       kind: "EMPLOYEE_EXCEPTION", severity: "INFO",
@@ -985,7 +986,8 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   // A TURN WATCHING A PREVIEW THE PARTNER ALREADY HOLDS ASKS THEM NOTHING (25 Dec 2026): the preview email is the one
   // request, so a question here is closed unsent and no closing note goes to them either.
   const alreadyAsked = row.source === "SCHEDULE" ? await (await import("./webPropertyChange")).partnerAlreadyAsked(env, card.id) : null;
-  const quiet = alreadyAsked !== null && alreadyAsked === sessionAsker(card, row).trim().toLowerCase();
+  // A four-hour look emails nobody: no report and no question (services/agentWake.ts).
+  const quiet = isLookTitle(card.title) || (alreadyAsked !== null && alreadyAsked === sessionAsker(card, row).trim().toLowerCase());
   const unsent = quiet && report.asks.some((a) => a.status === "QUESTION");
   if (unsent) report.asks = report.asks.map((a) => a.status === "QUESTION" ? { ...a, status: "NOT_DONE" as const, settled: true, why: "not asked: the preview email already asked, and the card waits on that answer" } : a);
   // NO QUESTION TO TURN BRAND EMAILS ON (owner ruling, 25 Dec 2026): the question is dropped unsent and the other work
@@ -1213,6 +1215,13 @@ export function sessionEmail(title: string, reply: string, chiefSpendSummary?: s
 
 /** `row` is the session as stored now, given only when it really ran: its reply goes back to the sweep with the block. */
 async function stopSession(env: Env, card: SessionCard, reason: BlockReason, detail: string, row?: PartnerSessionRow, runLimitUnfinished?: readonly string[]): Promise<SessionOutcome> {
+  // A look that could not run is closed, not blocked: no partner hears of it, and the next one waits its hour. Looks
+  // that never finish are what the asleep alarm reads (services/chiefHealth.ts).
+  if (isLookTitle(card.title)) {
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED', next_action = ?2, updated_at = ?3 WHERE id = ?1")
+      .bind(card.id, `The look did not finish: ${detail}`.slice(0, 500), new Date().toISOString()).run();
+    return { finished: true, blocked: false, progressed: false, detail: "The look did not finish." };
+  }
   const chief = chiefSessionFor(card.owner_id);
   const who = BLOCK_PROVIDERS.find((provider) => provider === chief?.principal.firstName.toUpperCase());
   const description = await blockCard(env, card, {

@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { OPERATIONS_ENABLED } from "../services/chiefControls";
 import { kickGithubRunner, macIsAway, ringForSession } from "../services/runnerKick";
+import { LOOK_RUN_LAST } from "../../shared/work/agentWake";
 import { LOCAL_JOB_QUEUE_SECONDS, laneCondition, readPartnerSessionReport, type ClaimLane } from "../../shared/work/localJobs";
 import chiefRunnerFailures from "../../shared/ai/chiefRunnerFailures.json";
 import { workSweepDueNow } from "../services/sweepNow";
@@ -716,7 +717,7 @@ export async function claimRun(
     const candidates =
       (
         await env.WP_OS_DB.prepare(
-          `SELECT id, seat, attachments_json FROM subscription_seat_run WHERE ${OPERATIONS_ENABLED} AND status = 'QUEUED' AND seat IN (${placeholders}) AND run_kind IN (${kindPlaceholders})${canSearch ? "" : " AND needs_search = 0"}${laneCondition(lane, now.toISOString(), macAway)} ORDER BY ${LANDING_FIRST}, ${PARTNER_ASK_FIRST}, created_at ASC LIMIT 25`,
+          `SELECT id, seat, attachments_json FROM subscription_seat_run WHERE ${OPERATIONS_ENABLED} AND status = 'QUEUED' AND seat IN (${placeholders}) AND run_kind IN (${kindPlaceholders})${canSearch ? "" : " AND needs_search = 0"}${laneCondition(lane, now.toISOString(), macAway)} ORDER BY ${LANDING_FIRST}, ${PARTNER_ASK_FIRST}, ${LOOK_RUN_LAST}, created_at ASC LIMIT 25`,
         )
           .bind(...seats, ...kinds)
           .all<{ id: string; seat: string; attachments_json: string | null }>()
