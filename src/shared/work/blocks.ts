@@ -178,14 +178,16 @@ const RETRY: BlockAction = {
  * it is sent back, so offering a retry there would be a button that wastes an attempt and teaches her to
  * stop pressing buttons.
  */
-export const RETRYABLE_BLOCK_REASONS: ReadonlyArray<BlockReason> = BLOCK_REASONS.filter(
-  (r) =>
-    r !== "a_question_for_you" &&
-    r !== "permission_to_open_a_page" &&
-    r !== "the_request_is_gone" &&
-    r !== "daily_limit_reached" &&
-    r !== "asked_for_something_this_work_cannot_do",
-);
+/** THE ONE "NEVER RETRY" LIST (1 Jan 2027). Every door that puts a stopped card back to work reads this one. */
+export const NEVER_RETRY_REASONS: ReadonlyArray<string> = [
+  "a_question_for_you",
+  "permission_to_open_a_page",
+  "the_request_is_gone",
+  "daily_limit_reached",
+  "asked_for_something_this_work_cannot_do",
+] satisfies ReadonlyArray<BlockReason>;
+
+export const RETRYABLE_BLOCK_REASONS: ReadonlyArray<BlockReason> = BLOCK_REASONS.filter((r) => !NEVER_RETRY_REASONS.includes(r));
 
 /**
  * The doors a block offers, with "try it again" added where it belongs and is missing. Applied when a block

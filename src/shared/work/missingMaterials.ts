@@ -47,8 +47,10 @@ export function readMissingMaterials(v: unknown): MissingMaterial[] {
   return out.slice(0, 40);
 }
 
-/** One wording for comparing: case, quotes, dashes and spacing set aside. */
-const plain = (t: string): string => t.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[^\p{L}\p{N}'.]+/gu, " ").trim();
+/** One wording for comparing: case, curly quotes, the kind of dash and spacing set aside. Every other mark is part of a
+ *  name: "hero-mobile.png" and "hero_mobile.png" are two files. */
+const plain = (t: string): string =>
+  t.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2012-\u2015\u2212]/g, "-").replace(/\s+/g, " ").trim();
 
 /**
  * THE ITEM A BUILDER MEANT (1 Jan 2027). The prompt shows each item as "item — where" (`missingBeforeBlock`, which cuts
@@ -81,7 +83,8 @@ export function eachMissingOnce(items: readonly MissingMaterial[], known: readon
 /** The email section. Null when nothing is missing, so a card without a gap renders exactly as before. */
 export function missingMaterialsSection(items: readonly MissingMaterial[], stage: "ASK" | "STILL"): { label: string; bullets: string[] } | null {
   if (items.length === 0) return null;
-  const visible = stage === "STILL" ? eachMissingOnce(items) : items;
+  // The first ask too: a plan that lists an item twice asks for it once.
+  const visible = eachMissingOnce(items);
   return {
     label: stage === "ASK" ? "Missing materials — please send these" : "Still missing",
     bullets: [

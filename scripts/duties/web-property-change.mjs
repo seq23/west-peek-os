@@ -2110,10 +2110,15 @@ async function reviewForLanding({ job, names, jobDir, packageDir, ctx, progress,
       writeFileSync(path.join(jobDir, `prompt-LAND-review-${number}.md`), prompt);
       const addDirs = [jobDir, packageDir, skills].filter(existsSync);
       const claudeArgs = (model) => reviewClaudeArgs({ model, outPath, readPage: READ_PAGE, addDirs, denied: MODEL_DENIED_TOOLS });
+      // Deal terms or fund figures in the job's words or the partner's files make it private. Only those are read here: the
+      // reviewer's standing instructions name money themselves, and the job folder holds the diff as a .patch, which the
+      // material reader cannot open. Either would call every pass private.
+      const asked = [job.request ?? job.ask, job.plan?.text].filter(Boolean).join("\n");
+      const priv = routeFor({ kind: job.card_kind, phase: "LAND", prompt: asked, materialDirs: [packageDir].filter(existsSync), privateModelOnly: job.private_model_only === true }).private;
       const r = await runReview({ job, prompt, model: job.model, cwd: names.worktree, addDirs, jobDir, materialDirs: [jobDir, packageDir], signal, onLine: progress, claudeOnly: true, claudeArgs });
       writeFileSync(path.join(jobDir, `claude-LAND-review-${number}.out`), `${r.out}\n--- stderr ---\n${r.err}`);
       const text = r.code === 0 && !signal.aborted && existsSync(outPath) ? readFileSync(outPath, "utf8") : null;
-      return { text, spent: spentReport("LAND", r, text) };
+      return { text, private: priv, spent: spentReport("LAND", r, text) };
     },
     postPass: (line) => tried(path.join(homedir(), "bin", "pass-line"), [String(url).replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/.*$/, "$1"), String(number), line]),
     postFail: (body) => tried("gh", ["pr", "comment", url, "--body", body]),
@@ -2710,8 +2715,9 @@ function repoFactsOf(worktree) {
   }
   const constraints = constraintsIn(docs);
   const host = hostFromRoutes(wrangler?.routes ?? []);
+  const hosts = (wrangler?.routes ?? []).map((r) => hostFromRoutes([r])).filter(Boolean);
   const pagesProject = wrangler?.pages_build_output_dir ? wrangler.name ?? null : null;
-  return { pkg, wrangler, sourceNames, host, pagesProject, pagesHost: pagesProject ? `${pagesProject}.pages.dev` : null, constraints };
+  return { pkg, wrangler, sourceNames, host, hosts, pagesProject, pagesHost: pagesProject ? `${pagesProject}.pages.dev` : null, constraints };
 }
 
 function readdirSafe(dir) {
@@ -3040,7 +3046,7 @@ async function carriedFacts({ book, secrets, result, runsDone, job, outDir, work
     ...(domain.lines.length ? { dns_proof: domain.lines } : {}),
     ...(runsDone.length ? { runs: runsDone } : {}),
     ...(deliverables.length ? { deliverables: deliverables.map((d) => ({ filename: d.filename, bytes: d.bytes, via: d.via, drive_url: d.drive_url ?? null })) } : {}),
-    repo_facts: { repo: book.repo, host: book.facts.host, pages_host: book.facts.pagesHost, secret_names: all.allowed, github_repo: book.githubRepo ?? null, runbook_generated: book.generated, constraints: book.facts.constraints ?? [] },
+    repo_facts: { repo: book.repo, host: book.facts.host, hosts: book.facts.hosts, pages_host: book.facts.pagesHost, secret_names: all.allowed, github_repo: book.githubRepo ?? null, runbook_generated: book.generated, constraints: book.facts.constraints ?? [] },
     // Addenda 5 + 6: dated deferred work and per-item done-lines, as the model wrote them (validated shapes).
     // #363: EVERY entry is carried, a malformed one included: the Worker fails loudly on an item it cannot file, and
     // refuses a plan that defers what the partner did not date. Nothing is thinned here in silence.

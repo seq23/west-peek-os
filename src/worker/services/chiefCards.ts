@@ -134,6 +134,19 @@ async function requeue(env: Env, cardId: string, from: string, nextAction: strin
   return (wrote.meta.changes ?? 0) > 0;
 }
 
+/**
+ * How often a card stopped for this reason was put back to work inside the window, by either door: a retry, or a
+ * take-over handed back. Both count against RETRY_CAP, so neither loops past it.
+ */
+export async function timesReopened(env: Env, cardId: string, reason: string | null): Promise<number> {
+  const row = await env.WP_OS_DB.prepare(
+    `SELECT COUNT(*) AS n FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND created_at >= ?3
+        AND ((event_type = 'chief.card_retried' AND json_extract(payload_json, '$.before.block_reason') = ?2)
+          OR (event_type = 'work_card.handed_back_by_chief' AND json_extract(payload_json, '$.reopened_from') = ?2))`,
+  ).bind(cardId, reason, new Date(Date.now() - RETRY_WINDOW_MS).toISOString()).first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
 export async function chiefRetryCard(env: Env, chief: ChiefActor, args: { card_id: string; what_changed: string }): Promise<CardResult> {
   const card = await changeable(env, chief, args.card_id);
   if (refusedCard(card)) return card;
@@ -154,11 +167,7 @@ export async function chiefRetryCard(env: Env, chief: ChiefActor, args: { card_i
       return notRetryable(card);
     }
     // The same stop, retried over and over, is a fault to repair: past the cap a chief files it (file_repair).
-    const tried = await env.WP_OS_DB.prepare(
-      `SELECT COUNT(*) AS n FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'chief.card_retried'
-          AND json_extract(payload_json, '$.before.block_reason') = ?2 AND created_at >= ?3`,
-    ).bind(card.id, card.block_reason, new Date(Date.now() - RETRY_WINDOW_MS).toISOString()).first<{ n: number }>();
-    if ((tried?.n ?? 0) >= RETRY_CAP) return no("RETRIED_TOO_OFTEN_FILE_A_REPAIR");
+    if ((await timesReopened(env, card.id, card.block_reason)) >= RETRY_CAP) return no("RETRIED_TOO_OFTEN_FILE_A_REPAIR");
     const out = await answerBlock(env, card.id, chief.id, { action: "RETRY", text: words });
     if (!out.ok) return no("CARD_MOVED_FIRST");
   } else if (card.state === "OPEN") {

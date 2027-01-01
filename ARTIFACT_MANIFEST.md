@@ -51,7 +51,7 @@ Every snapshot must:
   `package.json`, `migrations/`, `src/`, `docs/WEST_PEEK_DESIGN_AUDIT` + `DESIGN_SYSTEM` docs);
 - record SHA-256 of the archive;
 - preserve this ledger set;
-- label provider/external layers PROVEN/UNPROVEN accurately (see `IMPLEMENTATION_LEDGER.md`).
+- label provider/external layers PROVEN/UNPROVEN accurately (see `ledger/`, and `IMPLEMENTATION_LEDGER.md` for changes up to 1 January 2027).
 
 ## Required snapshot boundaries
 

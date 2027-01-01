@@ -112,15 +112,30 @@ describe("a deck no model finished reading", () => {
 describe("a company name longer than D1's 50-byte pattern limit", () => {
   const name = "Example Northern Lantern Orchard Robotics and Storage Cooperative";
 
-  it("is found by its whole name or its start, past the pattern limit", async () => {
+  it("is found by its whole name, past the pattern limit", async () => {
     await env.WP_OS_DB.prepare("INSERT INTO canonical_company (id, canonical_name, sector, created_by) VALUES ('co_long', ?1, 'Robotics', 'test')")
       .bind(`${name} Holdings`)
       .run();
     expect(new TextEncoder().encode(name).length).toBeGreaterThan(50);
-    for (const title of [`Deck: ${name} Holdings`, `Scouted: ${name.toUpperCase()}`]) {
+    for (const title of [`Deck: ${name} Holdings`, `Scouted: ${name.toUpperCase()} HOLDINGS`]) {
       expect((await companyKnowledge(env, title, "card")).join("\n")).toMatch(/sector Robotics/);
     }
     expect(await companyKnowledge(env, "Deal flow: Lantern Orchard", "card")).toEqual([]);
+  });
+
+  it("is never taken for a company that only starts with the same words", async () => {
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO canonical_company (id, canonical_name, sector, created_by) VALUES ('co_bio', 'Example Quill Bio', 'Biotech', 'test'), ('co_quill', 'Example Quill', 'Software', 'test'), ('co_stack', 'Example Stack Deck', 'Design', 'test')",
+    ).run();
+    await env.WP_OS_DB.prepare("INSERT INTO pending_deck (id, work_card_id, company_id, object_key, filename, bytes, state) VALUES ('d_bio', NULL, 'co_bio', 'decks/d_bio', 'bio.pdf', 10, 'PENDING')").run();
+    const known = (await companyKnowledge(env, "Deck: Example Quill", "card")).join("\n");
+    expect(known).toMatch(/sector Software/);
+    expect(known).not.toMatch(/sector Biotech/);
+    expect(await deckStillBeingRead(env, "Deck: Example Quill", "card")).toBeNull();
+    await env.WP_OS_DB.prepare("DELETE FROM canonical_company WHERE id = 'co_quill'").run();
+    expect(await companyKnowledge(env, "Deal flow: Example Quill", "card")).toEqual([]);
+    // A name that itself ends in "Deck" is still its own company.
+    expect((await companyKnowledge(env, "Deck: Example Stack Deck", "card")).join("\n")).toMatch(/sector Design/);
   });
 });
 

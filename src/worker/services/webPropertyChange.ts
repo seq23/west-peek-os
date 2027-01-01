@@ -2363,7 +2363,14 @@ export function filledByBuild(
  */
 async function absorbRepoReport(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, report: LocalJobReport): Promise<RunOutcome | null> {
   if (report.repo_facts && report.repo_facts.repo) {
-    await recordRepoFacts(env, report.repo_facts.repo, { host: report.repo_facts.host ?? null, pagesHost: report.repo_facts.pages_host ?? null, secretNames: report.repo_facts.secret_names ?? null, githubRepo: report.repo_facts.github_repo ?? null, constraints: report.repo_facts.constraints ?? null });
+    /*
+     * AN UNAPPROVED PREVIEW NEVER CHANGES A SITE'S STORED ADDRESS (#968 review). What a branch declares counts once it
+     * has landed, or on the plan of a job with nothing built or approved yet (its branch is then what is live).
+     */
+    const live =
+      report.repo_facts.repo === row.target_repo &&
+      ((report.phase === "LAND" && report.status === "ok" && Boolean(report.merge_sha)) || (report.phase === "PLAN" && !row.pr_url && !row.plan_approved_at));
+    if (live) await recordRepoFacts(env, report.repo_facts.repo, { host: report.repo_facts.host ?? null, hosts: report.repo_facts.hosts ?? null, pagesHost: report.repo_facts.pages_host ?? null, secretNames: report.repo_facts.secret_names ?? null, githubRepo: report.repo_facts.github_repo ?? null, constraints: report.repo_facts.constraints ?? null });
     // R19 (0254): the partner's constraints are THEIRS, not the repo's — every other employee working for them reads them too.
     if (report.repo_facts.constraints?.length) await recordPartnerConstraints(env, card.requested_by_email ?? null, report.repo_facts.constraints, `repo ${report.repo_facts.repo}`, card.firm_scope);
     if (report.repo_facts.runbook_generated) await appendFinding(env, card.id, `${report.repo_facts.repo} had no RUNBOOK.md; one was generated from its package.json and wrangler config and committed on the job's branch.`);
