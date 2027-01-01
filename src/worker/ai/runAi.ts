@@ -3,7 +3,7 @@ import { OWNER_CONTROL_PURPOSE, operatingStopped } from "../services/chiefContro
 import { CLAUDE_SPEND_UNRECORDED } from "./providers/claudePool";
 import { ANTHROPIC_KEY_FAILOVER, ANTHROPIC_PROVIDER_KEY, BACKUP_KEY_NAME, PRIMARY_KEY_NAME, WEST_PEEK_KEY_REFUSED } from "./providers/anthropic";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { BACKUP_SEATS, LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, modelRow, dutyKindOf, isPrivateWork, kindLanes, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
+import { BACKUP_SEATS, LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, modelRow, dutyKindOf, isPrivateWork, paidApiBarred, kindLanes, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
 import { appendEvent } from "../events";
 import type { Actor } from "../services/authorize";
 import type { PrivacyLabel } from "../../shared/privacy";
@@ -351,6 +351,11 @@ export interface RunAiBudgetContext {
    * caller knows it. Never LP: real LP data is decided by the fence alone, and no caller can name its way out of it.
    */
   kind?: "HIGH_STAKES" | "HARD_INTERNAL" | "READING" | "BULK_WRITING";
+  /**
+   * A partner's own email is what this call reads or answers (set by server code that has the sender, never from a
+   * client's fields). It keeps West Peek's API open for a Learning Club call (shared/ai/seatOrder.ts#paidApiBarred).
+   */
+  partnerMail?: boolean;
   /** Set ONLY by runAi's own masked pass for the LP row: free lanes only, on text the fence already cleared. */
   lpMaskedPass?: boolean;
   /**
@@ -1509,7 +1514,18 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    * for that reason and must never be merged.
    */
   const spendLever = leverFromPolicy(policy as unknown as Parameters<typeof leverFromPolicy>[0]);
-  const behaviour: SpendBehaviour = await currentSpendBehaviour(env, firmScope, input.budgetContext?.neverPaid === true ? "FREE_ONLY" : spendLever, now);
+  /*
+   * LEARNING CLUB WORK NEVER SPENDS WEST PEEK'S API CREDIT (owner, 1 Jan 2027: "TLC work isnt important os yes it can
+   * wait api id prefer for important things like emails from scooter or me"). Such a call is ranked exactly as a call
+   * that may never pay: the Claude seat or a free lane carries it, and with none free it is a seat wait that resumes by
+   * itself. A partner's own mail is not barred (`partnerMail`).
+   */
+  const apiBarred = paidApiBarred({
+    purpose: input.purpose,
+    employeeId: input.aiEmployeeId ?? (input.actor as { aiEmployeeId?: string }).aiEmployeeId ?? null,
+    partnerMail: input.budgetContext?.partnerMail,
+  });
+  const behaviour: SpendBehaviour = await currentSpendBehaviour(env, firmScope, input.budgetContext?.neverPaid === true || apiBarred ? "FREE_ONLY" : spendLever, now);
   const isProtected = protectedFromSpendPressure(input.budgetContext ?? {});
   const taskKind: TaskKind = taskKindOf(input.budgetContext ?? {});
 
@@ -2029,6 +2045,9 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     deps.fenceProbe.committed = committed;
     deps.fenceProbe.revokedBy = contentClass.revokedBy ?? null;
   }
+  // The barred call's key lane is also taken out before anything is ranked, so no later path (first read, LP, ladder)
+  // can bring it back.
+  if (apiBarred) candidates = candidates.filter((p) => p.provider_key !== ANTHROPIC_PROVIDER_KEY);
   /*
    * THE LP ROW'S MASKED PASS RUNS ON FREE LANES ONLY, AND ONLY ON TEXT THE FENCE CLEARED (runAi's wrapper masks it and
    * checks it first). If the masked text still reads as LP data here, nothing runs: fail closed.
@@ -2552,14 +2571,15 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     }
 
     if (freeAdequate.length === 0) {
-      if (important) {
+      // A barred call waits like important work does: a seat wait is what the sweep holds and resumes.
+      if (important || apiBarred) {
         return {
           run: await blocked(
             "PREFLIGHT_BLOCKED",
             privateContent
               ? `${LP_SEAT_WAIT} (the LP row: Claude Code seat, then Codex, then free lanes on masked text only) and neither seat is free ` +
                   `right now. Purpose: ${input.purpose}. It goes to the masked free lanes when masking can run, else waits for a seat and tries again by itself.`
-              : `${SEAT_WAIT_CODE}:this is ${workClass} work (${modelRow(workClass, backupOn).seats.map((k) => (isSeat(k) ? `${SEAT_REGISTRY[k].displayName} seat` : k)).join(", then ")}) and no seat it may use is free right now. ` +
+              : `${SEAT_WAIT_CODE}:this is ${workClass} work (${modelRow(workClass, backupOn).seats.filter((k) => !apiBarred || k !== ANTHROPIC_PROVIDER_KEY).map((k) => (isSeat(k) ? `${SEAT_REGISTRY[k].displayName} seat` : k)).join(", then ")}) and no seat or free lane it may use is free right now. ` +
                   `Purpose: ${input.purpose}.${seatWaitDetail} It tries again by itself; nothing is asked of anyone.`,
           ),
         };

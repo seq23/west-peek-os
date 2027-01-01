@@ -727,7 +727,7 @@ export interface SessionAsk {
   /** A QUESTION's likely readings, two or three, each one the partner could answer with. */
   options: string[];
   /** A third-party dependency and the UTC time to check it again. */
-  wait?: { who: string; until: string; card_id?: string };
+  wait?: SessionWait;
   /** The briefing request that failed on this ask (scripts/chiefs/briefing.mjs settleBriefings); its own email names why. */
   failed_briefing?: string;
   /** Set by the system only (never read from a report): closed for good, so it does not keep the card open. */
@@ -763,18 +763,25 @@ export interface PartnerSessionReport {
 /** How many asks one session may account for: the save_ask tool and the result-file reader keep the same bound. */
 export const SESSION_ASKS_MAX = 40;
 
+/**
+ * `on` is the session's own reading of what a wait is for, and only for waits nobody has to act on: our own repair,
+ * pull request, helper or card (`our_work`), or a model seat or credit renewing (`usage`). A person's wait leaves it out.
+ */
+export type SessionWait = { who: string; until: string; card_id?: string; on?: "our_work" | "usage" };
+
 /** The longest one wait may run before its first re-check: a mistyped year never parks a request out of sight. */
 export const SESSION_WAIT_MAX_MS = 14 * 86_400_000;
 
 export function readSessionWait(value: unknown): SessionAsk["wait"] {
   if (!value || typeof value !== "object") return;
-  const { who, until, card_id } = value as Record<string, unknown>;
+  const { who, until, card_id, on } = value as Record<string, unknown>;
   if (typeof who !== "string" || !who.trim() || typeof until !== "string") return;
   const time = new Date(until);
   if (!Number.isFinite(time.getTime()) || time.toISOString() !== until) return;
   const latest = Date.now() + SESSION_WAIT_MAX_MS;
   return { who: who.trim().slice(0, 300), until: time.getTime() > latest ? new Date(latest).toISOString() : until,
-    ...(typeof card_id === "string" && card_id.length <= 100 && card_id ? { card_id } : {}) };
+    ...(typeof card_id === "string" && card_id.length <= 100 && card_id ? { card_id } : {}),
+    ...(on === "our_work" || on === "usage" ? { on } : {}) };
 }
 
 type SessionReportProblemCode = "CHIEF_REPORT_MISSING" | "CHIEF_REPORT_NOT_JSON" | "CHIEF_REPORT_INVALID_STRUCTURE";

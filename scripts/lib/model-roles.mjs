@@ -109,8 +109,9 @@ export function lanesWithBackup(table, workClass, backupOn = false) {
   const own = steps.filter((s) => !backup.lanes.includes(s.lane));
   if (!backupOn) return own;
   const extra = steps.filter((s) => backup.lanes.includes(s.lane)).sort((a, b) => backup.lanes.indexOf(a.lane) - backup.lanes.indexOf(b.lane));
+  const after = table.kinds?.[workClass]?.backups_after ?? backup.after;
   let at = -1;
-  own.forEach((s, i) => { if (backup.after.includes(s.lane)) at = i; });
+  own.forEach((s, i) => { if (after.includes(s.lane)) at = i; });
   return [...own.slice(0, at + 1), ...extra, ...own.slice(at + 1)];
 }
 
@@ -118,14 +119,17 @@ export function lanesWithBackup(table, workClass, backupOn = false) {
  * The chiefs' session seats on the Mac, in the plan's order (chief_session.lanes, her ruling 14 Dec 2026):
  * "claude_code", then "claude_api" (West Peek's key, only while it has credit: out of credit moves on), then "codex"
  * and "agy:<model>" unless her backup switch is off. The free lanes are not here: they draft in the
- * Worker (partnerSession.ts#draftAfterSeatOutage). Pure.
+ * Worker (partnerSession.ts#draftAfterSeatOutage). `noPaidApi` (the claim stamps it on a Learning Club card's
+ * session, `no_paid_api`) drops the lanes that block names. Pure.
  */
-export function chiefSeats(table, backupOn = false) {
+export function chiefSeats(table, backupOn = false, noPaidApi = false) {
   const backup = table.backup?.lanes ?? [];
+  const barred = noPaidApi ? (table.no_paid_api?.lanes ?? []) : [];
   const seats = [];
   for (const step of table.chief_session?.lanes ?? []) {
     const def = table.lanes?.[step.lane];
     if (!def || def.free) continue;
+    if (barred.includes(step.lane)) continue;
     if (backup.includes(step.lane) && !backupOn) continue;
     if (step.lane === "claude_api") seats.push("claude_api");
     else if (def.mac === "claude") seats.push("claude_code");
