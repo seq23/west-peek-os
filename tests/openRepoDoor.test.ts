@@ -13,7 +13,7 @@ import { DNS_RECHECK_MINUTES, recordDnsWaits, recordProblem, sweepDnsWaits } fro
 import { missingSecretsOf, readWebPropertyChange, resumeForSecret } from "../src/worker/services/webPropertyChange";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
 import { sweepIdentity } from "../src/worker/services/workSweep";
-import { OS_PROPERTY, WEB_PROPERTIES, githubReposIn, hostsSentence, registrationsIn } from "../src/shared/intake/webPropertyChange";
+import { OS_PROPERTY, WEB_PROPERTIES, githubReposIn, hostsSentence, propertiesIn, registrationsIn, sitesOf } from "../src/shared/intake/webPropertyChange";
 import { PORTER_WAITS, PORTER_WAIT_KINDS, SECRET_BY_EMAIL, WAIT_TEXT_FORBIDDEN, waitDetail } from "../src/shared/work/porterWaits";
 import { dueTimeIn } from "../src/shared/intake/dueTime";
 import { blockCard } from "../src/worker/services/blocks";
@@ -187,6 +187,38 @@ describe("the open repo registry (0253)", () => {
     const api = await handleRequest(new Request("https://test.local/api/web-properties", { headers: { "x-wpos-dev-user": SCOOTER } }), env);
     expect(api.status).toBe(200);
     expect(((await api.json()) as { properties: Array<{ repo: string }> }).properties.map((p) => p.repo)).toContain("topbarz-voting");
+  });
+});
+
+describe("a registered site that moved", () => {
+  const rowOf = async (repo: string) => (await env.WP_OS_DB.prepare("SELECT host, words_json, aliases_json FROM web_property_registry WHERE repo = ?1").bind(repo).first<{ host: string | null; words_json: string; aliases_json: string }>())!;
+  const add = (repo: string, host: string, aliases: string[] = []) =>
+    env.WP_OS_DB.prepare("INSERT INTO web_property_registry (id, host, repo, github_repo, site, words_json, aliases_json, seeded) VALUES (?1, ?2, ?3, ?4, '.', '[\"the sample desk\"]', ?5, 0)").bind(`wpr_${repo}`, host, repo, `seq23/${repo}`, JSON.stringify(aliases)).run();
+
+  it("takes the address its repo declares now, keeps the old one as an alias, and never takes another row's", async () => {
+    await add("sample-moved", "app.example-old.test", ["first.example.test"]);
+    await add("sample-other", "held.example.test", ["alias-held.example.test"]);
+    try {
+      await recordRepoFacts(env, "sample-moved", { host: "held.example.test" });
+      await recordRepoFacts(env, "sample-moved", { host: "alias-held.example.test" });
+      expect((await rowOf("sample-moved")).host, "another row holds both").toBe("app.example-old.test");
+
+      await recordRepoFacts(env, "sample-moved", { host: "App.Example-New.test" });
+      const moved = await rowOf("sample-moved");
+      expect(moved.host).toBe("app.example-new.test");
+      expect(JSON.parse(moved.aliases_json)).toEqual(["first.example.test", "app.example-old.test"]);
+      expect(JSON.parse(moved.words_json), "the names people use for it stay").toContain("the sample desk");
+      const registry = await loadRegistry(env);
+      expect(propertiesIn("fix the footer on app.example-old.test", registry).map((p) => p.repo)).toEqual(["sample-moved"]);
+      expect(sitesOf("app.example-old.test", registry), "a job opened before the move keeps its folder").toEqual(["."]);
+
+      await recordRepoFacts(env, "sample-moved", { host: "app.example-old.test" });
+      const back = await rowOf("sample-moved");
+      expect(back.host, "a site can move back").toBe("app.example-old.test");
+      expect(JSON.parse(back.aliases_json)).toEqual(["first.example.test", "app.example-new.test"]);
+    } finally {
+      await env.WP_OS_DB.prepare("DELETE FROM web_property_registry WHERE repo IN ('sample-moved', 'sample-other')").run();
+    }
   });
 });
 

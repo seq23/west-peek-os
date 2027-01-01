@@ -172,16 +172,20 @@ describe("npm itself", () => {
 describe("the real claimer, one cycle", () => {
   let server: Server;
   let base: string;
-  let hits: { url: string; body: { agent_version?: string } }[] = [];
+  let hits: { url: string; body: { agent_version?: string; lane?: string; run_id?: string } }[] = [];
   let claim: object | undefined;
+  let landing: object | undefined;
   beforeAll(async () => {
     server = createServer((req, res) => {
       let body = "";
       req.on("data", (d) => { body += d; });
       req.on("end", () => {
-        hits.push({ url: req.url ?? "", body: JSON.parse(body || "{}") });
+        const said = JSON.parse(body || "{}");
+        hits.push({ url: req.url ?? "", body: said });
+        const beside = said.lane === "mac-land" ? landing : undefined;
+        if (beside) landing = undefined; // a queued run is handed out once
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify(req.url?.endsWith("/claim") ? { run: claim } : {}));
+        res.end(JSON.stringify(req.url?.endsWith("/claim") ? { run: said.lane === "mac-land" ? beside : claim } : {}));
       });
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -238,5 +242,37 @@ describe("the real claimer, one cycle", () => {
     expect(hits.find((h) => h.url.endsWith("/report"))?.body, out).toEqual({
       device_id: "fixture-claimer", run_id: "fixture-run", error: "CHIEF_RUNNER_EXECUTION",
     });
+  }, 30_000);
+
+  // The session waits for its pull request to merge; only the queued LAND merges it (31 Dec 2026: neither ever moved).
+  it("a session waiting on a pull request does not hold back the LAND that merges it", async () => {
+    const dir = path.join(co, "scripts/duties");
+    const merged = JSON.stringify(path.join(co, "pr-7-merged"));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "partner-session.mjs"), `import { existsSync } from "node:fs";
+export async function run(job, ctx) {
+  while (!existsSync(${merged}) && !ctx.signal.aborted) await new Promise((r) => setTimeout(r, 50));
+  return { phase: "SESSION", status: existsSync(${merged}) ? "ok" : "failed" };
+}`);
+    writeFileSync(path.join(dir, "web-property-change.mjs"), `import { writeFileSync } from "node:fs";
+export function run() { writeFileSync(${merged}, ""); return { phase: "LAND", status: "ok" }; }`);
+    landing = { id: "fixture-land", run_kind: "LOCAL_JOB", purpose: "Fixture", job: { card_kind: "WEB_PROPERTY_CHANGE", phase: "LAND", model: "opus", max_seconds: 10 } };
+    const { out } = await cycle("mkdir -p node_modules && echo {} > node_modules/.package-lock.json", {
+      id: "fixture-session", run_kind: "LOCAL_JOB", purpose: "Fixture", job: { card_kind: "PARTNER_SESSION", phase: "SESSION", model: "opus", max_seconds: 8 },
+    });
+    const reports = hits.filter((h) => h.url.endsWith("/report")).map((h) => h.body);
+    expect(reports, out).toHaveLength(2);
+    expect(reports, out).toContainEqual({ device_id: "fixture-claimer", run_id: "fixture-land", output_text: JSON.stringify({ phase: "LAND", status: "ok" }) });
+    expect(reports, out).toContainEqual({ device_id: "fixture-claimer", run_id: "fixture-session", output_text: JSON.stringify({ phase: "SESSION", status: "ok" }) });
+  }, 30_000);
+
+  it("a job that is not a session still has the Mac to itself", async () => {
+    const dir = path.join(co, "scripts/duties");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "web-property-change.mjs"), 'export function run() { return { phase: "BUILD", status: "ok" }; }');
+    const { out } = await cycle("mkdir -p node_modules && echo {} > node_modules/.package-lock.json", {
+      id: "fixture-build", run_kind: "LOCAL_JOB", purpose: "Fixture", job: { card_kind: "WEB_PROPERTY_CHANGE", phase: "BUILD", model: "opus", max_seconds: 10 },
+    });
+    expect(hits.filter((h) => h.url.endsWith("/claim")).map((h) => h.body.lane), out).toEqual(["mac"]);
   }, 30_000);
 });
