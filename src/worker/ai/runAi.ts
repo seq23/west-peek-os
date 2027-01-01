@@ -2579,7 +2579,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
             privateContent
               ? `${LP_SEAT_WAIT} (the LP row: Claude Code seat, then Codex, then free lanes on masked text only) and neither seat is free ` +
                   `right now. Purpose: ${input.purpose}. It goes to the masked free lanes when masking can run, else waits for a seat and tries again by itself.`
-              : `${SEAT_WAIT_CODE}:this is ${workClass} work (${modelRow(workClass, backupOn).seats.filter((k) => !apiBarred || k !== ANTHROPIC_PROVIDER_KEY).map((k) => (isSeat(k) ? `${SEAT_REGISTRY[k].displayName} seat` : k)).join(", then ")}) and no seat or free lane it may use is free right now. ` +
+              : `${SEAT_WAIT_CODE}:this is ${workClass} work (${modelRow(workClass, backupOn).seats.filter((k) => !apiBarred || k !== ANTHROPIC_PROVIDER_KEY).map((k) => (isSeat(k) ? `${SEAT_REGISTRY[k].displayName} seat` : k)).join(", then ")}) and no seat ${apiBarred ? "or free lane " : ""}it may use is free right now. ` +
                   `Purpose: ${input.purpose}.${seatWaitDetail} It tries again by itself; nothing is asked of anyone.`,
           ),
         };
