@@ -6,7 +6,7 @@ import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
 import { claimNextCard, sweepOnce } from "../src/worker/services/workSweep";
-import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, sentencesOf, structuredAsks, type SeatRead } from "../src/worker/services/partnerUnderstood";
+import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, questionsOf, sentencesOf, structuredAsks, type SeatRead } from "../src/worker/services/partnerUnderstood";
 import type { Env } from "../src/worker/env";
 
 /**
@@ -253,6 +253,23 @@ describe("an ask keeps the heading it stands under (27 Dec 2026)", () => {
     expect(sentencesOf(WORDS)).toEqual(expect.arrayContaining(["Remove: Approval step", "Remove: Totals line"]));
     // A one-word item is a whole ask once its heading says what to do with it.
     expect(sentencesOf("Remove:\n- Logo\n- Footer")).toEqual(["Remove: Logo", "Remove: Footer"]);
+  });
+});
+
+describe("a link is not a question (1 Jan 2027)", () => {
+  const photos = "Photos for reference: <https://example.test/photos?set=one> [more](https://example.test/photos?set=two)";
+
+  it("keeps a reference link with the notes, its address unchanged", () => {
+    expect(structuredAsks(`1. Update the title\n\n${photos}`)).toEqual({ asks: ["Update the title"], noted: [photos] });
+    expect(questionsOf(photos)).toEqual([]);
+  });
+
+  it("still reads his question beside a link, and a question mark typed straight after an address", () => {
+    const beside = "Should we use the first photo from <https://example.test/photos?set=one>?";
+    const after = "The one to replace is https://example.test/old-page?";
+    expect(questionsOf(beside)).toEqual([beside]);
+    expect(questionsOf(after)).toEqual([after]);
+    expect(structuredAsks(`1. Update the title\n\n${beside}`)?.asks).toEqual(["Update the title", `Your questions: ${beside}`]);
   });
 });
 

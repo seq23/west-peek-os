@@ -3,6 +3,11 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A link is not a question (2027-01-01)
+
+- The word-list read of a partner's email (used when no model answers, and for the paragraphs outside a numbered list) no longer takes the "?" inside a web address for a question of his. A "?" he types after an address still counts. His words are stored with the address unchanged.
+- Synthetic parser tests only. Production behaviour UNPROVEN.
+
 ## Partner receipts, previews, and email links (2027-01-01)
 
 - A late first read keeps the asks on a finished card and settles the receipt without sending it.

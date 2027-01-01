@@ -367,7 +367,9 @@ const HOLD = /\b(?:preview (?:it )?first|nothing (?:goes )?live|not live|don'?t 
 const QUESTION_SHAPED = /\?\s*["”]?$|\b(?:still open|(?:is|are) open|questioning|wonder(?:ing)?|not sure|unsure|let'?s (?:clarify|confirm|discuss|talk)|clarify|whether)\b/i;
 /** A "?" inside a quotation is the quoted thing's ("Keep "How did you hear about us?""), not his question. */
 const unquoted = (line: string): string => line.replace(/"[^"]*"|“[^”]*”/g, "\"\"").trim();
-const isQuestionShaped = (line: string): boolean => QUESTION_SHAPED.test(unquoted(line));
+/** A web address's "?" (a query string) is the address's, not his question. A "?" typed after it is still his. */
+const questionText = (line: string): string => unquoted(line).replace(/\bhttps?:\/\/[^\s<>)"”]*[^\s<>)"”?.!,:;]/gi, "").trim();
+const isQuestionShaped = (line: string): boolean => QUESTION_SHAPED.test(questionText(line));
 /**
  * NOTHING HE SAID IS DROPPED (Sequoia, 15 Nov 2026). Holds, questions and unclear items are kept whole; this bound is
  * only a safety net against a runaway reader, and the brief says "and N more" when it is ever reached.
@@ -382,7 +384,7 @@ export function questionsOf(words: string): string[] {
   return unwrapped(typed)
     .split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9"“(])/)
     .map((s) => s.replace(/^[\s\-–—•*]+|\s+$/g, "").replace(/^\d+[.)]\s+/, "").replace(/\s+/g, " "))
-    .filter((s) => s.length > 8 && (isQuestionShaped(s) || CLARIFY_FIRST.test(unquoted(s))) && !REMARK.test(s));
+    .filter((s) => s.length > 8 && (isQuestionShaped(s) || CLARIFY_FIRST.test(questionText(s))) && !REMARK.test(s));
 }
 export function holdsOf(words: string): string[] {
   return unwrapped(words)
@@ -582,7 +584,7 @@ export function structuredAsks(words: string): { asks: string[]; noted: string[]
       // A heading standing alone over a numbered list belongs to each item of that list.
       heading = lines.length === 1 && /^\s*\d+[.)]\s+/.test(paras[i + 1] ?? "") ? headingOf(flat) : null;
       if (heading) continue;
-      if (CLARIFY_FIRST.test(unquoted(flat))) questions.push(flat);
+      if (CLARIFY_FIRST.test(questionText(flat))) questions.push(flat);
       else if (!REMARK.test(flat) && !isFragment(flat)) noted.push(flat);
     }
   }
