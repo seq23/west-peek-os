@@ -483,6 +483,8 @@ export interface LocalJobReport {
   filled_materials?: Array<{ item: string; from: string }>;
   /** 15 Nov 2026: placeholder text the built pages still show ("Photo to come"), read by the Mac from the page text. */
   visible_placeholders?: string[];
+  /** 31 Dec 2026, BUILD: `land --check` says the green PR waits on a fresh reviewer; put on the card, never a stop. */
+  review_needed?: string;
   /** 0237, PLAN: the DRIVE_MANIFEST paths the build will use; BUILD fetches them. */
   assets?: string[];
   /**
@@ -563,6 +565,7 @@ export function readLocalJobReport(text: string | null | undefined): { report: L
         }
       : {}),
     ...(Array.isArray(r.visible_placeholders) ? { visible_placeholders: strs(r.visible_placeholders).slice(0, 50) } : {}),
+    ...(str(r.review_needed) ? { review_needed: str(r.review_needed)!.slice(0, 1200) } : {}),
     ...(Array.isArray(r.assets) ? { assets: strs(r.assets) } : {}),
     ...(Array.isArray(r.carried_jobs) ? { carried_jobs: strs(r.carried_jobs).filter((id) => /^wc_[A-Za-z0-9-]+$/.test(id)).slice(0, 5) } : {}),
     /*
