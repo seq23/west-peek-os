@@ -9,3 +9,11 @@
   Wynn's own list, so an entry without a page no longer shifts them.
 - PROVEN by the changed tests on a local D1, with a stand-in for the model's judgement. UNPROVEN: a real model's reading
   of a real condition.
+
+## After the review of 7814b0d2 (1 Jan 2027)
+
+- His words are looked up by each ask's own email, so an email folded or moved to another job is still read; the job's own DONE is never the mark, and an ask whose email is not on file is named to the read.
+- Asks already marked, and asks or parts of the same emails on other jobs, are listed as already accounted for.
+- A long report keeps its end and says it was cut; the report and emails are named as material, not instructions; each email carries its writer and date.
+- Merging two jobs moves his asks and words to the surviving one.
+- Proof: tests/wordsFold.test.ts, local only. UNPROVEN: a real model on a real email, and live data.

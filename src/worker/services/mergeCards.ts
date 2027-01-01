@@ -134,6 +134,9 @@ export async function mergeCard(env: Env, input: MergeInput): Promise<MergeOutco
   for (const r of runs) if (await abandonRun(env, r.id, `The card was merged into ${i.id}; this run is not wanted.`, now)) runsAbandoned += 1;
 
   const messages = await env.WP_OS_DB.prepare("UPDATE inbound_message SET work_card_id = ?2 WHERE work_card_id = ?1").bind(f.id, i.id).run();
+  // HIS ASKS AND WORDS GO TOO (1 Jan 2027): left behind, the surviving job's final reply never listed them.
+  await env.WP_OS_DB.prepare("UPDATE partner_ask SET work_card_id = ?2 WHERE work_card_id = ?1").bind(f.id, i.id).run();
+  await env.WP_OS_DB.prepare("UPDATE partner_understood SET work_card_id = ?2 WHERE work_card_id = ?1").bind(f.id, i.id).run();
   const threads = await env.WP_OS_DB.prepare("UPDATE email_thread SET object_id = ?2 WHERE object_type = 'work_card' AND object_id = ?1").bind(f.id, i.id).run();
   // A file the survivor already holds from the same stored message stays behind (27 Sep 2026): the
   // reply matcher can read a message onto the survivor before its stray card is merged in, and moving
