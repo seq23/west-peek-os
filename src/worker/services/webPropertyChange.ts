@@ -1835,7 +1835,7 @@ async function blockOnNewPreview(env: Env, card: WebPropertyChangeCard, before: 
   if (cause.developer && cause.partnerHoldsPreview) {
     const hosts = pagesHostsOf(fresh.property_host ?? null, await loadRegistry(env));
     const link = cleanPreviewUrls(fresh.preview_url, hosts, fresh.branch ?? "");
-    const mailed = await env.WP_OS_DB.prepare("SELECT 1 AS one FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND sent = 1 LIMIT 1").bind(card.id).first<{ one: number }>();
+    const mailed = await env.WP_OS_DB.prepare("SELECT 1 AS one FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND sent = 1 AND cause NOT LIKE ?2 LIMIT 1").bind(card.id, `${PREVIEW_FYI_PREFIX}%`).first<{ one: number }>();
     // A STAGED rebuild (its branch is the old one + "-next") has its own link on purpose: the one he holds stays as it was.
     const staged = Boolean(fresh.branch && before.branch && fresh.branch === `${before.branch}${STAGE_SUFFIX}`);
     if (mailed && link && (staged || link === cleanPreviewUrls(before.preview_url, hosts, before.branch ?? ""))) {
@@ -3167,6 +3167,8 @@ async function sendPreviewBeforeRebuild(env: Env, card: WebPropertyChangeCard, f
   if (!email) return false;
   const result = await tellRequester(env, card, { kind: "PREVIEW", cause }, {
     ...email,
+    // No ask, so no action flag: the subject says what it is (reviewer must-fix, 1 Jan 2027).
+    what: "Current preview ready (your added change is next)",
     tldr: "The current preview is ready. The added change is next, and a new preview follows.",
     ask: null,
     tldrBullets: [],

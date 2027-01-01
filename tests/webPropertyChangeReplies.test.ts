@@ -1919,6 +1919,7 @@ describe("a partner asks to see the current build before the next change", () =>
     expect(previews).toHaveLength(1);
     expect(previews[0]!.text).toMatch(/added change is next/i);
     expect(previews[0]!.text).not.toMatch(/ACTION REQUIRED|reply "approved"/i);
+    expect(previews[0]!.subject, "no action flag on a link with nothing to answer").not.toMatch(/ACTION REQUIRED/i);
     const queued = await liveJobFor(p.id);
     expect(queued?.status).toBe("QUEUED");
     expect(JSON.parse(queued!.job_json!)).toMatchObject({ phase: "BUILD", rebuild: { changes: words } });
