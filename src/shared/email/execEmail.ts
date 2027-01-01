@@ -162,11 +162,11 @@ function oneLine(s: string): string {
  */
 // A clock time ("12:40 CT") is not a figure: neither side of the colon is bolded (23 Sep 2026).
 export function boldNumbers(line: string): string {
-  // Split on existing bold spans so a number already inside one is left alone.
+  // Only format prose. Existing bold spans and whole URLs are the captured parts.
   return line
-    .split(/(\*\*[^*]+\*\*)/)
-    .map((part) =>
-      part.startsWith("**") ? part : part.replace(/(?<![\w*/.#:-])(?<!(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s)(\$?\d(?:[\d,]*\d)?(?:\.\d+)?(?:%|[kKmM]\b)?)(?!\d)(?!-\d)(?!:\d)(?![\w*/.-]*[A-Za-z/])/g, "**$1**"),
+    .split(/(\*\*[^*]+\*\*|https?:\/\/[^\s<>"']+)/gi)
+    .map((part, index) =>
+      index % 2 === 1 ? part : part.replace(/(?<![\w*/.#:-])(?<!(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s)(\$?\d(?:[\d,]*\d)?(?:\.\d+)?(?:%|[kKmM]\b)?)(?!\d)(?!-\d)(?!:\d)(?![\w*/.-]*[A-Za-z/])/g, "**$1**"),
     )
     .join("")
     // A date's year is not a figure (6 Nov 2026 live read: "changed on November 6, **2026**").

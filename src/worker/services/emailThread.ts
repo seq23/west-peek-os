@@ -13,7 +13,8 @@ import type { InstructionPiece } from "../../shared/work/instruction";
 import { answerBlock } from "./blocks";
 import { statedCut } from "./partnerWords";
 import { blockReplyDoor, PARTNER_ANSWER_MAX } from "../../shared/work/blocks";
-import { LATE_THREAD_NOTE_PREFIX, NEW_EMAIL_NOTE_PREFIX } from "../../shared/work/approvalReply";
+import { EARLIER_PREVIEW_NOTE_PREFIX, LATE_THREAD_NOTE_PREFIX, NEW_EMAIL_NOTE_PREFIX } from "../../shared/work/approvalReply";
+import { PREVIEW_FYI_PREFIX } from "./previewStamp";
 import { mailOf, type Mail } from "../effects/mail";
 import { storeAttachments } from "./requestMaterials";
 import { hearVoiceNotes, recordFilesNotOpened, stopOnUnheardVoiceNotes, withVoiceNotes } from "./voiceNotes";
@@ -776,8 +777,9 @@ export async function steerFromReply(
           .bind(cardRow.id)
           .run();
       } else if (stale) {
+        const prefix = stale === "earlier preview" ? EARLIER_PREVIEW_NOTE_PREFIX : LATE_THREAD_NOTE_PREFIX;
         await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
-          .bind(`wcn_${crypto.randomUUID()}`, cardRow.id, partner.firmUserId, `${LATE_THREAD_NOTE_PREFIX}${written.slice(0, 3800)}`, thread.firm_scope)
+          .bind(`wcn_${crypto.randomUUID()}`, cardRow.id, partner.firmUserId, `${prefix}${written.slice(0, 3800)}`, thread.firm_scope)
           .run();
         await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1")
           .bind(cardRow.id, `${partner.firstName} replied on the ${stale} email thread while the card waits on its PREVIEW: "${written.slice(0, 200)}". Read as instructions for the build, never as approval of a preview it did not answer; the preview still waits for a reply to the preview email.`)
@@ -909,7 +911,8 @@ export async function answersAnEarlierStage(env: Env, cardId: string, kind: stri
   // Only the stages BEFORE the preview are an earlier stage. A question or a "nothing new found"
   // sent while the preview waits is part of the preview conversation, and a reply to it answers the
   // preview.
-  const notice = await env.WP_OS_DB.prepare("SELECT kind FROM work_card_notice WHERE message_id = ?1 ORDER BY sent_at DESC LIMIT 1").bind(token).first<{ kind: string }>();
+  const notice = await env.WP_OS_DB.prepare("SELECT kind, cause FROM work_card_notice WHERE message_id = ?1 ORDER BY sent_at DESC LIMIT 1").bind(token).first<{ kind: string; cause: string }>();
+  if (notice?.kind === "PREVIEW" && notice.cause.startsWith(PREVIEW_FYI_PREFIX)) return "earlier preview";
   if (!notice || !["RECEIVED", "PLAN"].includes(notice.kind)) return null;
   return notice.kind;
 }

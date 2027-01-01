@@ -24,6 +24,8 @@ import { isOwnerAddress, type OwnerMailKind } from "../../shared/email/ownerMail
 export const OWN_WORK_LIMIT = 20;
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const words = z.string().trim().min(3).max(2000);
+/** A hand-back never re-opens these: a partner's answer, a partner's permission, or a day's limit clears them (chiefCards RETRY_INSTEAD). */
+const HAND_BACK_STAYS_BLOCKED = new Set(["a_question_for_you", "permission_to_open_a_page", "daily_limit_reached"]);
 
 export const scheduleArgs = z.discriminatedUnion("op", [
   z.object({ op: z.literal("list") }).strict(),
@@ -225,13 +227,16 @@ export async function scheduleWork(env: Env, chief: string, raw: unknown, now = 
 async function takeOver(env: Env, chief: string, args: { op: "take_over"; card_id: string; reason: string } | { op: "hand_back"; card_id: string; note: string }, now: Date) {
   if (chief !== "aie_wren") return { ok: false, code: "TEAM_MANAGER_REQUIRED" } as const;
   const db = env.WP_OS_DB;
-  const card = await db.prepare(`SELECT c.id, c.title, c.description, c.state, c.held_by, c.owner_id FROM work_card c JOIN ai_employee_profile p ON p.ai_employee_id = c.owner_id
+  const card = await db.prepare(`SELECT c.id, c.title, c.description, c.state, c.held_by, c.owner_id, c.block_reason FROM work_card c JOIN ai_employee_profile p ON p.ai_employee_id = c.owner_id
       WHERE c.id = ?1 AND c.firm_scope = ?2 AND p.manager_employee_id = 'aie_wren' AND c.owner_id NOT IN ('aie_wren', 'aie_walker')`)
-    .bind(args.card_id, HOME_FIRM_SCOPE).first<{ id: string; title: string; description: string | null; state: string; held_by: string | null; owner_id: string }>();
+    .bind(args.card_id, HOME_FIRM_SCOPE).first<{ id: string; title: string; description: string | null; state: string; held_by: string | null; owner_id: string; block_reason: string | null }>();
   if (!card) return { ok: false, code: "NOT_A_MANAGED_CARD" } as const;
   const at = now.toISOString();
   if (args.op === "hand_back") {
-    const out = await db.prepare(`UPDATE work_card SET held_reason = NULL, held_by = NULL, held_at = NULL, next_action = 'Handed back by Wren; carry on from her note.',
+    // The sweep claims only OPEN and IN_PROGRESS: a blocked card goes back OPEN with its attempts reset, or nobody works it again.
+    const reopen = card.state === "BLOCKED" && !HAND_BACK_STAYS_BLOCKED.has(card.block_reason ?? "");
+    const reopened = reopen ? "state = 'OPEN', work_attempts = 0, work_steps = 0, work_last_failure = NULL, work_last_failure_at = NULL, lease_until = NULL, block_nag_at = NULL, " : "";
+    const out = await db.prepare(`UPDATE work_card SET ${reopened}held_reason = NULL, held_by = NULL, held_at = NULL, next_action = 'Handed back by Wren; carry on from her note.',
         description = substr(COALESCE(description, '') || char(10) || '• Wren handed this back: ' || ?2, 1, 16000), updated_at = ?3 WHERE id = ?1 AND held_by = 'aie_wren'`)
       .bind(card.id, args.note, at).run();
     if (!out.meta.changes) return { ok: false, code: "NOT_TAKEN_OVER_BY_YOU" } as const;

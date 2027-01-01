@@ -8,7 +8,7 @@ import { handleRequest } from "../src/worker/index";
 import { openAssignmentCard } from "../src/worker/services/dealIntake";
 import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
 import { sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
-import { keywordIntent, readReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
+import { keywordIntent, parseReplyIntent, readReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
 import { opensWithApproval } from "../src/shared/work/approvalReply";
 import type { QuestionAnswerer } from "../src/worker/services/questionRouting";
 import { claimRun, parkRun, progressRun, reapSeatRuns, readRun, reportRun, JOB_SILENCE_MS, MAX_JOB_NAPS, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
@@ -119,6 +119,12 @@ const fakeIntentReader: ReplyIntentReader = async (_env, input) => {
   // A model carries his whole words as the change (replyIntent.ts#fromReader), never the cut the word lists make.
   if (words) return { ...words, changes: words.changes === null ? null : t, source: "MODEL" as const, reason: "fake reader" };
   const base = { reading: { kind: "ANSWERS" as const, text: t }, approves: opensWithApproval(t), aiRunId: null, source: "MODEL" as const, reason: "fake reader" };
+  if (t === "Please add a page index, but send the current preview as soon as it is ready.") {
+    return { ...parseReplyIntent(JSON.stringify({
+      could_read: true, intent: "CONTINUE", approval: "NONE", door: "BUILD", seat: null, buildIn: "EXISTING",
+      changes: "add a page index", previewBeforeRebuild: true, question: null, reason: "send the current preview first",
+    }), t), aiRunId: null };
+  }
   if (/let'?s not|think it over|hold on|hold off|\bstop\b|\bwait\b/i.test(t)) return { ...base, reading: { kind: "REFUSED" as const, text: t }, approves: false, kind: "STOP", changes: null, question: null };
   // The live reader's 18 Nov shape: CONTINUE, the changes, and the question beside them (wc_c548d043).
   if (/point that domain/i.test(t)) return { ...base, kind: "CONTINUE", changes: t, question: "What is needed on your side to point westpeekproductions.com at the new site?" };
@@ -1201,22 +1207,21 @@ describe("a partner's reply is permission to continue (owner, 27 Sep 2026)", () 
     expect(note?.acknowledged_at, "read, so the sweep does not spin on it").toBeTruthy();
     expect(note?.response, "kept for the next build, never 'rebuilding' and dropped").toBe(KEPT_FOR_NEXT_BUILD);
     expect((await liveJobFor(p.id))!.id, "the build on the Mac is left to finish").toBe(first.id);
-    // The first round's build comes back green: it does NOT mail a preview that leaves his second reply out.
+    // The first round's build comes back green: its finished link goes out at once (1 Jan 2027), then it rebuilds for his second reply.
     const row = (await readWebPropertyChange(env, p.id))!;
     await macReports(p.id, { phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }], pr_url: row.pr_url, pr_number: 9, changed: true, head_sha: "kept-1", check_state: "GREEN", preview_url: "https://p9k.west-peek-ventures.pages.dev" });
     const after = await tickFor(p.id);
     expect(after.outcome, after.summary).not.toBe("BLOCKED");
     expect(after.summary).toMatch(/Changes after the preview; BUILD queued/);
-    expect(await previews(), "no preview that leaves out his second reply").toBe(before);
+    expect(await previews(), "the finished link is never held for the next build (1 Jan 2027)").toBe(before + 1);
     const job = JSON.parse((await liveJobFor(p.id))!.job_json!) as LocalJobPayload;
     expect(job.rebuild!.changes, "the second reply is this build's job").toMatch(/no side links/);
-    expect(job.rebuild!.changes, "and the first round, never previewed, is still in it").toMatch(/inquiry email/);
+    // The first round is already built and its link already sent (1 Jan 2027), so the rebuild carries only the new reply.
     // That build goes green: exactly one fresh preview, and it names both rounds.
     await macReports(p.id, { phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }], pr_url: row.pr_url, pr_number: 9, changed: true, head_sha: "kept-2", check_state: "GREEN", preview_url: "https://p9k.west-peek-ventures.pages.dev" });
     expect((await tickFor(p.id)).outcome).toBe("BLOCKED");
-    expect(await previews()).toBe(before + 1);
+    expect(await previews(), "then one fresh preview for the rebuild").toBe(before + 2);
     const said = String((await card(p.id)).block_needed);
-    expect(said).toMatch(/inquiry email/);
     expect(said).toMatch(/no side links/);
   });
 
@@ -1240,10 +1245,10 @@ describe("a partner's reply is permission to continue (owner, 27 Sep 2026)", () 
     const out = await tickFor(p.id);
     expect(out.outcome, out.summary).not.toBe("BLOCKED");
     expect(out.summary).toMatch(/BUILD queued/);
-    expect(sent.slice(from).filter((m) => m.to === SCOOTER && /preview ready/i.test(m.subject)), "no preview that leaves out his second reply").toHaveLength(0);
+    expect(sent.slice(from).filter((m) => m.to === SCOOTER && m.text.includes("https://p9q.west-peek-ventures.pages.dev")), "the finished link goes out at once, never held (1 Jan 2027)").toHaveLength(1);
     const again = JSON.parse((await liveJobFor(p.id))!.job_json!) as LocalJobPayload;
     expect(again.rebuild!.changes, "his second reply is this build's job").toMatch(/sign-up form at the top/);
-    expect(again.rebuild!.changes, "and the first round, never previewed, is still in it").toMatch(/New inquiry/);
+    // The first round is already built and its link already sent (1 Jan 2027), so the rebuild carries only the new reply.
   });
 
   it("PREVIEW: changes sent while the rebuild waits to start are built by that rebuild, so one preview carries both rounds", async () => {
@@ -1319,14 +1324,17 @@ describe("a partner's reply is permission to continue (owner, 27 Sep 2026)", () 
     expect(out.outcome, "a build that missed a reply is not the round's reply").not.toBe("BLOCKED");
     expect(Number((await card(p.id)).work_attempts), "no attempt charged for the unfinished round").toBeLessThanOrEqual(attemptsBefore);
     expect(out.summary).toMatch(/BUILD queued/);
-    expect(previewsTo(from), "no preview until a build has covered every reply").toHaveLength(0);
+    expect(previewsTo(from), "the finished link goes out at once, never held for the next build (1 Jan 2027)").toHaveLength(1);
     const again = JSON.parse((await liveJobFor(p.id))!.job_json!) as LocalJobPayload;
-    for (const w of [/New inquiry/, /labelled funnel lists/, /less on the screen/]) expect(again.rebuild!.changes).toMatch(w);
+    for (const w of [/labelled funnel lists/, /less on the screen/]) expect(again.rebuild!.changes).toMatch(w);
     await macReports(p.id, { phase: "BUILD", status: "ok", items, pr_url: row.pr_url, pr_number: 9, changed: true, head_sha: "round-2", check_state: "GREEN", preview_url: "https://p9r.west-peek-ventures.pages.dev" });
     expect((await tickFor(p.id)).outcome).toBe("BLOCKED");
     const mails = previewsTo(from);
-    expect(mails, "one preview for the round").toHaveLength(1);
-    for (const w of ["make the inquiry email subject read New inquiry", "use labelled funnel lists on the dashboard", "put less on the screen"]) expect(mails[0]!.text).toContain(`Done: "${w}"`);
+    expect(mails, "the early link, then one preview for the whole round").toHaveLength(2);
+    // The early link says honestly what it has and what is next; the rebuilt preview names what changed since.
+    expect(mails[0]!.text).toContain('Done: "make the inquiry email subject read New inquiry"');
+    expect(mails[0]!.text).toMatch(/Not done yet: "put less on the screen"/);
+    for (const w of [/labelled funnel lists/, /less on the screen/]) expect(mails[1]!.text).toMatch(w);
   });
 
   it("PREVIEW: a remark about the site is a change to make — the rebuild carries it as THE job; a build that moved nothing is a failed attempt, never the same preview twice (28 Sep 2026)", async () => {
@@ -1867,7 +1875,7 @@ describe("a reply while a job is on the Mac is built in, never sent past (27 Nov
     expect(build.plan.answers.join("\n")).toMatch(/search bar for artists[\s\S]*60 day window/);
   });
 
-  it("BUILD: his change while the FIRST build is on the Mac is kept; that build rebuilds for it before any preview, and one preview carries it", async () => {
+  it("BUILD: his change while the FIRST build is on the Mac is kept; the finished preview link still goes out at once, then it rebuilds for the change", async () => {
     const p = await planned(SCOOTER, "Walker", "first build kept", { document: "# Plan", decided: [], asks: [{ question: "Tint the six tiles?", recommended: "Yes, light tints." }], publish_ready: true, placeholders: [] });
     const first = (await liveJobFor(p.id))!;
     expect(JSON.parse(first.job_json!).phase).toBe("BUILD");
@@ -1883,13 +1891,49 @@ describe("a reply while a job is on the Mac is built in, never sent past (27 Nov
     expect((await reportRun(env, { runId: first.id, deviceId: "mac-test-jobs", outputText: JSON.stringify(green("first-1")) })).accepted).toBe(true);
     const after = await tickFor(p.id);
     expect(after.outcome, after.summary).not.toBe("BLOCKED");
-    expect(await previews(p.id), "no preview that leaves his change out").toBe(before);
+    expect(await previews(p.id), "the finished link is never held for the next build (1 Jan 2027)").toBe(before + 1);
     const job = JSON.parse((await liveJobFor(p.id))!.job_json!) as LocalJobPayload;
     expect(job.rebuild!.changes, "his change is this build's job").toMatch(/network list/);
     await macReports(p.id, green("first-2"));
     expect((await tickFor(p.id)).outcome).toBe("BLOCKED");
-    expect(await previews(p.id)).toBe(before + 1);
+    expect(await previews(p.id), "the rebuilt preview carries his change").toBe(before + 2);
     expect(String((await card(p.id)).block_needed)).toMatch(/network list/);
+  });
+});
+
+describe("a partner asks to see the current build before the next change", () => {
+  it("sends the finished preview and queues the kept change without a reply", async () => {
+    const p = await planned(SCOOTER, "Walker", "Fixture early preview", { document: "# Plan", decided: [], asks: [], publish_ready: true, placeholders: [] });
+    const build = (await liveJobFor(p.id))!;
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-test-jobs', claimed_at = ?2, attempt_count = 1 WHERE id = ?1").bind(build.id, new Date().toISOString()).run();
+    const words = "Please add a page index, but send the current preview as soon as it is ready.";
+    await replyFrom(SCOOTER, words, await p.token());
+    await tickFor(p.id);
+    const before = sent.length;
+    const preview = "https://deadbeef-fixture.preview.workers.dev";
+    const report = { phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "preview is ready", met: true }] }], pr_url: "https://github.com/example/example/pull/1", pr_number: 1, changed: true, head_sha: "fixture-green", check_state: "GREEN", preview_url: preview };
+    expect((await reportRun(env, { runId: build.id, deviceId: "mac-test-jobs", outputText: JSON.stringify(report) })).accepted).toBe(true);
+    await tickFor(p.id);
+
+    const previews = sent.slice(before).filter((mail) => mail.text.includes(preview));
+    expect(previews).toHaveLength(1);
+    expect(previews[0]!.text).toMatch(/added change is next/i);
+    expect(previews[0]!.text).not.toMatch(/ACTION REQUIRED|reply "approved"/i);
+    expect(previews[0]!.subject, "no action flag on a link with nothing to answer").not.toMatch(/ACTION REQUIRED/i);
+    expect(previews[0]!.subject, "names the job").toMatch(/Fixture early preview/);
+    const queued = await liveJobFor(p.id);
+    expect(queued?.status).toBe("QUEUED");
+    expect(JSON.parse(queued!.job_json!)).toMatchObject({ phase: "BUILD", rebuild: { changes: words } });
+
+    const notice = await env.WP_OS_DB.prepare("SELECT message_id FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND sent = 1").bind(p.id).first<{ message_id: string }>();
+    expect(notice?.message_id).toBeTruthy();
+    await macReports(p.id, { ...report, head_sha: "fixture-rebuilt", preview_url: "https://cafefeed-fixture.preview.workers.dev" });
+    expect((await tickFor(p.id)).outcome).toBe("BLOCKED");
+    await replyFrom(SCOOTER, "approved", notice!.message_id);
+    expect((await tickFor(p.id)).outcome).toBe("BLOCKED");
+    expect((await readWebPropertyChange(env, p.id))?.land_approved_at).toBeNull();
+    const reply = await env.WP_OS_DB.prepare("SELECT response FROM work_card_note WHERE work_card_id = ?1 AND body LIKE '%approved' ORDER BY created_at DESC LIMIT 1").bind(p.id).first<{ response: string }>();
+    expect(reply?.response).toContain("this answered the earlier preview");
   });
 });
 

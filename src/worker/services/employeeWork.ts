@@ -198,10 +198,11 @@ async function companyForTitle(env: Env, title: string): Promise<CompanyForTitle
   const m = /^(?:Deck|Deal flow|Scouted):\s*(.+?)(?:\s+Deck)?$/i.exec(title.trim());
   if (!m) return null;
   const name = m[1]!.trim();
+  // A prefix test with instr, not LIKE: D1 refuses a LIKE pattern over 50 bytes, and a company's name can be longer.
   return env.WP_OS_DB.prepare(
-    "SELECT id, canonical_name, website, sector, one_liner, description FROM canonical_company WHERE lower(canonical_name) = lower(?1) OR lower(canonical_name) LIKE lower(?2) LIMIT 1",
+    "SELECT id, canonical_name, website, sector, one_liner, description FROM canonical_company WHERE instr(lower(canonical_name), lower(?1)) = 1 LIMIT 1",
   )
-    .bind(name, `${name}%`)
+    .bind(name)
     .first<CompanyForTitle>();
 }
 
