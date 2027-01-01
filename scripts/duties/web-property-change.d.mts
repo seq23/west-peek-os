@@ -104,8 +104,9 @@ export function landLinesFirst(
     check?: () => Promise<{ code: number; out: string }>;
     turn?: (note: string, linesPath: string) => Promise<unknown>;
     write?: (lines: any, codes: any) => { ok: boolean; line?: string; tag?: string; why?: string };
+    review?: (reviewer: ReadonlyArray<{ code: string; why: string }>) => Promise<{ ok: boolean; line?: string; reason?: string; waits_seconds?: number }>;
   },
-): Promise<{ ok: boolean; line?: string; reason?: string }>;
+): Promise<{ ok: boolean; line?: string; reason?: string; waits_seconds?: number }>;
 export function rebuildBlock(job: any): string[];
 export function inertRebuild(job: any, headBefore: string | null | undefined, headAfter: string | null | undefined): boolean;
 export function partsToBuild<T extends { pr?: { url?: string | null; check_state?: string | null } | null }>(job: any, parts: readonly T[]): T[];

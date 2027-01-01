@@ -546,30 +546,31 @@ async function runAndReport(run) {
 }
 
 /**
- * A LANDING RUNS BESIDE A CHIEF'S SESSION (31 Dec 2026). This lane runs one job at a time, so a session waiting for a
- * pull request to merge held the slot that pull request's own queued LAND needed, and neither moved until the session
- * ended. While a session runs, this lane also asks for a queued LAND (`mac-land`: nothing else is ever handed out on
- * it), one at a time. It returns only when both are done, so new code and packages are still picked up only when idle.
+ * A LANDING RUNS BESIDE ANOTHER JOB (31 Dec 2026; beside a BUILD too, 1 Jan 2027). This lane runs one job at a time, so
+ * a session waiting for a pull request to merge held the slot that pull request's own queued LAND needed, and a publish
+ * a partner had approved waited out a whole build. While any job but a LAND runs, this lane also asks for a queued LAND
+ * (`mac-land`: nothing else is ever handed out on it), one at a time. It returns only when both are done, so new code
+ * and packages are still picked up only when idle.
  */
-async function withLandsBeside(session) {
+async function withLandsBeside(job) {
   let over = false;
-  const ended = session.then(() => {}, () => {}).then(() => { over = true; });
+  const ended = job.then(() => {}, () => {}).then(() => { over = true; });
   while (!over) {
     try {
       const claimed = readLidState().away ? null
         : await call("/api/subscription-seats/claim", { device_id: DEVICE_ID, seats: [SEAT], kinds: [RUN_KIND], lane: "mac-land" });
       if (claimed?.body?.run) {
-        console.log(`landing beside a session: ${claimed.body.run.id}`);
+        console.log(`landing beside another job: ${claimed.body.run.id}`);
         await runAndReport(claimed.body.run);
       }
     } catch (err) {
-      console.error(`a landing beside the session failed: ${jobLogText(LANE, err instanceof Error ? err.message : String(err))}`);
+      console.error(`a landing beside the job failed: ${jobLogText(LANE, err instanceof Error ? err.message : String(err))}`);
     }
     let timer;
     await Promise.race([ended, new Promise((r) => { timer = setTimeout(r, HEARTBEAT_INTERVAL_S * 1000); })]);
     clearTimeout(timer);
   }
-  await session; // a session that could not be reported still fails the cycle, as before
+  await job; // a job that could not be reported still fails the cycle, as before
 }
 
 async function cycle() {
@@ -599,8 +600,8 @@ async function cycle() {
     await call("/api/subscription-seats/report", { device_id: DEVICE_ID, run_id: run.id, error: `this claimer runs ${RUN_KIND} only and was handed ${run.run_kind}` });
     return { worked: true };
   }
-  // Only a chief's session can be waiting on another Mac job; every other job still has this Mac to itself.
-  if (LANE === "mac" && run.job?.card_kind === "PARTNER_SESSION") await withLandsBeside(runAndReport(run));
+  // The Mac only (the GitHub runner's keys cannot merge, and it ends after one job), and never a second landing.
+  if (LANE === "mac" && run.job?.phase !== "LAND") await withLandsBeside(runAndReport(run));
   else await runAndReport(run);
   return { worked: true };
 }
@@ -774,6 +775,12 @@ function selfTest() {
       const claimAt = body.indexOf("/api/subscription-seats/claim");
       const returnsAt = body.indexOf("if (lid.away) return { worked: false };");
       return lidAt > 0 && returnsAt > lidAt && heartbeatAt > returnsAt && claimAt > heartbeatAt;
+    }],
+    ["while a job runs on the Mac, the cycle asks for a landing in its own lane, and never beside another landing", () => {
+      const src = readFileSync(fileURLToPath(import.meta.url), "utf8");
+      const body = src.slice(src.indexOf("async function cycle()"), src.indexOf("async function toolPresent"));
+      const beside = src.slice(src.indexOf("async function withLandsBeside("), src.indexOf("async function cycle()"));
+      return /if \(LANE === "mac" && run\.job\?\.phase !== "LAND"\) await withLandsBeside\(runAndReport\(run\)\);/.test(body) && /readLidState\(\)\.away \? null[\s\S]{0,200}lane: "mac-land"/.test(beside);
     }],
     ["the packages are checked after the lid and before the heartbeat, and nothing is claimed until they are what the lockfile says", () => {
       const src = readFileSync(fileURLToPath(import.meta.url), "utf8");
