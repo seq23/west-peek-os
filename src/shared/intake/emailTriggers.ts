@@ -163,6 +163,10 @@ export const NO_TRIGGER_ROUTE = {
  */
 export const INTAKE_MAILBOX = "os@joinwestpeek.com";
 
+/** Mail To any of these is written to this system: the intake, its firm-domain alias, and the employees' own domain. */
+export const isSystemAddress = (address: string): boolean =>
+  address === INTAKE_MAILBOX || address === "os@westpeek.ventures" || address.endsWith("@joinwestpeek.com");
+
 /**
  * The seats that own incoming companies.
  *

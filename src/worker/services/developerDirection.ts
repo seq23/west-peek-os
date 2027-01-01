@@ -645,7 +645,7 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
         `SELECT s.body FROM inbound_message m JOIN work_steer s ON s.message_id = m.message_id AND s.from_card_id = m.work_card_id WHERE m.work_card_id = ?1 AND m.id IN (${covers.map((_, i) => `?${i + 2}`).join(", ")})`,
       ).bind(card.id, ...covers).all<{ body: string }>()).results ?? []).map((r) => r.body.trim())
     : [];
-  // A late-thread note keeps the first 3,800 characters of the words the steer holds whole.
+  // A late-thread note written before 1 Jan 2027 holds only the first 3,800 characters of the words the steer holds whole.
   const keptAnswered = kept.filter((n) => {
     const said = stripLateThreadPrefix(n.body);
     return answeredWords.some((w) => w === said.text.trim() || (said.late && said.text.length > 3000 && w.startsWith(said.text.trim())));

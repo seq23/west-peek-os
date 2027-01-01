@@ -12,8 +12,9 @@ import { partnerByEmail, PARTNERS, PREVIEW_PARTNER, type Partner } from "../../s
 import type { InstructionPiece } from "../../shared/work/instruction";
 import { answerBlock } from "./blocks";
 import { statedCut } from "./partnerWords";
+import { sha256Hex } from "../../shared/tlc/sponsorSheet";
 import { blockReplyDoor, PARTNER_ANSWER_MAX } from "../../shared/work/blocks";
-import { EARLIER_PREVIEW_NOTE_PREFIX, LATE_THREAD_NOTE_PREFIX, NEW_EMAIL_NOTE_PREFIX } from "../../shared/work/approvalReply";
+import { COPIED_REPLY_NOTE_PREFIX, EARLIER_PREVIEW_NOTE_PREFIX, LATE_THREAD_NOTE_PREFIX, NEW_EMAIL_NOTE_PREFIX } from "../../shared/work/approvalReply";
 import { PREVIEW_FYI_PREFIX } from "./previewStamp";
 import { mailOf, type Mail } from "../effects/mail";
 import { storeAttachments } from "./requestMaterials";
@@ -300,6 +301,171 @@ export async function replyThreadFromHeaders(
 }
 
 /**
+ * THE OPEN CARD BEHIND A THREAD THE WRITER WAS NEVER SENT. One partner answers the other on a thread about a job,
+ * with this system only copied. Every matcher above asks "which note did WE send THIS sender", so it found nothing
+ * and the email opened a second card. The evidence here, in order: our token; the SES id of a note sent to the other
+ * partner; the Message-ID of an email already filed on a card (the reply being answered). Never the subject.
+ */
+async function cardOfCopiedThread(env: Env, headers: { inReplyTo: string | null; references: string | null }, sender: string): Promise<string | null> {
+  const found: string[] = [];
+  for (const token of threadTokensIn(headers)) {
+    const row = await env.WP_OS_DB.prepare("SELECT object_id FROM email_thread WHERE token = ?1 AND object_type = 'work_card'").bind(token).first<{ object_id: string }>();
+    if (row) found.push(row.object_id);
+  }
+  for (const partner of PARTNERS) {
+    if (partner.email.toLowerCase() === sender) continue;
+    const sent =
+      (await env.WP_OS_DB.prepare("SELECT * FROM email_thread WHERE to_address = ?1 ORDER BY created_at DESC LIMIT 200").bind(partner.email.toLowerCase()).all<EmailThreadRow>()).results ?? [];
+    const hit = threadForSesIds(headers, sent);
+    if (hit?.object_type === "work_card") found.push(hit.object_id);
+  }
+  const ids = (value: string | null) => [...(value ?? "").matchAll(/<([^<>\s]+)>/g)].map((m) => m[1]!);
+  for (const id of [...ids(headers.inReplyTo), ...ids(headers.references).reverse()]) {
+    const row = await env.WP_OS_DB.prepare("SELECT work_card_id FROM inbound_message WHERE message_id = ?1 AND work_card_id IS NOT NULL").bind(id).first<{ work_card_id: string }>();
+    if (row) found.push(row.work_card_id);
+  }
+  for (const id of found) {
+    const card = await survivorOf(env, id);
+    const open = await env.WP_OS_DB.prepare("SELECT 1 AS open FROM work_card WHERE id = ?1 AND state NOT IN ('DONE', 'CANCELLED')").bind(card).first();
+    if (open) return card;
+  }
+  return null;
+}
+
+/**
+ * WHAT A REPLY CARRIED, KEPT ON ITS CARD, FOR BOTH REPLY DOORS (the ordinary one and the copied one). A REPLY'S FILES
+ * ARE KEPT, FOR EVERY CARD (23 Sep 2026, 0237): "here's the logo" with the logo attached used to lose the logo. A VOICE
+ * NOTE IS HIS WORDS (15 Nov 2026, wc_c548d043): it is transcribed and joins what he typed. A DRIVE LINK IS HIS MATERIAL
+ * TOO: read as him. Anything that cannot be kept, heard or opened is named on the card, never dropped. A reply that is
+ * only files still says what it carried.
+ */
+async function keepReplyMaterials(
+  env: Env,
+  input: { cardId: string; firmScope: string; partnerAddress: string; raw: string; mail: Mail; emlKey: string | null; written: string; typed: string },
+): Promise<{ written: string; attached: string[] }> {
+  const { cardId, firmScope, partnerAddress, mail } = input;
+  const kept = await storeAttachments(env, { cardId, raw: input.raw, mail, emlKey: input.emlKey, firmScope, source: "REPLY" });
+  let attached = kept.stored;
+  if (kept.stored.length || kept.unread.length || (kept.attachments > 0 && !input.emlKey)) {
+    await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || ?2, 1, 16000) WHERE id = ?1")
+      .bind(
+        cardId,
+        [
+          ...(kept.stored.length ? [`• ATTACHED WITH A REPLY from ${partnerAddress}: ${kept.stored.join(", ")}`] : []),
+          ...(kept.attachments > 0 && !input.emlKey ? ["• A reply's attachment(s) could NOT be kept — the message itself was not kept."] : []),
+          ...kept.unread.map((u) => `• Could NOT keep a reply's attachment: ${u}.`),
+        ].join("\n"),
+      )
+      .run();
+  }
+  // The recording is transcribed on the platform's own no-training route (voiceNotes.ts); one that cannot be read is a
+  // named stop on Sequoia's desk and on the card.
+  const voice = await hearVoiceNotes(env, mail);
+  let written = withVoiceNotes(input.written, voice.heard);
+  if (voice.heard.length) {
+    await appendEvent(env, {
+      eventType: "work_card.voice_note_transcribed",
+      actorType: "system",
+      actorId: "voice_notes",
+      objectType: "work_card",
+      objectId: cardId,
+      firmScope,
+      payload: { files: voice.heard.map((h) => ({ filename: h.filename, chars: h.text.length })) },
+    });
+  }
+  await stopOnUnheardVoiceNotes(env, { cardId, firmScope, partner: partnerByEmail(partnerAddress)?.firstName ?? "a partner", failed: voice.failed });
+  // His own link, or Gmail's for a file over 25 MB.
+  const drive = await readLinkedDriveFiles(env, { cardId, partnerEmail: partnerAddress, text: input.typed, firmScope, source: "REPLY" });
+  written = withVoiceNotes(written, drive.heard);
+  attached = [...attached, ...drive.filed];
+  await recordFilesNotOpened(env, { cardId, firmScope, failed: [...kept.unread.map((u) => ({ filename: u.replace(/\s*\(.*$/, ""), reason: u })), ...voice.failed, ...drive.failed] });
+  if (written.length < 2 && attached.length) written = `Attached: ${attached.join(", ")}`;
+  return { written, attached };
+}
+
+/** The key a partner email's Got it (or its "filed as a note" notice) is sent under, and the token a key makes. */
+export const gotItKey = (inboundMessageId: string): string => `got_it:${inboundMessageId}`;
+export const tokenForKey = async (key: string): Promise<string> => `wpt_${(await sha256Hex(key)).slice(0, 32)}`;
+
+/** Was this token a copied email's "filed as a note" notice? It is the Got it key of a copied email, so nothing new is stored. */
+export async function isCopiedNotice(env: Env, token: string): Promise<boolean> {
+  const rows =
+    (await env.WP_OS_DB.prepare("SELECT id FROM inbound_message WHERE json_extract(mail_authority_json, '$.copied_to') IS NOT NULL ORDER BY received_at DESC LIMIT 500").all<{ id: string }>()).results ?? [];
+  for (const row of rows) if ((await tokenForKey(gotItKey(row.id))) === token) return true;
+  return false;
+}
+
+/** A steer written to somebody else (`joinCopiedReply`) carries this id, so no reader of "what he replied" takes it. */
+const COPIED_STEER = "wst_copied_";
+export const NOT_A_COPIED_STEER = `substr(id, 1, ${COPIED_STEER.length}) <> '${COPIED_STEER}'`;
+
+/**
+ * FILE A COPIED REPLY ON THE CARD ITS THREAD IS ABOUT, and nothing more. The words were written to somebody else, so
+ * they never answer the card's block, never approve or force anything, and do not wake a waiting card (a wake would
+ * turn the approver's next "approved" into a note). Returns the card, or null when this is not that case: the writer
+ * was sent this thread themselves (the ordinary reply door reads it), or no open card is behind it. With `noteOnly`
+ * (the door has already ruled this copy can land nothing) neither exit applies: it is filed on the card its headers
+ * name, else on the card of the thread the door matched.
+ */
+export async function joinCopiedReply(
+  env: Env,
+  message: { fromHeader: string | null; subject: string; inReplyTo: string | null; references: string | null; messageId: string | null; raw: string; mail: Mail; emlKey: string | null },
+  partnerEmail: string,
+  noteOnly?: { threadCardId: string | null },
+): Promise<string | null> {
+  const sender = partnerEmail.toLowerCase();
+  const partner = partnerByEmail(sender);
+  if (!partner) return null;
+  if (!noteOnly) {
+    if (!message.inReplyTo && !message.references) return null;
+    const own = await replyThreadFromHeaders(env, message);
+    if (own && own.to_address.toLowerCase() === sender) return null;
+  }
+  const cardId = (await cardOfCopiedThread(env, message, noteOnly ? "" : sender)) ?? noteOnly?.threadCardId ?? null;
+  if (!cardId) return null;
+  const card = await env.WP_OS_DB.prepare("SELECT firm_scope, kind, state FROM work_card WHERE id = ?1").bind(cardId).first<{ firm_scope: string; kind: string | null; state: string }>();
+  if (!card) return null;
+  // ONE EMAIL, ONE NOTE, keyed by its Message-ID: a re-read files nothing more, and a second "stop" a day later is its
+  // own email and is heard (comparing the words dropped it).
+  const noteId = message.messageId ? `wcn_copied_${await sha256Hex(`${cardId}\n${message.messageId}`)}` : `wcn_${crypto.randomUUID()}`;
+  if (await env.WP_OS_DB.prepare("SELECT 1 AS filed FROM work_card_note WHERE id = ?1").bind(noteId).first()) return cardId;
+  const split = writtenAndQuoted(`\r\n\r\n${message.mail.text}`, { inReplyTo: message.inReplyTo, references: message.references, subject: message.subject });
+  const { written } = await keepReplyMaterials(env, {
+    cardId, firmScope: card.firm_scope, partnerAddress: sender, raw: message.raw, mail: message.mail, emlKey: message.emlKey,
+    written: (split.applied ? partnersOwnWords(split.written) : split.written).trim(), typed: split.written,
+  });
+  if (written.length >= 2) {
+    // The steer the ordinary door files: the words a hand-back counts as answered (developerDirection.ts).
+    if (card.kind) {
+      await env.WP_OS_DB.prepare(
+        "INSERT OR IGNORE INTO work_steer (id, card_kind, from_card_id, said_by, body, thread_token, firm_scope, message_id) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7)",
+      )
+        .bind(`${COPIED_STEER}${crypto.randomUUID()}`, card.kind, cardId, sender, keptWords(written), card.firm_scope, message.messageId)
+        .run();
+    }
+    await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
+      .bind(noteId, cardId, partner.firmUserId, `${COPIED_REPLY_NOTE_PREFIX}${keptWords(written)}`, card.firm_scope)
+      .run();
+    // A card waiting on an answer is not woken by words written to someone else, so the card says they are there.
+    if (card.state === "BLOCKED") {
+      await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1")
+        .bind(cardId, `${partner.firstName} wrote to someone else on this job's thread with this system copied. It is filed as a note. The card still waits for the answer it asked for: these words did not count as one.`)
+        .run();
+    }
+  }
+  await appendEvent(env, {
+    eventType: "work_card.copied_reply_filed",
+    actorType: "firm_user",
+    actorId: partner.firmUserId,
+    objectType: "work_card",
+    objectId: cardId,
+    firmScope: card.firm_scope,
+    payload: { said: written.slice(0, 400), stored: message.emlKey },
+  });
+  return cardId;
+}
+
+/**
  * Read an arriving message as a steer on the work it is replying to.
  *
  * ─── TWO FACTS, BOTH REQUIRED, AND NEITHER IS A SECRET ─────────────────────────────────────────
@@ -452,55 +618,13 @@ export async function steerFromReply(
   // A follow-up arrived under its own subject; the subject is part of what was said ("Names missing
   // on the HBCU flyers"), so the note the next stage reads carries it.
   if (followUp && followUp.subject.trim()) written = `${followUp.subject.trim()}\n\n${written}`.trim();
-  /*
-   * A REPLY'S FILES ARE KEPT, FOR EVERY CARD (23 Sep 2026, 0237). "Here's the logo" with the logo
-   * attached used to lose the logo: this door read the text and dropped the MIME. The files are now
-   * kept against the card by the same mechanism the door uses for an opening email, so the card's
-   * next run — whatever its kind, whoever's card it is — is handed them. A reply that is ONLY files
-   * is still an answer: it says what it carried.
-   */
   let attached: string[] = [];
   let linkTo: string | null = null;
   if (thread.object_type === "work_card") {
-    const kept = await storeAttachments(env, { cardId: thread.object_id, raw: message.raw, mail, emlKey: message.emlKey, firmScope: thread.firm_scope, source: "REPLY" });
-    attached = kept.stored;
-    if (kept.stored.length || kept.unread.length || (kept.attachments > 0 && !message.emlKey)) {
-      await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || ?2, 1, 16000) WHERE id = ?1")
-        .bind(
-          thread.object_id,
-          [
-            ...(kept.stored.length ? [`• ATTACHED WITH A REPLY from ${authority.partnerAddress}: ${kept.stored.join(", ")}`] : []),
-            ...(kept.attachments > 0 && !message.emlKey ? ["• A reply's attachment(s) could NOT be kept — the message itself was not kept."] : []),
-            ...kept.unread.map((u) => `• Could NOT keep a reply's attachment: ${u}.`),
-          ].join("\n"),
-        )
-        .run();
-    }
-    /*
-     * A VOICE NOTE IS HIS WORDS (15 Nov 2026, wc_c548d043): "Recording attached." plus a phone recording steered the
-     * card with two words. The recording is transcribed on the platform's own no-training route (voiceNotes.ts) and
-     * its words join what he typed; one that cannot be read is a named stop on Sequoia's desk and on the card.
-     */
-    const voice = await hearVoiceNotes(env, mail);
-    written = withVoiceNotes(written, voice.heard);
-    if (voice.heard.length) {
-      await appendEvent(env, {
-        eventType: "work_card.voice_note_transcribed",
-        actorType: "system",
-        actorId: "voice_notes",
-        objectType: "work_card",
-        objectId: thread.object_id,
-        firmScope: thread.firm_scope,
-        payload: { files: voice.heard.map((h) => ({ filename: h.filename, chars: h.text.length })) },
-      });
-    }
-    await stopOnUnheardVoiceNotes(env, { cardId: thread.object_id, firmScope: thread.firm_scope, partner: partnerByEmail(authority.partnerAddress)?.firstName ?? "a partner", failed: voice.failed });
-    // A DRIVE LINK IS HIS MATERIAL TOO (15 Nov 2026): his own link, or Gmail's for a file over 25 MB, read as him.
-    const drive = await readLinkedDriveFiles(env, { cardId: thread.object_id, partnerEmail: authority.partnerAddress, text: split.written, firmScope: thread.firm_scope, source: "REPLY" });
-    written = withVoiceNotes(written, drive.heard);
-    attached = [...attached, ...drive.filed];
-    await recordFilesNotOpened(env, { cardId: thread.object_id, firmScope: thread.firm_scope, failed: [...kept.unread.map((u) => ({ filename: u.replace(/\s*\(.*$/, ""), reason: u })), ...voice.failed, ...drive.failed] });
-    if (written.length < 2 && attached.length) written = `Attached: ${attached.join(", ")}`;
+    ({ written, attached } = await keepReplyMaterials(env, {
+      cardId: thread.object_id, firmScope: thread.firm_scope, partnerAddress: authority.partnerAddress!,
+      raw: message.raw, mail, emlKey: message.emlKey, written, typed: split.written,
+    }));
   }
   // One character is an answer ("1", Porter's which-job question); only nothing at all is not (15 Nov 2026: the phone's
   // footer used to make "1" long enough, and is no longer kept).
@@ -768,7 +892,7 @@ export async function steerFromReply(
       const stale = followUp ? "new-email" : await answersAnEarlierStage(env, cardRow.id, cardRow.kind, thread.token);
       if (stale === "new-email") {
         await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
-          .bind(`wcn_${crypto.randomUUID()}`, cardRow.id, partner.firmUserId, `${NEW_EMAIL_NOTE_PREFIX}${written.slice(0, 3800)}`, thread.firm_scope)
+          .bind(`wcn_${crypto.randomUUID()}`, cardRow.id, partner.firmUserId, `${NEW_EMAIL_NOTE_PREFIX}${keptWords(written)}`, thread.firm_scope)
           .run();
         await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1")
           .bind(cardRow.id, `${partner.firstName} sent a new email about this job while it waited ("${(followUp?.subject ?? "").slice(0, 80)}"): read as instructions for the work, never as the answer to the block or an approval.`)
@@ -779,10 +903,10 @@ export async function steerFromReply(
       } else if (stale) {
         const prefix = stale === "earlier preview" ? EARLIER_PREVIEW_NOTE_PREFIX : LATE_THREAD_NOTE_PREFIX;
         await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
-          .bind(`wcn_${crypto.randomUUID()}`, cardRow.id, partner.firmUserId, `${prefix}${written.slice(0, 3800)}`, thread.firm_scope)
+          .bind(`wcn_${crypto.randomUUID()}`, cardRow.id, partner.firmUserId, `${prefix}${keptWords(written)}`, thread.firm_scope)
           .run();
         await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1")
-          .bind(cardRow.id, `${partner.firstName} replied on the ${stale} email thread while the card waits on its PREVIEW: "${written.slice(0, 200)}". Read as instructions for the build, never as approval of a preview it did not answer; the preview still waits for a reply to the preview email.`)
+          .bind(cardRow.id, `${partner.firstName} replied on the ${stale} email thread while the card waits on its PREVIEW: "${statedCut(written, 200, "the note on this card")}". Read as instructions for the build, never as approval of a preview it did not answer; the preview still waits for a reply to the preview email.`)
           .run();
         // BACK IN THE SWEEP'S HANDS so the note is read on the next tick: the sweep claims only OPEN
         // and IN_PROGRESS cards. The block's own words stay on the row; the runner re-blocks on the
@@ -911,9 +1035,14 @@ export async function answersAnEarlierStage(env: Env, cardId: string, kind: stri
   // Only the stages BEFORE the preview are an earlier stage. A question or a "nothing new found"
   // sent while the preview waits is part of the preview conversation, and a reply to it answers the
   // preview.
-  const notice = await env.WP_OS_DB.prepare("SELECT kind, cause FROM work_card_notice WHERE message_id = ?1 ORDER BY sent_at DESC LIMIT 1").bind(token).first<{ kind: string; cause: string }>();
+  const notice = await env.WP_OS_DB.prepare("SELECT kind, cause, sent_at FROM work_card_notice WHERE message_id = ?1 ORDER BY sent_at DESC LIMIT 1").bind(token).first<{ kind: string; cause: string; sent_at: string }>();
   if (notice?.kind === "PREVIEW" && notice.cause.startsWith(PREVIEW_FYI_PREFIX)) return "earlier preview";
   if (!notice || !["RECEIVED", "PLAN"].includes(notice.kind)) return null;
+  // A "filed as a note" notice sent while the preview waits tells them to reply and say it: that reply is about the preview.
+  if (notice.kind === "RECEIVED" && (await isCopiedNotice(env, token))) {
+    const preview = await env.WP_OS_DB.prepare("SELECT MAX(sent_at) AS at FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW'").bind(cardId).first<{ at: string | null }>();
+    if (preview?.at && notice.sent_at >= preview.at) return null;
+  }
   return notice.kind;
 }
 
@@ -1402,7 +1531,7 @@ export async function standingSteer(
   const rows = (
     await env.WP_OS_DB.prepare(
       `SELECT body, said_by, created_at FROM work_steer
-        WHERE card_kind = ?1 AND firm_scope = ?2
+        WHERE card_kind = ?1 AND firm_scope = ?2 AND ${NOT_A_COPIED_STEER}
         ORDER BY created_at DESC LIMIT ?3`,
     )
       .bind(cardKind, firmScope, limit)

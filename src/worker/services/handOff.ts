@@ -30,6 +30,7 @@ import { confirmsOf } from "../../shared/intake/replyMeaning";
 import { readInbound } from "./inboundRead";
 import type { Reader } from "./partnerUnderstood";
 import type { OwnerMailKind } from "../../shared/email/ownerMail";
+import { NOT_A_COPIED_STEER } from "./emailThread";
 
 /**
  * HAND A CARD TO THE OTHER PARTNER, AND TAKE IT BACK (owner, 23 Sep 2026; migration 0241).
@@ -476,7 +477,7 @@ export async function trailFor(env: Env, card: Pick<CardRow, "id" | "created_at"
     out.push({ at: n.created_at, from: from.firstName, to: "Porter", said: `"${s}"` });
   }
   const steers = (
-    await env.WP_OS_DB.prepare("SELECT body, created_at FROM work_steer WHERE from_card_id = ?1 AND lower(said_by) = ?2 ORDER BY created_at")
+    await env.WP_OS_DB.prepare(`SELECT body, created_at FROM work_steer WHERE from_card_id = ?1 AND lower(said_by) = ?2 AND ${NOT_A_COPIED_STEER} ORDER BY created_at`)
       .bind(card.id, from.email)
       .all<{ body: string; created_at: string }>()
   ).results ?? [];
