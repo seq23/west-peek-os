@@ -194,7 +194,7 @@ describe("a missing fresh review is arranged, and only an honest PASS lands", ()
     expect(args).toContain("--strict-mcp-config");
     expect(args).not.toContain("--allowedTools");
     expect(after("--tools").split(",")).not.toContain("Edit");
-    const { allow, deny } = JSON.parse(after("--settings")).permissions;
+    const { allow, deny } = JSON.parse(after("--settings")!).permissions as { allow: string[]; deny: string[] };
     expect(allow).toEqual(["Bash(node /repo/read-page.mjs *)", "Edit(//jobs/a/result.json)"]);
     expect(deny).toEqual(expect.arrayContaining(["Bash(gh *)", "Bash(git push *)", "Bash(git commit *)", "Bash(land *)", "Bash(*bin/land*)", "Bash(*pass-line*)", "Bash(security:*)"]));
   });
