@@ -31,7 +31,7 @@ import { steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { steerFor } from "../src/worker/services/instruction";
 import { steersWith } from "./helpers/interpret";
-import { HOW_TO_SEND_MATERIALS, missingMaterialsSection, readMissingMaterials } from "../src/shared/work/missingMaterials";
+import { HOW_TO_SEND_MATERIALS, eachMissingOnce, knownMissing, missingMaterialsSection, readMissingMaterials } from "../src/shared/work/missingMaterials";
 import { attachmentsFor, storeAttachments, missingFor } from "../src/worker/services/requestMaterials";
 import { readWebPropertyChange } from "../src/worker/services/webPropertyChange";
 import type { LocalJobPayload } from "../src/shared/work/localJobs";
@@ -328,6 +328,26 @@ describe("Porter's web lane: the plan asks for the materials, a reply's file rea
     expect(preview.split("**Still missing (optional)**")[1], "the Ep 6 headshot arrived by reply and is not named as missing again").not.toMatch(/Ep \*{0,2}6\*{0,2} guest headshot/);
     expect(JSON.parse((await readWebPropertyChange(env, id))!.placeholders_json)).toEqual(["Ep 7 guest headshot (JPG)"]);
   });
+
+  it("an item the build copies back as 'item — where' is the same item: listed once, never dropped and added back (1 Jan 2027)", async () => {
+    const chief = await openAssignmentCard(env, { subject: "Community beats page", partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: "Porter, add the beats page to the community site. Preview first.", limits: EMAILED_TASK_LIMITS, emlKey: null });
+    id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chief)).description))![1]!;
+    await tickFor(id);
+    const beat = { item: "Sample beat audio (MP3)", where: "the player on /beats" };
+    const cover = { item: "Sample cover art (PNG)", where: "the header on /beats" };
+    await macReports({ phase: "PLAN", status: "ok", accounting: [{ ask: "the ask", how: "build", done_when: ["it works on the preview"] }], document: "# Plan: beats page\n\nA player with a placeholder until the audio arrives.", decided: ["one player"], asks: [], publish_ready: false, placeholders: [], missing_materials: [beat, cover] });
+    await tickFor(id);
+    await reply(id, "", { name: "cover.png", type: "image/png" });
+    await tickFor(id);
+    const line = (m: { item: string; where: string }) => `${m.item} — ${m.where}`;
+    await macReports({ phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }], pr_url: "https://github.com/seq23/join-west-peek-main/pull/401", pr_number: 401, check_state: "GREEN", proof: "validate green", missing_materials: [{ item: line(beat), where: beat.where }], filled_materials: [{ item: line(cover), from: "cover.png" }] });
+    const before = (await mailFor(id)).length;
+    await tickFor(id);
+    expect(await missingFor(env, id)).toEqual([beat]);
+    const preview = (await mailFor(id)).slice(before).join("\n\n");
+    expect(preview.match(/Sample beat audio/g), preview).toHaveLength(1);
+    expect(preview).toMatch(/\*\*Filled in since the plan\*\*\n• Sample cover art \(PNG\)\n/);
+  });
 });
 
 describe("'Filled in' is the builder's checked claim, never a diff of two wordings (#611, 28 Nov 2026)", () => {
@@ -359,5 +379,23 @@ describe("'Filled in' is the builder's checked claim, never a diff of two wordin
     const ok = ["the client's OK to show results for TNTP"];
     expect(filledByBuild(ok, [], [{ item: ok[0]!, from: "tntp-results.pdf" }], { ...seen, newFiles: ["tntp-results.pdf"], driveChanged: true }).filled).toEqual([]);
     expect(filledByBuild(ok, [], [{ item: ok[0]!, from: "TNTP said ok to show it" }], { ...seen, hisWords: "TNTP said ok to show it" }).filled).toEqual(ok);
+  });
+});
+
+describe("one missing item is one entry (1 Jan 2027)", () => {
+  const beat = { item: "Sample beat audio (MP3)", where: "the player on /beats" };
+  const whole = { item: "Sample beat audio (MP3) — the player on /beats", where: "the player on /beats" };
+
+  it("the whole line, as the prompt prints it, is the original item; a list stored twice already comes back once", () => {
+    expect(eachMissingOnce([whole], [beat])).toEqual([beat]);
+    expect(eachMissingOnce([whole, beat])).toEqual([beat]);
+    const long = { item: "a".repeat(250), where: "b".repeat(200) };
+    expect(eachMissingOnce([{ item: `${"a".repeat(200)} — ${"b".repeat(160)}`.slice(0, 300), where: "x" }], [long]), "the prompt's own cut line").toEqual([long]);
+  });
+
+  it("different items, and one item for two places, all stay", () => {
+    const two = [beat, { ...beat, where: "the footer" }, { item: "Sample beat audio (WAV)", where: beat.where }];
+    expect(eachMissingOnce(two, [beat])).toEqual(two);
+    expect(knownMissing("Sample beat", [beat]), "part of a name is not the item").toBeNull();
   });
 });

@@ -52,6 +52,8 @@ describe("fixed refusals are named", () => {
     expect(fixedRefusal("PLAN: repo foo is not checked out and the registry names no GitHub repo")).not.toBeNull();
     expect(fixedRefusal("NAMED STOP [PRE_LAND_CHECK] preview not reachable")).not.toBeNull();
     expect(fixedRefusal(NEEDS_REVIEWER)).toBe(WAITS_ON_REVIEW);
+    expect(fixedRefusal("LAND failed: NAMED STOP [LAND_REVIEW_FAILED] a fresh reviewer read PR #7 and it does not pass"), "work to fix, never a hand landing").toBe("the review found something to fix");
+    expect(fixedRefusal("LAND failed: NAMED STOP [LAND_REVIEW_NOT_DONE] PR #7 needs a fresh review"), "a review that never finished is tried again").toBeNull();
     expect(fixedRefusal("the model timed out")).toBeNull();
     expect(fixedRefusal("")).toBeNull();
     expect(fixedRefusal(null)).toBeNull();

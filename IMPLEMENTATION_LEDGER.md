@@ -3,6 +3,21 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## An approved publish gets its review and its own lane; a missing item is listed once (2027-01-01)
+
+- A landing that `land` stops only for a fresh review now starts one (`scripts/lib/pr-fresh-review.mjs`): a model turn
+  that did not build the change reads that exact commit. A PASS is posted through `~/bin/pass-line` and `land --check`
+  is read again. Findings are posted as `VERDICT: fail` and the card stops as `LAND_REVIEW_FAILED`; the same commit is
+  not reviewed twice. A first launch still stops as `LAND_NEEDS_REVIEWER`. `land` itself is unchanged and still decides.
+- A job over several repos now writes its lines and gets its reviews for every repo before any of them lands.
+- The LAND ceiling is 60 minutes (it was 40); the review may take 15 of them.
+- The Mac claims a landing beside a running build or session, and first on an ordinary claim (`docs/LOCAL_JOBS_LANES.md`).
+- A build that copies a missing item back as "item — where" is matched to the card's own item, so the preview email
+  lists it once. A list already stored twice is put right at the card's next build.
+- PROVEN with synthetic pull requests, reports and local D1 in `tests/porterPrLandLines.test.ts`,
+  `tests/localJobLanes.test.ts`, `tests/missingMaterials.test.ts` and `tests/stuckAlarm.test.ts`. UNPROVEN: a live review
+  turn, a live PASS comment and a live landing beside a session.
+
 ## Chief helper result receipts (2026-12-30)
 
 - A chief helper accepts one validated JSON result followed by a prose signoff. An absent, malformed, or ambiguous result still fails.

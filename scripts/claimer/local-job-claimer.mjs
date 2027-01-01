@@ -531,6 +531,44 @@ function vaultSet(name, value) {
   });
 }
 
+/**
+ * A LANDING HAS ITS OWN LANE (1 Jan 2027). This claimer ran one job at a time, so a publish a partner had approved sat
+ * queued for the whole of a chief's session, which was only asking whether it had landed. While `job` runs, this asks
+ * for a landing every `everyMs` and runs it beside the job. One landing at a time, and it is finished before this
+ * returns, so the loop is never idle (and never restarts on new code) in the middle of one. Resolves as `job` does.
+ */
+export async function withLandingLane(job, { claimLanding, work, everyMs = HEARTBEAT_INTERVAL_S * 1000, log = console.error }) {
+  let running = true;
+  const ended = job.then(() => {}, () => {}).then(() => { running = false; });
+  while (running) {
+    let timer;
+    await Promise.race([ended, new Promise((r) => { timer = setTimeout(r, everyMs); })]);
+    clearTimeout(timer);
+    if (!running) break;
+    try {
+      const landing = await claimLanding();
+      if (landing) await work(landing);
+    } catch (err) {
+      log(`landing lane: ${jobLogText(LANE, err instanceof Error ? err.message : String(err))}`);
+    }
+  }
+  return job;
+}
+
+/** Run one claimed job and report it. */
+async function work(run) {
+  console.log(LANE === "github" ? `claimed ${run.id}` : `claimed ${run.id}: ${run.purpose}`);
+  const result = await runJob(run);
+  const reported = await call("/api/subscription-seats/report", {
+    device_id: DEVICE_ID,
+    run_id: run.id,
+    ...(result.ok ? { output_text: result.output } : { error: run.job?.card_kind === "PARTNER_SESSION" ? result.category : result.error }),
+  });
+  console.log(LANE === "github"
+    ? `reported ${run.id}: ${result.ok ? "ok" : `FAILED ${stopCodeOf(result.error)}`} (${reported.status})`
+    : `reported ${run.id}: ${result.ok ? "ok" : `FAILED — ${result.error}`} (${reported.status} ${reported.body?.detail ?? ""})`);
+}
+
 async function cycle() {
   // THE LID FIRST, before any word to the Worker: a closed lid takes nothing and says nothing.
   const lid = readLidState();
@@ -558,16 +596,16 @@ async function cycle() {
     await call("/api/subscription-seats/report", { device_id: DEVICE_ID, run_id: run.id, error: `this claimer runs ${RUN_KIND} only and was handed ${run.run_kind}` });
     return { worked: true };
   }
-  console.log(LANE === "github" ? `claimed ${run.id}` : `claimed ${run.id}: ${run.purpose}`);
-  const result = await runJob(run);
-  const reported = await call("/api/subscription-seats/report", {
-    device_id: DEVICE_ID,
-    run_id: run.id,
-    ...(result.ok ? { output_text: result.output } : { error: run.job?.card_kind === "PARTNER_SESSION" ? result.category : result.error }),
+  const job = work(run);
+  // The Mac only: the GitHub runner's keys cannot merge, and it ends after one job.
+  if (LANE !== "mac" || run.job?.phase === "LAND") await job;
+  else await withLandingLane(job, {
+    work,
+    claimLanding: async () => {
+      if (readLidState().away) return null;
+      return (await call("/api/subscription-seats/claim", { device_id: DEVICE_ID, seats: [SEAT], kinds: [RUN_KIND], lane: "mac_landing" })).body?.run ?? null;
+    },
   });
-  console.log(LANE === "github"
-    ? `reported ${run.id}: ${result.ok ? "ok" : `FAILED ${stopCodeOf(result.error)}`} (${reported.status})`
-    : `reported ${run.id}: ${result.ok ? "ok" : `FAILED — ${result.error}`} (${reported.status} ${reported.body?.detail ?? ""})`);
   return { worked: true };
 }
 
@@ -740,6 +778,11 @@ function selfTest() {
       const claimAt = body.indexOf("/api/subscription-seats/claim");
       const returnsAt = body.indexOf("if (lid.away) return { worked: false };");
       return lidAt > 0 && returnsAt > lidAt && heartbeatAt > returnsAt && claimAt > heartbeatAt;
+    }],
+    ["while a job runs on the Mac, the cycle asks for a landing in its own lane, and never beside another landing", () => {
+      const src = readFileSync(fileURLToPath(import.meta.url), "utf8");
+      const body = src.slice(src.indexOf("async function cycle()"), src.indexOf("async function toolPresent"));
+      return /if \(LANE !== "mac" \|\| run\.job\?\.phase === "LAND"\) await job;\s*else await withLandingLane\(job, \{/.test(body) && /if \(readLidState\(\)\.away\) return null;[\s\S]{0,200}lane: "mac_landing"/.test(body);
     }],
     ["the packages are checked after the lid and before the heartbeat, and nothing is claimed until they are what the lockfile says", () => {
       const src = readFileSync(fileURLToPath(import.meta.url), "utf8");

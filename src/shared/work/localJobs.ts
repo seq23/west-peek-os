@@ -65,7 +65,14 @@ export interface PhaseSpec {
 }
 
 export type LocalJobLane = "github" | "mac";
-export const LOCAL_JOB_LANES: readonly LocalJobLane[] = ["github", "mac"];
+export const LOCAL_JOB_LANES = ["github", "mac"] as const satisfies readonly LocalJobLane[];
+/**
+ * What a claimer may ask for. `mac_landing` (1 Jan 2027) is the Mac asking, while a job already holds it, for a landing
+ * and nothing else: a publish a partner approved never waits out a two-hour session. An older Worker refuses the word,
+ * so it can never answer it with a second session.
+ */
+export const CLAIM_LANES = [...LOCAL_JOB_LANES, "mac_landing"] as const;
+export type ClaimLane = LocalJobLane | "mac_landing";
 /** How long a GitHub job waits before the Mac may take it: six missed 5-minute GitHub ticks. */
 export const GITHUB_FALLBACK_SECONDS = 30 * 60;
 /** How long a Mac job that GitHub may back up waits for the Mac (asleep, off or busy) before the runner takes it. */
@@ -139,7 +146,8 @@ export const LOCAL_JOB_KINDS: readonly LocalJobKindSpec[] = [
        * run was thrown away at the cap and his preview waited another round. The ceiling now covers build + review loop.
        */
       BUILD: { model: CLAUDE_SEAT_START, maxSeconds: BUILD_CEILING_SECONDS, purpose: "Build it in a worktree, prove it with the repo's validators and screenshots, open the PR.", runsOn: "mac" },
-      LAND: { model: CLAUDE_SEAT_START, maxSeconds: 40 * 60, purpose: "Land on green with ~/bin/land and prove it live with curl.", runsOn: "mac" },
+      // An hour (1 Jan 2027): the landing may first have to arrange a fresh review (15 minutes at most).
+      LAND: { model: CLAUDE_SEAT_START, maxSeconds: 60 * 60, purpose: "Land on green with ~/bin/land and prove it live with curl.", runsOn: "mac" },
     },
     queueMaxSeconds: LOCAL_JOB_QUEUE_SECONDS,
   },
@@ -174,12 +182,16 @@ export function jobLane(kind: string | null | undefined, phase: string | null | 
  * that long (never a phase pinned to the Mac). Mac: mac jobs, and a github job once it has waited its fallback.
  * A claimer that names no lane (an older one) gets no condition. Kinds and phases come from this file only.
  */
-export function laneCondition(lane: LocalJobLane | null, nowIso: string, macAway = false): string {
+export function laneCondition(lane: ClaimLane | null, nowIso: string, macAway = false): string {
   if (!lane) return "";
   const pairs = (l: LocalJobLane) =>
     LOCAL_JOB_KINDS.flatMap((k) => ["", ...Object.keys(k.phases)].filter((p) => jobLane(k.kind, p) === l).map((p) => `'${`${k.kind}:${p}`.replace(/'/g, "")}'`)).join(", ") || "''";
   // A job with no phase is "<kind>:" and follows its kind's lane.
   const job = "(json_extract(job_json, '$.card_kind') || ':' || COALESCE(json_extract(job_json, '$.phase'), ''))";
+  if (lane === "mac_landing") {
+    const landings = LOCAL_JOB_KINDS.filter((k) => jobLane(k.kind, "LAND") === "mac" && "LAND" in k.phases).map((k) => `'${k.kind}:LAND'`).join(", ") || "''";
+    return ` AND run_kind = 'LOCAL_JOB' AND ${job} IN (${landings})`;
+  }
   const ago = (seconds: number) => new Date(Date.parse(nowIso) - seconds * 1000).toISOString();
   const since = ago(GITHUB_FALLBACK_SECONDS);
   if (lane === "github") {

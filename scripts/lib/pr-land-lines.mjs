@@ -13,8 +13,8 @@
  *
  * WHAT IS REFUSED (NAMED STOPS, so a LAND never retries a stop no turn can clear):
  *   LAND_LINES_MISSING     a line land asked for is absent, keeps its template placeholder, or has no reason.
- *   LAND_NEEDS_REVIEWER    land wants a fresh reviewer's PASS (a review class, a first launch): the builder never
- *                          signs its own review, so the runner stops by name for a person instead of retrying.
+ *   LAND_NEEDS_REVIEWER    land wants a reviewer's PASS that pr-fresh-review.mjs cannot arrange (a first launch): the
+ *                          builder never signs its own review, so the runner stops by name for a person.
  *   PR_BODY_UNREAD / PR_BODY_NOT_WRITTEN   as in pr-self-review.mjs.
  * Structure only: whether a reason is honest is the reviewer's call, never a keyword's.
  */

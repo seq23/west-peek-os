@@ -30,6 +30,13 @@ Anything else stays on the **Mac**.
 On GitHub the Codex and agy rungs of a model ladder are skipped (not usable there), so the ladder
 falls to the next rung, as it already does on the Mac when a seat is away.
 
+## A landing never waits behind another job
+
+The Mac runs one job at a time, and a landing beside it (1 Jan 2027). While a build or a session runs, the claimer asks
+every 30 seconds with the lane `mac_landing`, which is given a queued LAND and nothing else (`withLandingLane` in
+`scripts/claimer/local-job-claimer.mjs`). On the ordinary claim a LAND goes first (`LANDING_FIRST`). One landing runs
+at a time; a second waits for the first.
+
 ## Fallback
 
 The Mac claims a github-lane kind only after it has waited 30 minutes (`GITHUB_FALLBACK_SECONDS`), so

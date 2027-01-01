@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { NOT_BUILT_HEADING, landLinesProblem, parseLandCheck, prBodyWithLandLines, sortCodes, writeLandLines } from "../scripts/lib/pr-land-lines.mjs";
+import { freshReview, freshReviewPrompt, onlyNeedsFreshReview, readFreshReview, standingFail } from "../scripts/lib/pr-fresh-review.mjs";
 import { landLinesFirst } from "../scripts/duties/web-property-change.mjs";
 
 /**
@@ -149,4 +150,136 @@ describe("LAND writes the lines first, and never lands on a stop no turn can cle
     expect(out.reason).toMatch(/could not read/);
     expect(turns).toBe(0);
   });
+});
+
+/**
+ * THE LANDING ARRANGES THE REVIEW IT WAITS FOR (1 Jan 2027). An approved publish stopped on REVIEW_REQUIRED and nothing
+ * on the landing path asked anyone to review it, so it sat until someone did it by hand.
+ */
+describe("a missing fresh review is arranged, and only an honest PASS lands", () => {
+  const HEAD = "3091c0a7".padEnd(40, "b");
+  const REQUIRED = REVIEWER_LEFT.replace("REVIEW_PASS_MISSING", "REVIEW_REQUIRED");
+  const wants = parseLandCheck(REQUIRED).codes;
+  const ruling = (o = {}) => JSON.stringify({ verdict: "PASS", engineering: "PASS", looked_at: "the full diff, the form handler and its two test files", findings: [], ...o });
+  const landing = (url: string | null = "https://github.com/seq23/sample-site/pull/41") => ({ job: { pr: { number: 41, url } }, names: { worktree: "/tmp" }, jobDir: mkdtempSync(path.join(tmpdir(), "landreview-")), packageDir: "/nope", attachments: [], ctx: {}, progress: () => {}, land: "/bin/land" });
+  /** A pull request: its commit, its comments, and a reviewer that answers `said`. */
+  const world = (said: string | null, o: { heads?: string[]; comments?: unknown[]; refuses?: boolean } = {}) => {
+    const heads = [...(o.heads ?? [])];
+    const posted: string[] = [];
+    let turns = 0;
+    const deps = {
+      view: async () => ({ head: heads.length > 1 ? heads.shift()! : (heads[0] ?? HEAD), comments: o.comments ?? [] }),
+      turn: async () => ((turns += 1), { text: said }),
+      postPass: async (line: string) => (o.refuses ? { ok: false, out: "REFUSED, nothing posted" } : (posted.push(line), { ok: true })),
+      postFail: async (body: string) => (posted.push(body), { ok: true }),
+    };
+    return { posted, turns: () => turns, review: () => freshReview({ number: 41, runId: "run_sample", reviewer: wants }, deps) };
+  };
+
+  it("REVIEW_REQUIRED is the only stop: a reviewer is started, its PASS is posted for that commit, and the landing goes on", async () => {
+    const w = world(ruling());
+    const checks = [{ code: 1, out: REQUIRED }, { code: 0, out: "" }];
+    const out = await landLinesFirst(landing(), { check: async () => checks.shift()!, turn: async () => null, write: () => ({ ok: true }), review: w.review });
+    expect(out.ok, out.reason).toBe(true);
+    expect(w.turns()).toBe(1);
+    expect(w.posted).toHaveLength(1);
+    // land's own form: who, what it looked at, the commit, and the engineering check on the same line.
+    expect(w.posted[0]).toMatch(/^Ship-ready: PASS — fresh reviewer of landing run run_sample looked at the full diff.+ at 3091c0a7bbbb; Engineering: PASS$/);
+  });
+
+  it("findings are posted as a fail and nothing lands", async () => {
+    const w = world(ruling({ verdict: "FAIL", findings: [{ finding: "The form drops the phone number; ask a@example.com", blocking: true }] }));
+    const out = await landLinesFirst(landing(), { check: async () => ({ code: 1, out: REQUIRED }), turn: async () => null, write: () => ({ ok: true }), review: w.review });
+    expect(out.ok).toBe(false);
+    expect(out.reason).toMatch(/LAND_REVIEW_FAILED.*drops the phone number/);
+    expect(w.posted).toHaveLength(1);
+    expect(w.posted[0]).toMatch(/^VERDICT: fail at 3091c0a7bbbb/);
+    expect(w.posted[0], "the pull request is public").not.toContain("@example.com");
+  });
+
+  it("a commit that failed is not reviewed again until it changes, so a retry never shops for a yes", async () => {
+    const fail = { authorAssociation: "OWNER", body: `VERDICT: fail at ${HEAD.slice(0, 12)}\n\n- Blocking: the form drops the phone number` };
+    const w = world(ruling(), { comments: [fail] });
+    expect((await w.review()).reason).toMatch(/LAND_REVIEW_FAILED/);
+    expect(w.turns()).toBe(0);
+    expect(standingFail([fail], "c".repeat(40)), "a new commit is a new question").toBeNull();
+    expect(standingFail([fail, { authorAssociation: "OWNER", body: "Ship-ready: PASS — someone looked at it" }], HEAD)).toBeNull();
+    expect(standingFail([{ ...fail, authorAssociation: "NONE" }], HEAD), "a passer-by rules on nothing").toBeNull();
+  });
+
+  it("no ruling, a branch that moved, or a line land would refuse: nothing passes, and it may be tried again", async () => {
+    for (const w of [world(null), world("PASS"), world(ruling({ looked_at: "" })), world(ruling(), { heads: [HEAD, "d".repeat(40)] }), world(ruling(), { refuses: true })]) {
+      const out = await w.review();
+      expect(out.ok).toBe(false);
+      expect(out.reason).toMatch(/LAND_REVIEW_NOT_DONE/);
+      expect(w.posted).toEqual([]);
+    }
+  });
+
+  it("a PASS that carries a blocking finding, or skipped the engineering list, is not a PASS", () => {
+    expect(readFreshReview(ruling({ findings: [{ finding: "Anyone can read the list", blocking: true }] }))?.pass).toBe(false);
+    expect(readFreshReview(ruling({ engineering: "FAIL", findings: [{ finding: "No test covers the new path", blocking: false }] }))?.pass).toBe(false);
+    expect(readFreshReview(ruling({ findings: [{ finding: "The label could be shorter", blocking: false }] }))?.pass).toBe(true);
+  });
+
+  it("a launch, a stop that is not a review, or a pull request with no address is never arranged", async () => {
+    const sorted = (out: string) => sortCodes(parseLandCheck(out).codes);
+    expect(onlyNeedsFreshReview(sorted(REQUIRED))).toBe(true);
+    expect(onlyNeedsFreshReview(sorted(REVIEWER_LEFT.replace("REVIEW_PASS_MISSING", "LAUNCH_PASS_MISSING")))).toBe(false);
+    expect(onlyNeedsFreshReview(sorted("  1. [STALE_PASS] PR #41's Launch-ready PASS names an older commit"))).toBe(false);
+    expect(onlyNeedsFreshReview(sorted(`${REQUIRED}\n  2. [CHECKS_RED] a check failed`))).toBe(false);
+    const none = await landLinesFirst(landing(null), { check: async () => ({ code: 1, out: REQUIRED }), turn: async () => null, write: () => ({ ok: true }) });
+    expect(none.reason).toMatch(/LAND_NEEDS_REVIEWER/);
+  });
+
+  it("the reviewer is told the commit, that it did not build it, and that the description is not proof", () => {
+    const said = freshReviewPrompt({ number: 41, url: "https://github.com/seq23/sample-site/pull/41", head: HEAD, why: "money", request: "a sample request", outPath: "/tmp/r.json", checklist: "/tmp/engineering.md", readPage: "/tmp/read-page.mjs" });
+    expect(said).toContain(`git diff origin/main...${HEAD}`);
+    expect(said).toMatch(/You did not build this change/);
+    expect(said).toMatch(/builder's claims, not proof/);
+  });
+});
+
+/** The same road with nothing injected: the runner's own gh, model and pass-line calls, each a stand-in program. */
+describe("the landing's review through the real programs' doors", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const HEAD = "3091c0a7".padEnd(40, "b");
+
+  async function land(verdict: object) {
+    const home = mkdtempSync(path.join(tmpdir(), "landreview-home-"));
+    const bin = path.join(home, "bin");
+    const jobDir = path.join(home, "job");
+    for (const d of [bin, jobDir]) mkdirSync(d, { recursive: true });
+    const tool = (name: string, body: string) => { writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`); chmodSync(path.join(bin, name), 0o755); };
+    const said = (name: string) => (existsSync(path.join(home, name)) ? readFileSync(path.join(home, name), "utf8") : "");
+    writeFileSync(path.join(home, "stop.txt"), REVIEWER_LEFT);
+    writeFileSync(path.join(home, "verdict.json"), JSON.stringify(verdict));
+    tool("land", `[ -f "${home}/passed" ] && exit 0\ncat "${home}/stop.txt"; exit 1`);
+    tool("gh", `if [ "$2" = view ]; then echo '{"headRefOid":"${HEAD}","comments":[]}'; else printf '%s\\n' "$@" > "${home}/commented"; fi`);
+    tool("pass-line", `printf '%s\\n' "$@" > "${home}/passed"`);
+    tool("claude", `cat > "${home}/prompt"\ncp "${home}/verdict.json" "${jobDir}/result-LAND-review-41.json"\necho '{}'`);
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("PATH", `${bin}:/usr/bin:/bin`);
+    vi.stubEnv("WP_CLAUDE_CODE_OAUTH_TOKEN", "fixture");
+    const out = await landLinesFirst({
+      job: { phase: "LAND", card_kind: "WEB_PROPERTY_CHANGE", model: "opus", request: "a sample request", pr: { number: 41, url: "https://github.com/seq23/sample-site/pull/41" } },
+      names: { worktree: home }, jobDir, packageDir: path.join(home, "none"), attachments: [], ctx: { land: { run_id: "run_sample" } }, progress: () => {}, land: path.join(bin, "land"),
+    });
+    return { out, prompt: said("prompt"), passed: said("passed"), commented: said("commented") };
+  }
+
+  it("a PASS goes to pass-line with the repo, the number and the line, and land --check is read again", async () => {
+    const r = await land({ verdict: "PASS", engineering: "PASS", looked_at: "the whole diff and its two test files", findings: [] });
+    expect(r.out.ok, r.out.reason).toBe(true);
+    expect(r.prompt).toContain(`THE COMMIT YOU RULE ON: ${HEAD}`);
+    expect(r.passed).toBe("seq23/sample-site\n41\nShip-ready: PASS — fresh reviewer of landing run run_sample looked at the whole diff and its two test files at 3091c0a7bbbb; Engineering: PASS\n");
+    expect(r.commented).toBe("");
+  }, 30_000);
+
+  it("findings go on the pull request as a fail, and pass-line is never called", async () => {
+    const r = await land({ verdict: "FAIL", engineering: "PASS", looked_at: "the whole diff", findings: [{ finding: "The form drops the phone number", blocking: true }] });
+    expect(r.out.reason).toMatch(/LAND_REVIEW_FAILED/);
+    expect(r.commented).toMatch(/VERDICT: fail at 3091c0a7bbbb[\s\S]*drops the phone number/);
+    expect(r.passed).toBe("");
+  }, 30_000);
 });
