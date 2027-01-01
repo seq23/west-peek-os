@@ -77,6 +77,7 @@ import { routeFor, runInOrder } from "../lib/model-roles.mjs";
 import { runAgyWorker } from "../chiefs/agy-lane.mjs";
 import { HELPER_DENY } from "../chiefs/helper.mjs";
 import { withSelfReviewFixed, writeSelfReview } from "../lib/pr-self-review.mjs";
+import { REVIEW_MS, freshReview, freshReviewPrompt, onlyNeedsFreshReview, reviewClaudeArgs } from "../lib/pr-fresh-review.mjs";
 import { landLinesNote, parseLandCheck, reviewNeededLine, sortCodes, writeLandLines } from "../lib/pr-land-lines.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -779,8 +780,10 @@ export async function runModel(opts, deps = {}) {
     // Her backup switch, stamped on the job by the Worker at the claim (10 Dec 2026); absent → off.
     backupOn: opts.job?.backup_lanes_on === true,
   });
-  const note = opts.jobDir ? path.join(opts.jobDir, `codex-did-${opts.phase ?? "turn"}.txt`) : null;
+  const note = opts.jobDir && !opts.claudeOnly ? path.join(opts.jobDir, `codex-did-${opts.phase ?? "turn"}.txt`) : null;
   const checking = Boolean(note && existsSync(note));
+  // A turn that must be held to its own tool list (the landing's review): Claude only, and no other lane takes the list.
+  if (opts.claudeOnly) route = { ...route, order: ["claude"], held: false, why: `${route.why}. This turn runs on Claude only, held to its own tool list` };
   if (checking) {
     route = { ...route, order: ["claude"], held: false, why: `${route.why}. Codex did this turn earlier, so Claude checks it now` };
     opts = { ...opts, prompt: `${opts.prompt}${CLAUDE_CHECK_NOTE}` };
@@ -1312,9 +1315,9 @@ function finishIfCodex(claude, { phase, resultPath, worktree, branch, jobDir, pr
 }
 
 /** Run `claude -p` in the worktree with the prompt, killable by the job's signal. */
-function spawnClaude({ prompt, model, cwd, addDirs, signal, onLine }) {
+function spawnClaude({ prompt, model, cwd, addDirs, signal, onLine, claudeArgs }) {
   return new Promise((resolve) => {
-    const args = [
+    const args = claudeArgs?.(model) ?? [
       "-p",
       "--model", model,
       "--permission-mode", "acceptEdits",
@@ -2001,8 +2004,10 @@ async function reviewNeededOn({ number, cwd, signal, progress }) {
  * BEFORE ~/bin/land: ASK land WHAT THE PR LACKS, AND HAVE THE BUILDER WRITE IT (28 Nov 2026, wc_59ef2d40).
  * `land --check` is read-only (exit 0 nothing to fix | 1 the list | 75 GitHub unread). Lines the builder can write
  * get ONE short model turn (scripts/lib/pr-land-lines.mjs), are written into the body, and land --check is read
- * again. A stop only a fresh reviewer clears is named (LAND_NEEDS_REVIEWER), so the sweep never retries it unchanged.
- * `deps` lets the self-test drive land and the model. Returns `{ ok: true, line }` or `{ ok: false, reason }`.
+ * again. When a fresh review is all that is missing, one is made (scripts/lib/pr-fresh-review.mjs, 1 Jan 2027) and land
+ * --check is read once more. A reviewer's stop it cannot arrange is named (LAND_NEEDS_REVIEWER), so the sweep never
+ * retries it unchanged. `deps` lets the self-test drive land and the model. Returns `{ ok: true, line }` or
+ * `{ ok: false, reason, waits_seconds? }`.
  */
 export async function landLinesFirst({ job, names, jobDir, packageDir, attachments, ctx, progress, land }, deps = {}) {
   const check = deps.check ?? (() => readLandCheck({ land, number: job.pr.number, cwd: names.worktree, signal: ctx.signal }));
@@ -2027,6 +2032,20 @@ export async function landLinesFirst({ job, names, jobDir, packageDir, attachmen
     if (sorted.reviewer.length) return `NAMED STOP [LAND_NEEDS_REVIEWER] PR #${job.pr.number} is in a review class and waits on a fresh reviewer's PASS (${sorted.reviewer.map((c) => c.code).join(", ")}), which the builder never signs: ${sorted.reviewer[0].why.slice(0, 400)}`;
     return null;
   };
+  const review = deps.review ?? ((reviewer) => reviewForLanding({ job, names, jobDir, packageDir, ctx, progress, reviewer }));
+  /** Nothing is left for the builder to write: arrange the review if that is all that is missing, else stop by name. */
+  const settle = async (sorted, out) => {
+    const stop = (s, o) => ({ ok: false, reason: stopFor(s, o) ?? `land --check: ${tail(o)}` });
+    // With no address for the PR there is nowhere to read its commit or post a ruling.
+    if (!job.pr.url && !deps.review) return stop(sorted, out);
+    if (!onlyNeedsFreshReview(sorted)) return stop(sorted, out);
+    progress(`a fresh review of #${job.pr.number}, the one thing land still wants`);
+    const ruled = await review(sorted.reviewer);
+    if (!ruled.ok) return ruled;
+    progress(ruled.line);
+    const last = await check();
+    return last.code === 0 ? { ok: true, line: ruled.line } : stop(sortCodes(parseLandCheck(last.out).codes), last.out);
+  };
 
   progress(`land --check #${job.pr.number}`);
   const first = await check();
@@ -2035,7 +2054,7 @@ export async function landLinesFirst({ job, names, jobDir, packageDir, attachmen
   const { codes } = parseLandCheck(first.out);
   if (!codes.length) return { ok: false, reason: `land --check stopped without a list: ${tail(first.out)}` };
   const sorted = sortCodes(codes);
-  if (!sorted.builder.length) return { ok: false, reason: stopFor(sorted, first.out) ?? `land --check: ${tail(first.out)}` };
+  if (!sorted.builder.length) return settle(sorted, first.out);
 
   const linesPath = path.join(jobDir, "result-LAND-lines.json");
   rmSync(linesPath, { force: true });
@@ -2052,7 +2071,53 @@ export async function landLinesFirst({ job, names, jobDir, packageDir, attachmen
   if (again.code === 0) return { ok: true, line: wrote.line };
   const left = sortCodes(parseLandCheck(again.out).codes);
   if (left.builder.length) return { ok: false, reason: `NAMED STOP [LAND_LINES_REFUSED] land --check still refuses after the lines were written (${left.builder.map((c) => c.code).join(", ")}): ${left.builder[0].why.slice(0, 500)}` };
-  return { ok: false, reason: stopFor(left, again.out) ?? `land --check: ${tail(again.out)}` };
+  return settle(left, again.out);
+}
+
+/** The landing's fresh review, wired to GitHub and the model: its own turn, on the review row, told nothing by the builder. */
+async function reviewForLanding({ job, names, jobDir, packageDir, ctx, progress, reviewer }) {
+  const { number, url } = job.pr;
+  const opts = { cwd: names.worktree, env: process.env, timeout: 2 * 60_000, maxBuffer: 32 * 1024 * 1024, signal: ctx.signal };
+  const tried = async (cmd, args) => {
+    try {
+      const { stdout, stderr } = await sh(cmd, args, opts);
+      return { ok: true, out: `${stdout}\n${stderr}` };
+    } catch (err) {
+      return { ok: false, out: `${err?.stdout ?? ""}\n${err?.stderr ?? ""}\n${err instanceof Error ? err.message.slice(0, 300) : ""}` };
+    }
+  };
+  const signal = AbortSignal.any([...(ctx.signal ? [ctx.signal] : []), AbortSignal.timeout(REVIEW_MS)]);
+  return freshReview({ number, runId: ctx.land?.run_id ?? path.basename(jobDir), reviewer, privateJob: job.private_model_only === true }, {
+    view: async () => {
+      try {
+        const j = JSON.parse((await sh("gh", ["pr", "view", url, "--json", "headRefOid,comments,commits"], opts)).stdout);
+        const head = String(j.headRefOid ?? "");
+        return { head, headAt: (j.commits ?? []).find((c) => c?.oid === head)?.committedDate ?? null, comments: j.comments };
+      } catch {
+        return null;
+      }
+    },
+    turn: async (head, why) => {
+      const outPath = path.join(jobDir, `result-LAND-review-${number}.json`);
+      const diffPath = path.join(jobDir, `diff-LAND-review-${number}.patch`);
+      for (const f of [outPath, diffPath]) rmSync(f, { force: true });
+      // The turn fetches and writes nothing: the script reads the exact commit's diff for it.
+      const fetched = await tried("git", ["fetch", "--quiet", "origin"]);
+      const diffed = fetched.ok ? await tried("git", ["diff", "--no-color", "--no-ext-diff", `--output=${diffPath}`, `origin/main...${head}`]) : fetched;
+      if (!diffed.ok) return { text: null, spent: { reason: `the diff of that commit could not be read: ${diffed.out.trim().slice(-300)}` } };
+      const skills = path.join(REPO_ROOT, ".claude", "skills", "ship-ready");
+      const prompt = freshReviewPrompt({ number, url, head, why, request: job.request ?? job.ask, plan: job.plan?.text, outPath, diffPath, checklist: path.join(skills, "engineering.md"), readPage: READ_PAGE });
+      writeFileSync(path.join(jobDir, `prompt-LAND-review-${number}.md`), prompt);
+      const addDirs = [jobDir, packageDir, skills].filter(existsSync);
+      const claudeArgs = (model) => reviewClaudeArgs({ model, outPath, readPage: READ_PAGE, addDirs, denied: MODEL_DENIED_TOOLS });
+      const r = await runReview({ job, prompt, model: job.model, cwd: names.worktree, addDirs, jobDir, materialDirs: [jobDir, packageDir], signal, onLine: progress, claudeOnly: true, claudeArgs });
+      writeFileSync(path.join(jobDir, `claude-LAND-review-${number}.out`), `${r.out}\n--- stderr ---\n${r.err}`);
+      const text = r.code === 0 && !signal.aborted && existsSync(outPath) ? readFileSync(outPath, "utf8") : null;
+      return { text, spent: spentReport("LAND", r, text) };
+    },
+    postPass: (line) => tried(path.join(homedir(), "bin", "pass-line"), [String(url).replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/.*$/, "$1"), String(number), line]),
+    postFail: (body) => tried("gh", ["pr", "comment", url, "--body", body]),
+  });
 }
 
 /** One PR as GitHub shows it now: `{ state, sha }`, or null when it could not be read. */
@@ -2278,7 +2343,7 @@ async function runPhase(job, ctx) {
     // 28 Nov 2026 (wc_59ef2d40): THE LINES land READS ARE WRITTEN BEFORE IT RUNS, never discovered by its stop.
     // A merged PR has nothing left for `land --check` to guard, and its stop must not block the live read.
     const lined = seen?.state === "MERGED" ? { ok: true } : await landLinesFirst({ job, names, jobDir, packageDir, attachments, ctx, progress, land });
-    if (!lined.ok) return { phase, status: "failed", reason: lined.reason };
+    if (!lined.ok) return { phase, status: "failed", reason: lined.reason, ...(lined.waits_seconds ? { waits_seconds: lined.waits_seconds } : {}) };
     progress(`landing #${job.pr.number}`);
     const landedPr = await landOne({ land, pr: job.pr, cwd: names.worktree, jobDir, ctx, job });
     if (!landedPr.ok) return { phase, status: "failed", reason: landedPr.reason, ...(landedPr.waits_seconds ? { waits_seconds: landedPr.waits_seconds } : {}) };
@@ -3279,6 +3344,13 @@ async function runSeveral(job, ctx) {
   }
   const live = liveLandGate(states);
   if (!live.ok) return { phase, status: "failed", reason: `LAND refused: ${live.why}` };
+  // EVERY REPO'S LINES AND REVIEW COME BEFORE ANY REPO LANDS (1 Jan 2027), as on one repo: one that `land` would refuse
+  // holds them all, instead of stopping after the first has gone live.
+  for (const p of parts) {
+    if (states.find((s) => s.repo === p.repo)?.merged) continue;
+    const lined = await landLinesFirst({ job: partJobFor(job, p, parts), names: p.names, jobDir, packageDir, attachments: assets.attachments, ctx, progress, land });
+    if (!lined.ok) return { phase, status: "failed", reason: `${p.repo}: ${lined.reason}`, ...(lined.waits_seconds ? { waits_seconds: lined.waits_seconds } : {}) };
+  }
   const landed = [];
   const outputs = [];
   for (const p of parts) {

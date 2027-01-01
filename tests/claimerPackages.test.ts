@@ -266,12 +266,32 @@ export function run() { writeFileSync(${merged}, ""); return { phase: "LAND", st
     expect(reports, out).toContainEqual({ device_id: "fixture-claimer", run_id: "fixture-session", output_text: JSON.stringify({ phase: "SESSION", status: "ok" }) });
   }, 30_000);
 
-  it("a job that is not a session still has the Mac to itself", async () => {
+  // A publish a partner approved does not wait out a whole build either (1 Jan 2027).
+  it("a build does not hold back a queued LAND", async () => {
+    const dir = path.join(co, "scripts/duties");
+    const landed = JSON.stringify(path.join(co, "pr-8-landed"));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "web-property-change.mjs"), `import { existsSync, writeFileSync } from "node:fs";
+export async function run(job, ctx) {
+  if (job.phase === "LAND") { writeFileSync(${landed}, ""); return { phase: "LAND", status: "ok" }; }
+  while (!existsSync(${landed}) && !ctx.signal.aborted) await new Promise((r) => setTimeout(r, 50));
+  return { phase: "BUILD", status: existsSync(${landed}) ? "ok" : "failed" };
+}`);
+    landing = { id: "fixture-land-2", run_kind: "LOCAL_JOB", purpose: "Fixture", job: { card_kind: "WEB_PROPERTY_CHANGE", phase: "LAND", model: "opus", max_seconds: 10 } };
+    const { out } = await cycle("mkdir -p node_modules && echo {} > node_modules/.package-lock.json", {
+      id: "fixture-build", run_kind: "LOCAL_JOB", purpose: "Fixture", job: { card_kind: "WEB_PROPERTY_CHANGE", phase: "BUILD", model: "opus", max_seconds: 8 },
+    });
+    const reports = hits.filter((h) => h.url.endsWith("/report")).map((h) => h.body);
+    expect(reports, out).toContainEqual({ device_id: "fixture-claimer", run_id: "fixture-land-2", output_text: JSON.stringify({ phase: "LAND", status: "ok" }) });
+    expect(reports, out).toContainEqual({ device_id: "fixture-claimer", run_id: "fixture-build", output_text: JSON.stringify({ phase: "BUILD", status: "ok" }) });
+  }, 30_000);
+
+  it("a landing never takes a second landing beside it", async () => {
     const dir = path.join(co, "scripts/duties");
     mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, "web-property-change.mjs"), 'export function run() { return { phase: "BUILD", status: "ok" }; }');
+    writeFileSync(path.join(dir, "web-property-change.mjs"), 'export function run() { return { phase: "LAND", status: "ok" }; }');
     const { out } = await cycle("mkdir -p node_modules && echo {} > node_modules/.package-lock.json", {
-      id: "fixture-build", run_kind: "LOCAL_JOB", purpose: "Fixture", job: { card_kind: "WEB_PROPERTY_CHANGE", phase: "BUILD", model: "opus", max_seconds: 10 },
+      id: "fixture-first-land", run_kind: "LOCAL_JOB", purpose: "Fixture", job: { card_kind: "WEB_PROPERTY_CHANGE", phase: "LAND", model: "opus", max_seconds: 10 },
     });
     expect(hits.filter((h) => h.url.endsWith("/claim")).map((h) => h.body.lane), out).toEqual(["mac"]);
   }, 30_000);
