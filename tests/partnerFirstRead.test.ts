@@ -676,36 +676,89 @@ describe("what the firm already knows is never asked", () => {
   });
 });
 
-/* #974 review, 1 Jan 2027: an instruction the model read correctly vanished, listed neither as an ask nor as a note. */
-describe("every line under his numbered list ends up as an ask or a note", () => {
+/*
+ * #974, 1 Jan 2027: three rounds of code that split his sentences each lost words in a new way. So every builder gets
+ * his email word for word beside the asks, and the reader's asks are used as it gave them. Every row below is one a
+ * review found lost.
+ */
+describe("his words reach the builder whole, and no ask is cut down by code", () => {
   const LIST = ["1. Rename the first button.", "2. Move the calendar up."];
-  const read = (under: string[], asks: string[]) =>
-    understand(env, { subject: "d", written: [...LIST, "", ...under].join("\n"), read: [readerSaying("CLAUDE", firstRead({ asks }))], employeeId: null, firmScope: "west-peek" });
-  const listed = (out: Awaited<ReturnType<typeof read>>) => [...out.asks, ...out.noted, ...out.brief.holds, ...out.brief.questions].join(" ");
+  let n = 0;
+  // `listed` only where the reader's ask stands under his heading, which is put in front of it (27 Dec 2026).
+  const ROWS: Array<{ name: string; under: string[]; asks: string[]; listed?: string[] }> = [
+    { name: "two bullets, one quoted", under: ["- Make the logo bigger and bolder", "- Swap the hero photo for the new one"], asks: ["Make the logo bigger and bolder"] },
+    { name: "two asks in one sentence", under: ["Please make the logo bigger on every page and take down the old schedule page."], asks: ["make the logo bigger on every page", "take down the old schedule page"] },
+    { name: "a condition before the quote", under: ["If the sponsor signs off, add their logo to the top banner."], asks: ["If the sponsor signs off, add their logo to the top banner"] },
+    { name: "a limit after the quote", under: ["Swap the hero photo for the new one but only on the Memphis page."], asks: ["Swap the hero photo for the new one but only on the Memphis page"] },
+    { name: "a long lead-in", under: ["I would really like you to make the logo bigger."], asks: ["make the logo bigger"] },
+    { name: "a second lead-in", under: ["We also need to swap the hero photo for the new one."], asks: ["swap the hero photo for the new one"] },
+    { name: "a two-word sentence", under: ["Add captions."], asks: ["Add captions."] },
+    { name: "a polite word inside the ask", under: ["Please add a thank you note to the sponsor page."], asks: ["add a thank you note to the sponsor page"] },
+    { name: "a line ending in a comma", under: ["Make the logo bigger on every page,"], asks: ["Make the logo bigger on every page,"] },
+    { name: "a line ending in a dash", under: ["Swap the hero photo -"], asks: ["Swap the hero photo -"] },
+    { name: "a lead line the reader put into each ask", under: ["Take these off the Memphis page:", "- the old flyer", "- the sponsor strip"], asks: ["take the old flyer off the Memphis page", "take the sponsor strip off the Memphis page"] },
+    { name: "a lead line over bare bullet quotes", under: ["Take these off the Memphis page:", "- the old flyer", "- the sponsor strip"], asks: ["the old flyer", "the sponsor strip"] },
+    { name: "a lead line with a bullet skipped", under: ["Only on the Memphis page, please change these:", "- the header color", "- the footer link"], asks: ["the header color"] },
+    { name: "a bullet skipped under Remove", under: ["Remove:", "- Old flyer", "- Sponsor strip"], asks: ["Old flyer"], listed: ["Remove: Old flyer"] },
+  ];
 
-  it("two bullets where the reader quoted one: the other bullet is noted", async () => {
-    const out = await read(["- Make the logo bigger and bolder", "- Swap the hero photo for the new one"], ["Make the logo bigger and bolder"]);
-    expect(out.asks).toContain("Make the logo bigger and bolder");
-    expect(out.noted).toEqual(["Swap the hero photo for the new one"]);
+  async function readEmail(under: string[], asks: string[]) {
+    const written = [...LIST, "", ...under].join("\n");
+    // Each row opens a card of its own: age the earlier ones, so the 20-an-hour loop stop stays out of the way.
+    await env.WP_OS_DB.prepare("UPDATE work_card SET created_at = '2026-01-01T00:00:00.000Z' WHERE owner_id = 'aie_porter'").run();
+    const { cardId, inm } = await partnerEmail(`whole-${++n}`, 0, written);
+    await sendUnderstoodReplies(env, new Date(), [readerSaying("CLAUDE", firstRead({ asks }))]);
+    const brief = JSON.parse((await understoodRow(inm))!.brief_json!) as { questions: string[] };
+    const stored = (await env.WP_OS_DB.prepare("SELECT words FROM partner_ask WHERE work_card_id = ?1 ORDER BY seq").bind(cardId).all<{ words: string }>()).results.map((r) => r.words);
+    return { brief, asks: stored, block: await practicesForCard(env, cardId), written };
+  }
+
+  it.each(ROWS)("$name", async ({ under, asks, listed }) => {
+    const { asks: stored, block, written } = await readEmail(under, asks);
+    expect(block, "the builder reads every line he wrote").toContain(written);
+    expect(block).toContain("His email, word for word");
+    expect(stored).toEqual([...LIST.map((l) => l.replace(/^\d\. /, "")), ...(listed ?? asks)]);
   });
 
-  it.each([
-    ["two asks in one sentence", "Please make the logo bigger on every page and take down the old schedule page.", ["make the logo bigger on every page", "take down the old schedule page"]],
-    ["a condition before the quote", "If the sponsor signs off, add their logo to the top banner.", ["add their logo to the top banner"]],
-    ["a limit after the quote", "Swap the hero photo for the new one but only on the Memphis page.", ["Swap the hero photo for the new one"]],
-    ["a long lead-in", "I would really like you to make the logo bigger.", ["make the logo bigger"]],
-    ["a short sentence", "Add captions.", ["Add captions."]],
-  ])("%s: his whole sentence is the ask, once", async (_name, line, quotes) => {
-    const out = await read([line], quotes);
-    expect(out.asks.slice(2)).toEqual([line]);
-    expect(out.noted).toEqual([]);
+  it("the reader is told that a line above a list applies to every item under it", async () => {
+    const prompts: string[] = [];
+    const { inm } = await partnerEmail(`whole-${++n}`, 0, "Take these off the Memphis page:\n- the old flyer");
+    await sendUnderstoodReplies(env, new Date(), [{ name: "CLAUDE", read: async (_e, i) => { prompts.push(i.prompt); return { ok: true, text: firstRead({ asks: ["take the old flyer off the Memphis page"] }), detail: "ok", reader: "CLAUDE" }; } }]);
+    expect(await understoodRow(inm)).toBeTruthy();
+    expect(prompts.join("\n")).toContain("A line above a list applies to every item in it");
+  });
+
+  it("an ask with words that are not his is asked about, never built as written", async () => {
+    const { brief, asks, block } = await readEmail(["Take the old flyer down."], ["Take the old flyer down.", "delete the whole archive"]);
+    expect(asks).not.toContain("delete the whole archive");
+    expect(brief.questions.join(" ")).toContain('not in your words: "delete the whole archive"');
+    expect(block).toContain("delete the whole archive");
+  });
+
+  it("a \"not\" the reader added is not his, so that ask is asked about", async () => {
+    const { brief, asks } = await readEmail(["Take the old flyer down."], ["do not take the old flyer down"]);
+    expect(asks).not.toContain("do not take the old flyer down");
+    expect(brief.questions.join(" ")).toContain("do not take the old flyer down");
   });
 
   it("a lead line over bullets is not listed again as a note, and a short or one-word bullet the reader skipped is noted", async () => {
-    const out = await read(["A couple more from today:", "- Make the logo bigger and bolder", "- Add captions", "- Favicon"], ["Make the logo bigger and bolder"]);
+    const out = await understand(env, { subject: "d", written: [...LIST, "", "A couple more from today:", "- Make the logo bigger and bolder", "- Add captions", "- Favicon"].join("\n"), read: [readerSaying("CLAUDE", firstRead({ asks: ["Make the logo bigger and bolder"] }))], employeeId: null, firmScope: "west-peek" });
     expect(out.asks.slice(2)).toEqual(["A couple more from today: Make the logo bigger and bolder"]);
     expect(out.noted).toEqual(["Add captions", "Favicon"]);
-    for (const word of "Make the logo bigger and bolder Add captions Favicon".split(" ")) expect(listed(out)).toContain(word);
+  });
+
+  it.each([
+    ["praise beside an instruction", "The new page looks great but take the map off it.", null],
+    ["praise beside an instruction, read but skipped", "The new page looks great but take the map off it.", []],
+    ["a thank-you page to build", "- Add a thank you page after signup", null],
+  ] as const)("%s is noted, never dropped as praise", async (_name, line, asks) => {
+    const out = await understand(env, { subject: "d", written: [...LIST, "", line].join("\n"), read: asks ? [readerSaying("CLAUDE", firstRead({ asks: ["Rename the first button."] }))] : allOut, employeeId: null, firmScope: "west-peek" });
+    expect(out.noted.join(" ")).toContain(line.replace(/^- /, ""));
+  });
+
+  it("plain praise and a greeting are still not asks or notes", async () => {
+    const out = await understand(env, { subject: "d", written: ["Hi Wren,", "", ...LIST, "", "The new page looks great.", "", "Thanks so much for this!"].join("\n"), read: allOut, employeeId: null, firmScope: "west-peek" });
+    expect(out.noted).toEqual([]);
   });
 
   it("with no numbered list, a short sentence the reader read as an ask is kept", async () => {
