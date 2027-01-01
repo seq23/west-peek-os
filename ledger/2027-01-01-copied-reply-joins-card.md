@@ -14,7 +14,8 @@ Patch or rebuild: rebuild of the who-may-act rule. Three patches each named one 
 ## Behaviour that changes
 - An email that only copies os@ (a new ask, a brand or packet reply, even with a chief also copied) opens no job and decides nothing.
 - A new ask that only copies a chief, os@ nowhere on it, still goes to that chief; it reaches no reply or approval reader.
-- Mail addressed to os@ or a chief is unchanged. The preview's recipient replying to all still approves.
+- Mail addressed to the system is unchanged: os@joinwestpeek.com, os@westpeek.ventures, a chief or any employee address.
+  The preview's recipient replying to all still approves.
 
 ## The note itself
 - The note keeps the reply through the one stated cap (`keptWords`); voice notes are transcribed, and anything that cannot be heard or kept is named.

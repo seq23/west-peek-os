@@ -334,10 +334,12 @@ describe("a copied email lands nothing unless its sender was sent the preview", 
     expect(await landed()).toEqual(NOTHING);
   });
 
-  it("written to os@ itself, a reply still answers as before", async () => {
-    await mail(SCOOTER, OS, "", "approved", { "in-reply-to": TOKEN, references: TOKEN });
-    expect((await landed()).card).toEqual({ id: CARD, state: "OPEN", block_answer: "approved" });
-  });
+  for (const to of [OS, "os@westpeek.ventures", "porter@joinwestpeek.com"]) {
+    it(`written to ${to} itself, a reply still answers as before`, async () => {
+      await mail(SCOOTER, to, "", "approved", { "in-reply-to": TOKEN, references: TOKEN });
+      expect((await landed()).card).toEqual({ id: CARD, state: "OPEN", block_answer: "approved" });
+    });
+  }
 
   it("a packet code sent with only a chief copied decides nothing, and the same words written to os@ do", async () => {
     await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO firm_user (id, email, full_name, status) VALUES ('fu_sequoia_taylor', ?1, 'Sequoia Taylor', 'ACTIVE')").bind(SEQUOIA).run();

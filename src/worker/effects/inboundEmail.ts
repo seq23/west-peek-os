@@ -20,7 +20,7 @@ import { threadTokensIn } from "../../shared/email/thread";
 import { driveShareNotice } from "../../shared/intake/driveShare";
 import { handleDriveShare, joinSharesNamedIn } from "../services/driveShares";
 import { openPortfolioUpdateCard } from "../services/portfolioReporting";
-import { EMAIL_TRIGGERS, INTAKE_MAILBOX, NO_TRIGGER_ROUTE, ROUTING_EMPLOYEE, seatId, strippedSubject, triggersIn, type EmailTrigger } from "../../shared/intake/emailTriggers";
+import { EMAIL_TRIGGERS, INTAKE_MAILBOX, isSystemAddress, NO_TRIGGER_ROUTE, ROUTING_EMPLOYEE, seatId, strippedSubject, triggersIn, type EmailTrigger } from "../../shared/intake/emailTriggers";
 import { applyReplyDecision } from "../services/packetReplyDecision";
 import { partnersOwnWords, writtenAndQuoted } from "../../shared/intake/replyBody";
 import { oneReadOf, type OneRead } from "../services/replyIntent";
@@ -1309,7 +1309,7 @@ async function handleInboundEmailOnce(
   // A PARTNER'S REPLY TO SOMEBODY ELSE, WITH US ONLY COPIED, JOINS ITS THREAD'S CARD: no second card. Written to us, or
   // tagging or copying a chief, it is an instruction and goes on down the normal path.
   const joinCopied = async (): Promise<boolean> => {
-    if (!mail || asked.length > 0 || addressesIn(message.headers.get("to")).some((a) => isChiefAddress(a) || a === INTAKE_MAILBOX.toLowerCase())) return false;
+    if (!mail || asked.length > 0 || addressesIn(message.headers.get("to")).some(isSystemAddress)) return false;
     const card = await joinCopiedReply(env, { fromHeader: message.headers.get("from"), subject, inReplyTo, references, messageId: inboundMessageKey(message.headers), raw: kept.text ?? "", mail, emlKey: kept.key }, authority.partnerAddress!);
     if (!card) return false;
     // MARKED AS COPIED BEFORE IT IS LINKED: the sweep reads only linked mail, and reads this one as a note, never as his reply.
@@ -1339,11 +1339,10 @@ async function handleInboundEmailOnce(
    */
   const toList = addressesIn(message.headers.get("to"));
   const ccList = addressesIn(message.headers.get("cc"));
-  const intake = INTAKE_MAILBOX.toLowerCase();
-  const toUs = toList.some((a) => a === intake || isChiefAddress(a));
+  const toUs = toList.some(isSystemAddress);
   const chiefCc = ccList.some(isChiefAddress) || isChiefAddress(message.to);
   // os@ on the Cc line, or blind-copied: addressed to someone else and no chief to account for its arrival.
-  const osCopied = !toUs && (ccList.includes(intake) || (!options.fromFirmMailbox && toList.length > 0 && !chiefCc));
+  const osCopied = !toUs && (ccList.some((a) => isSystemAddress(a) && !isChiefAddress(a)) || (!options.fromFirmMailbox && toList.length > 0 && !chiefCc));
   // A copy that may still go on (a new ask for a copied chief) never reaches a reply or approval reader.
   let copiedOnly = false;
   if (authority.isAssignment && authority.partnerAddress && (osCopied || (!toUs && chiefCc))) {
