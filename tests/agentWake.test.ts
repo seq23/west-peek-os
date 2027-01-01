@@ -113,6 +113,18 @@ describe("the two-minute handoff", () => {
     expect(await count("SELECT COUNT(*) AS n FROM subscription_seat_run WHERE status = 'CLAIMED'")).toBe(1);
   });
 
+  it("lets a GitHub runner claim an urgent run at two minutes with the Mac still up", async () => {
+    await queued(await card());
+    await macSeenAt(110);
+    expect(await claim("github", 121)).not.toBeNull();
+  });
+
+  it("counts a 200 from GitHub as a start too", async () => {
+    const id = await queued(await card());
+    github.mockImplementation(async () => new Response("{}", { status: 200 }));
+    expect(await ring(id, 121)).toBe("rung");
+  });
+
   it("sends a start GitHub accepted and never ran once more each ten minutes", async () => {
     const id = await queued(await card());
     expect(await ring(id, 121)).toBe("rung");
@@ -210,14 +222,14 @@ describe("the four-hour look", () => {
   });
 
   it("waits an hour after a look that did not finish, and stops at six a day", async () => {
-    await sweepAgentWake(env, at(0));
+    await sweepAgentWake(env, at(3000)); // late in the clock hour, so the next tick below is a new one
     await closeLooks();
-    expect((await sweepAgentWake(env, at(3500))).looks).toEqual([]);
+    expect((await sweepAgentWake(env, at(3700))).looks).toEqual([]);
     for (let i = 1; i < 6; i++) {
-      expect((await sweepAgentWake(env, at(i * 3700))).looks).toEqual(["Wren"]);
+      expect((await sweepAgentWake(env, at(3000 + i * 3700))).looks).toEqual(["Wren"]);
       await closeLooks();
     }
-    expect((await sweepAgentWake(env, at(6 * 3700))).looks).toEqual([]);
+    expect((await sweepAgentWake(env, at(3000 + 6 * 3700))).looks).toEqual([]);
     expect(await looksFiled()).toBe(6);
   });
 
@@ -248,7 +260,7 @@ describe("the four-hour look", () => {
     const before = await told();
     const { out, card: done, runs } = await lookRun({ phase: "SESSION", status: "ok", asks: [{ words: "Look", status: "DONE", why: "nothing waits" }], reply: "Nothing needs me.\nMore." });
     expect(out).toMatchObject({ finished: true, blocked: false });
-    expect(done).toMatchObject({ state: "DONE", next_action: "Nothing needs me." });
+    expect(done).toMatchObject({ state: "DONE", next_action: "Nothing needs me.", requested_by_email: null });
     expect(runs).toBe(1);
     expect(await told()).toBe(before);
   });
@@ -263,10 +275,23 @@ describe("the four-hour look", () => {
     expect(await told()).toBe(before);
   });
 
-  it("is claimed after a partner's ask that was queued later", async () => {
+  it("is closed, not blocked, when it cannot run at all", async () => {
+    await sweepAgentWake(env, new Date());
+    const filed = await lookCard();
+    await runPartnerSessionCard(env, filed as never);
+    await run("DELETE FROM subscription_seat_run WHERE work_card_id = ?1", filed.id);
+    await run("UPDATE partner_session SET requested_by = 'nobody@example.com', current_run_id = NULL WHERE work_card_id = ?1", filed.id);
+    const before = await told();
+    const out = await runPartnerSessionCard(env, (await lookCard()) as never);
+    expect(out).toMatchObject({ finished: true, blocked: false });
+    expect((await lookCard()).state).toBe("CANCELLED");
+    expect(await told()).toBe(before);
+  });
+
+  it("is claimed after other work that was queued later", async () => {
     await sweepAgentWake(env, new Date());
     await runPartnerSessionCard(env, (await lookCard()) as never);
-    const ask = await queued(await card());
+    const ask = await queued(await card({ asked: null }));
     await run("UPDATE subscription_seat_run SET created_at = ?2 WHERE id = ?1", ask, new Date(Date.now() + 60_000).toISOString());
     const got = await claimRun(env, MAC, ["claude_code"], new Date(Date.now() + 120_000), ["LOCAL_JOB"], false, "mac");
     expect(got!.id).toBe(ask);
