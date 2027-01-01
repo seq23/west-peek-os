@@ -545,7 +545,6 @@ export const QUESTIONS_PLAIN = "Your questions: ";
 const BEFORE_BUILDING = /^(?:before (?:building|you build|you start|starting|we build|going)|let'?s (?:clarify|confirm))/i;
 /** A paragraph that asks to clarify or answer something before the work goes on. */
 const CLARIFY_FIRST = /\?|^(?:before (?:building|you build|you start|starting|we build|going)|let'?s (?:clarify|confirm|talk)|can you (?:confirm|clarify|tell)|please (?:confirm|clarify)|what (?:can|is|are|do)|which\b|how (?:do|does|should|will))/i;
-const DIRECT_INSTRUCTION = /^(?:please\s+)?(?:add|change|delete|fix|keep|move|remove|rename|replace|resize|update)\s+\S/i;
 const LATER = /\b(?:ideas? for later|for later|not (?:part of )?this round|parking lot|someday)\b/i;
 
 /** His numbered items and the paragraphs around them, in the order he wrote them. */
@@ -611,11 +610,12 @@ function askList(parts: readonly ListPart[], read: ParaRead): { asks: string[]; 
   return { asks, noted };
 }
 
-/** THE FALLBACK, only when no model answered: word lists read the paragraphs outside his list. */
-const byWords: ParaRead = (para) =>
-  CLARIFY_FIRST.test(questionText(para))
-    ? { asks: [], question: para }
-    : { asks: DIRECT_INSTRUCTION.test(para) && !LATER.test(para) ? [para] : [], question: null };
+/** THE FALLBACK, only when no model answered: no paragraph outside his list is guessed to be an ask; it is noted. */
+const byWords: ParaRead = (para) => ({ asks: [], question: CLARIFY_FIRST.test(questionText(para)) ? para : null });
+
+/** A model's quote taken from the middle of a sentence ("in good shape") is a fragment: at most a few words lead it. */
+const opensSentence = (para: string, quote: string): boolean =>
+  norm(para).slice(0, norm(para).indexOf(norm(quote))).split(/[.!?:;,—–]\s/).pop()!.split(" ").filter(Boolean).length <= 3;
 
 /**
  * THE MODEL DECIDES WHETHER A PARAGRAPH ASKS (1 Jan 2027). Its asks and questions are already checked to be his words.
@@ -632,7 +632,7 @@ const byModel = (said: { asks: readonly string[]; questions: readonly string[] }
         inPara(a) &&
         !items.some((item) => item.includes(norm(a))) &&
         !questions.some((q) => norm(q).includes(norm(a)) || norm(a).includes(norm(q))) &&
-        (hasHeading(a, written) || !isFragment(a)),
+        (hasHeading(a, written) || (!isFragment(a) && opensSentence(para, a))),
     );
     return { asks, question: questions.length ? (asks.length ? questions.join(" ") : para) : null };
   };
@@ -641,8 +641,8 @@ const byModel = (said: { asks: readonly string[]; questions: readonly string[] }
 /**
  * HIS ASKS, FROM THE EMAIL'S OWN STRUCTURE (15 Nov 2026). When he numbered his changes, each numbered item is one ask
  * (its sub-bullets with it), whoever reads it. This is the whole read when no model answers (`byWords`): clarify-first
- * paragraphs become one item, a paragraph that opens with an instruction is an ask, and the rest is noted, never
- * dropped. A model that answered reads those paragraphs instead (`byModel`). Null with no numbered list. Pure.
+ * paragraphs become one item and the rest is noted, never dropped. A model that answered reads those paragraphs
+ * instead (`byModel`). Null with no numbered list. Pure.
  */
 export function structuredAsks(words: string): { asks: string[]; noted: string[] } | null {
   const parts = listParts(words);
@@ -835,7 +835,7 @@ export async function understand(
    * by the word lists (HOLD, QUESTION_SHAPED, LATER) ONLY when no model answered, and the log says so. His brain's
    * standing holds are added either way: they are records, not a read.
    */
-  if (!parsed && written) console.warn(`${NO_MODEL_READER}: no model read his email "${input.subject.slice(0, 80)}"; his holds, questions and any paragraph outside a numbered list are the word lists' (${readersTried.join("; ").slice(0, 300)})`);
+  if (!parsed && written) console.warn(`${NO_MODEL_READER}: no model read his email "${input.subject.slice(0, 80)}"; his holds and questions are the word lists', and any other paragraph outside a numbered list is only noted (${readersTried.join("; ").slice(0, 300)})`);
   // An idea for later ("… is an idea for later, not part of this round") is kept as noted, never also as a hold.
   const listed = parts ? askList(parts, parsed ? byModel(parsed, parts, written) : byWords) : null;
   const notedLines = listed?.noted ?? [];

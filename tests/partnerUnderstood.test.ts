@@ -257,7 +257,7 @@ describe("an ask keeps the heading it stands under (27 Dec 2026)", () => {
 });
 
 describe("a paragraph outside his numbered list is what the model read it as (1 Jan 2027)", () => {
-  // Each sentence is one the word list gets wrong: a real instruction it misses, and news it counts as work.
+  // Each sentence takes reading: an instruction with no leading verb, and news that looks like work.
   const wanted = "Make the logo bigger and put the form below the header.";
   const news = "Update from the venue: doors open at six on Friday.";
   const asked = "Can you confirm the date for the launch?";
@@ -275,15 +275,15 @@ describe("a paragraph outside his numbered list is what the model read it as (1 
     expect(got.via).toBe("MODEL");
   });
 
-  it("with no model answering, the word list reads those paragraphs and the log says so", async () => {
+  it("with no model answering, those paragraphs are noted, never dropped or guessed at, and the log says so", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const read: SeatRead = async () => ({ ok: false, out: true, detail: "no seat free", text: "" });
       const got = await understand(env, { ...input, read });
-      expect(got.asks).toEqual(["Change the title", "Resize the hero", news, `Your questions: ${asked}`]);
-      expect(got.noted).toEqual([wanted, again, `${swap} ${beside}`]);
+      expect(got.asks).toEqual(["Change the title", "Resize the hero", `Your questions: ${asked}`]);
+      expect(got.noted).toEqual([wanted, news, again, `${swap} ${beside}`]);
       expect(got.via).toBe("STRUCTURE");
-      expect(warn.mock.calls.flat().join(" ")).toContain("any paragraph outside a numbered list are the word lists'");
+      expect(warn.mock.calls.flat().join(" ")).toContain("any other paragraph outside a numbered list is only noted");
     } finally {
       warn.mockRestore();
     }
