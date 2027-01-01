@@ -3174,7 +3174,7 @@ async function sendPreviewBeforeRebuild(env: Env, card: WebPropertyChangeCard, f
   const result = await tellRequester(env, card, { kind: "PREVIEW", cause }, {
     ...email,
     // No ask, so no action flag: the subject says what it is (reviewer must-fix, 1 Jan 2027).
-    what: `${oneLineTitle(email.what)}Current preview ready (your added change is next)`,
+    what: `${oneLineTitle(email.what)}Preview ready, update coming`,
     tldr: "The current preview is ready. The added change is next, and a new preview follows.",
     ask: null,
     tldrBullets: [],
