@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
+import { tokenForPacket } from "../src/worker/services/packetReplyDecision";
+import { tagFor } from "../src/shared/events/packetDecisionToken";
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { joinCopiedReply, standingSteer } from "../src/worker/services/emailThread";
 import { unansweredReplies } from "../src/worker/services/productions";
@@ -44,6 +46,10 @@ beforeEach(async () => {
   ).bind(CARD).run();
   await env.WP_OS_DB.prepare(
     "INSERT INTO email_thread (token, object_type, object_id, card_kind, employee, to_address, subject, provider_message_id, provider, firm_scope) VALUES ('wpt_577ad733d8aa49c981d6029a987613ed', 'work_card', ?1, 'WEB_PROPERTY_CHANGE', 'Porter', ?2, 'Porter: Preview ready', '01a1ec56-5565-70b9-a6e0-4a2dbde4af5b', 'resend', 'west-peek')",
+  ).bind(CARD, SCOOTER).run();
+  // The one stored fact a copied email may land on: who this job's preview was sent to.
+  await env.WP_OS_DB.prepare(
+    "INSERT INTO work_card_notice (id, work_card_id, kind, cause, sent_to, sent, firm_scope) VALUES ('wcn_preview', ?1, 'PREVIEW', 'preview', ?2, 1, 'west-peek')",
   ).bind(CARD, SCOOTER).run();
 });
 
@@ -263,5 +269,95 @@ describe("copied words are a note to the first read too", () => {
     // Read and settled, not crashed part-way: the row says so.
     expect(await all("SELECT state FROM partner_understood WHERE state != 'CLAIMED'")).toHaveLength(1);
     expect(await heldForOwner(env)).toEqual([]);
+  });
+});
+
+/*
+ * THE ALLOWLIST (1 Jan 2027, #967). A copied email lands something for one reason only: its sender is recorded as the
+ * person this job's preview was sent to. Every shape below is the real preview thread, answered or passed on with os@
+ * only copied; each one must be filed and nothing more.
+ */
+describe("a copied email lands nothing unless its sender was sent the preview", () => {
+  const TOKEN = "<wpt_577ad733d8aa49c981d6029a987613ed@westpeek.ventures>";
+  const EVIDENCE: Array<[string, Record<string, string>]> = [
+    ["our thread token", { "in-reply-to": TOKEN, references: TOKEN }],
+    ["only the SES id", { "in-reply-to": `<${SES}>`, references: `<${SES}>` }],
+    ["the subject alone", {}],
+  ];
+  const SHAPES: Array<[string, string, string]> = [
+    ["forward", "Fwd: Porter: Preview ready", "approved\n\n---------- Forwarded message ---------\nFrom: Porter\nSubject: Porter: Preview ready\n\n> Reply approved to publish."],
+    ["reply", "Re: Porter: Preview ready", "approved"],
+    ["reply-all", "Re: Porter: Preview ready", "approved\n\nOn Thu, Porter wrote:\n> Reply approved to publish."],
+    ["forwarded notice", "Fwd: filed as a note — Porter: Preview ready", "approved\n\n---------- Forwarded message ---------\nSubject: filed as a note\n\n> It did not count as an approval."],
+  ];
+  const landed = async () => ({
+    card: (await cards()).find((c) => c.id === CARD),
+    cards: (await cards()).length,
+    landNow: await all("SELECT message_key FROM work_card_land_now"),
+  });
+  const NOTHING = { card: { id: CARD, state: "BLOCKED", block_answer: null }, cards: 1, landNow: [] };
+
+  for (const [shape, subject, words] of SHAPES) {
+    for (const [evidence, headers] of EVIDENCE) {
+      it(`${shape} by ${evidence}, written by someone the preview was never sent to`, async () => {
+        await mail(SEQUOIA, SCOOTER, OS, words, { subject, ...headers });
+        expect(await landed()).toEqual(NOTHING);
+        expect(await all("SELECT json_extract(mail_authority_json, '$.copied_to') AS to_whom FROM inbound_message")).toEqual([{ to_whom: SCOOTER }]);
+      });
+    }
+  }
+
+  it("a forward of the real preview by someone it was not sent to, even one who has their own thread on the job", async () => {
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO email_thread (token, object_type, object_id, card_kind, employee, to_address, subject, firm_scope) VALUES ('wpt_11111111111111111111111111111111', 'work_card', ?1, 'WEB_PROPERTY_CHANGE', 'aie_porter', ?2, 'Porter: Preview ready', 'west-peek')",
+    ).bind(CARD, SEQUOIA).run();
+    const own = "<wpt_11111111111111111111111111111111@westpeek.ventures>";
+    await mail(SEQUOIA, SCOOTER, OS, "approved", { subject: "Fwd: Porter: Preview ready", "in-reply-to": own, references: own });
+    expect(await landed()).toEqual(NOTHING);
+    expect((await notes()).map((x) => x.work_card_id)).toEqual([CARD]);
+  });
+
+  it("the same words land nothing by a blind copy, or with only a chief copied on the job's thread", async () => {
+    await mail(SEQUOIA, SCOOTER, "", "approved", { "in-reply-to": TOKEN, references: TOKEN });
+    await mail(SEQUOIA, SCOOTER, "wren@joinwestpeek.com", "approved", { "in-reply-to": TOKEN, references: TOKEN });
+    expect(await landed()).toEqual(NOTHING);
+  });
+
+  it("the person who was sent the preview approves by replying to all, by subject alone too", async () => {
+    await mail(SCOOTER, SEQUOIA, OS, "approved", {});
+    expect((await landed()).card).toEqual({ id: CARD, state: "OPEN", block_answer: "approved" });
+  });
+
+  it("a preview that never left is no permission", async () => {
+    await env.WP_OS_DB.prepare("UPDATE work_card_notice SET sent = 0").run();
+    await mail(SCOOTER, SEQUOIA, OS, "approved", { "in-reply-to": TOKEN, references: TOKEN });
+    expect(await landed()).toEqual(NOTHING);
+  });
+
+  it("written to os@ itself, a reply still answers as before", async () => {
+    await mail(SCOOTER, OS, "", "approved", { "in-reply-to": TOKEN, references: TOKEN });
+    expect((await landed()).card).toEqual({ id: CARD, state: "OPEN", block_answer: "approved" });
+  });
+
+  it("a packet code sent with only a chief copied decides nothing, and the same words written to os@ do", async () => {
+    await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO firm_user (id, email, full_name, status) VALUES ('fu_sequoia_taylor', ?1, 'Sequoia Taylor', 'ACTIVE')").bind(SEQUOIA).run();
+    const month = new Date().toISOString().slice(0, 7);
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO evt_room_packet (id, title, theme, status, proposed_for_month, format, target_min, target_max, firm_scope, origin, kind, created_by) VALUES ('rpk_copy', 'Supper', 'Community', 'PROPOSED', ?1, 'WORKSHOP', 20, 60, 'west-peek', 'PARKER', 'WORKSHOP', 'aie_parker')",
+    ).bind(month).run();
+    const { token } = await tokenForPacket(env, { id: "rpk_copy", proposed_for_month: month, firm_scope: "west-peek" });
+    const status = async () => (await all<{ status: string }>("SELECT status FROM evt_room_packet WHERE id = 'rpk_copy'"))[0]!.status;
+    await mail(SEQUOIA, SCOOTER, "wren@joinwestpeek.com", `${tagFor("NO", token)} not for this month`, { subject: "Re: Parker: your Workshop" });
+    expect(await status()).toBe("PROPOSED");
+    await mail(SEQUOIA, OS, "", `${tagFor("NO", token)} not for this month`, { subject: "Re: Parker: your Workshop" });
+    expect(await status()).toBe("DECLINED");
+  });
+
+  it("a copy about no job at all opens no card and says so on the desk", async () => {
+    await env.WP_OS_DB.prepare("DELETE FROM email_thread").run();
+    await mail(SEQUOIA, SCOOTER, OS, "Please build a signup page for the spring dinner.", { subject: "Spring dinner" });
+    expect((await cards()).length).toBe(1);
+    const desk = await all<{ title: string }>("SELECT title FROM notification");
+    expect(desk.map((d) => d.title)).toContain("A copied email was filed as a note, with no job to put it on");
   });
 });

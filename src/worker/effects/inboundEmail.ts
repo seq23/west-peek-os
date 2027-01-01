@@ -24,7 +24,7 @@ import { EMAIL_TRIGGERS, INTAKE_MAILBOX, NO_TRIGGER_ROUTE, ROUTING_EMPLOYEE, sea
 import { applyReplyDecision } from "../services/packetReplyDecision";
 import { partnersOwnWords, writtenAndQuoted } from "../../shared/intake/replyBody";
 import { oneReadOf, type OneRead } from "../services/replyIntent";
-import { joinCopiedReply, steerFromReply } from "../services/emailThread";
+import { joinCopiedReply, replyThreadFromHeaders, steerFromReply } from "../services/emailThread";
 import { fundDeckStart } from "../../shared/deck/start";
 
 /**
@@ -1331,6 +1331,61 @@ async function handleInboundEmailOnce(
   };
 
   /*
+   * AN ALLOWLIST FOR COPIED MAIL (1 Jan 2027, #967). A partner's email written to somebody else, with this system only
+   * copied, may land something for ONE reason: the sender is recorded as the person that job's preview was sent to. Not
+   * a "filed as a note" notice, not a thread they own, not a quoted or forwarded token. Every other copy is filed as a
+   * note and stops here, never on the ordinary door. Mail addressed TO os@ or a chief is untouched. A brand-new ask that
+   * only copies a chief (os@ nowhere on it) still goes to that chief.
+   */
+  const toList = addressesIn(message.headers.get("to"));
+  const ccList = addressesIn(message.headers.get("cc"));
+  const intake = INTAKE_MAILBOX.toLowerCase();
+  const toUs = toList.some((a) => a === intake || isChiefAddress(a));
+  const chiefCc = ccList.some(isChiefAddress) || isChiefAddress(message.to);
+  // os@ on the Cc line, or blind-copied: addressed to someone else and no chief to account for its arrival.
+  const osCopied = !toUs && (ccList.includes(intake) || (!options.fromFirmMailbox && toList.length > 0 && !chiefCc));
+  // A copy that may still go on (a new ask for a copied chief) never reaches a reply or approval reader.
+  let copiedOnly = false;
+  if (authority.isAssignment && authority.partnerAddress && (osCopied || (!toUs && chiefCc))) {
+    const sender = authority.partnerAddress.toLowerCase();
+    const reply = { fromHeader: message.headers.get("from"), subject, inReplyTo, references };
+    const thread = await replyThreadFromHeaders(env, reply);
+    const threadCardId = thread?.object_type === "work_card" ? thread.object_id : null;
+    const sentThePreview = threadCardId
+      ? Boolean(await env.WP_OS_DB.prepare("SELECT 1 AS yes FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND sent = 1 AND lower(sent_to) = ?2 LIMIT 1")
+        .bind(threadCardId, sender).first())
+      : false;
+    if (!sentThePreview) {
+      const jobCard = mail
+        ? await joinCopiedReply(env, { ...reply, messageId: inboundMessageKey(message.headers), raw: kept.text ?? "", mail, emlKey: kept.key }, sender, { threadCardId })
+        : threadCardId;
+      // A chief-only copy that is about no job yet is a new ask for that chief, which lands nothing.
+      if (osCopied || jobCard) {
+        // MARKED BEFORE IT IS LINKED: the sweep reads only linked mail, and reads this one as a note, never as a reply.
+        if (kept.rowId) await env.WP_OS_DB.prepare("UPDATE inbound_message SET mail_authority_json = json_set(COALESCE(mail_authority_json, '{}'), '$.copied_to', ?2) WHERE id = ?1")
+          .bind(kept.rowId, toList.join(", ")).run();
+        if (jobCard) {
+          await linkStoredMessage(env, kept, jobCard);
+          await ownAsk(jobCard);
+        } else {
+          await raiseUnreadMail(env, { dedupeKey: `copied_no_job:${inboundMessageKey(message.headers) ?? `${sender}:${subject}`}`,
+            title: "A copied email was filed as a note, with no job to put it on",
+            body: `From ${sender}, subject "${subject.slice(0, 120)}". The system was only copied, so nothing was acted on. To make it a job, send it to ${INTAKE_MAILBOX} directly.`,
+            objectId: `${sender}:${subject}` });
+        }
+        await appendEvent(env, {
+          eventType: "inbound_email.received", actorType: "system", actorId: "inbound_email", objectType: "inbound_email",
+          objectId: `${message.from}:${subject}`.slice(0, 200), firmScope,
+          payload: { from: sender, to: message.to, subject, triggers: [], routed: [], mailbox: INTAKE_MAILBOX, stored: kept.key, copied_reply_card: jobCard },
+        });
+        options.onHandled?.({ by: jobCard ? "copied_reply" : "copied_note", ref: jobCard, detail: "the system was only copied: filed as a note, not an answer or an approval" });
+        return;
+      }
+      copiedOnly = true;
+    }
+  }
+
+  /*
    * A BIG MESSAGE IS NOT A REJECTED ONE. This dropped a real deck on the floor.
    *
    * Operator, 22 Aug 2026: "we got an updated deck for sensori overnight to os@joinwestpeek.com."
@@ -1420,7 +1475,7 @@ async function handleInboundEmailOnce(
       // partner's oversize reply steers the card it answers and creates nothing new.
       kept.chiefRead = chiefReadOf(subject, mail);
       if (await threadCard()) return;
-      if (await handleIfReply(env, { message, subject, sender, raw: rawText, kept, inReplyTo, references, firmScope, quotedOnly: [], routeAs: options.routeAs ?? null, fromFirmMailbox: options.fromFirmMailbox, onHandled: options.onHandled })) return;
+      if (!copiedOnly && await handleIfReply(env, { message, subject, sender, raw: rawText, kept, inReplyTo, references, firmScope, quotedOnly: [], routeAs: options.routeAs ?? null, fromFirmMailbox: options.fromFirmMailbox, onHandled: options.onHandled })) return;
       const cardId = await openAssignmentCard(env, {
         subject,
         partnerAddress: authority.partnerAddress!,
@@ -1580,7 +1635,7 @@ async function handleInboundEmailOnce(
    */
   kept.chiefRead = chiefReadOf(subject, mail);
   if (await threadCard()) return;
-  if (await handleIfReply(env, { message, subject, sender, raw, kept, inReplyTo, references, firmScope, quotedOnly: summary.quotedOnly ?? [], routeAs: options.routeAs ?? null, fromFirmMailbox: options.fromFirmMailbox, onHandled: options.onHandled })) return;
+  if (!copiedOnly && await handleIfReply(env, { message, subject, sender, raw, kept, inReplyTo, references, firmScope, quotedOnly: summary.quotedOnly ?? [], routeAs: options.routeAs ?? null, fromFirmMailbox: options.fromFirmMailbox, onHandled: options.onHandled })) return;
 
   /*
    * A COMPANY GOES TO THE FUNNEL. A message nobody could place goes to Capture.

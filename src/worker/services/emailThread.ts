@@ -387,11 +387,7 @@ async function keepReplyMaterials(
 export const gotItKey = (inboundMessageId: string): string => `got_it:${inboundMessageId}`;
 export const tokenForKey = async (key: string): Promise<string> => `wpt_${(await sha256Hex(key)).slice(0, 32)}`;
 
-/**
- * THE "FILED AS A NOTE" NOTICE IS NOT A THREAD ABOUT THE WORK (1 Jan 2027). It goes to the writer of a copied email, so
- * her forward of it to the other partner read as "she was sent this job" and her copied "approved" landed a site. Its
- * token is the Got it key of a copied email, so nothing new is stored. A reply straight to os@ never comes through here.
- */
+/** Was this token a copied email's "filed as a note" notice? It is the Got it key of a copied email, so nothing new is stored. */
 async function isCopiedNotice(env: Env, token: string): Promise<boolean> {
   const rows =
     (await env.WP_OS_DB.prepare("SELECT id FROM inbound_message WHERE json_extract(mail_authority_json, '$.copied_to') IS NOT NULL ORDER BY received_at DESC LIMIT 500").all<{ id: string }>()).results ?? [];
@@ -407,19 +403,25 @@ export const NOT_A_COPIED_STEER = `substr(id, 1, ${COPIED_STEER.length}) <> '${C
  * FILE A COPIED REPLY ON THE CARD ITS THREAD IS ABOUT, and nothing more. The words were written to somebody else, so
  * they never answer the card's block, never approve or force anything, and do not wake a waiting card (a wake would
  * turn the approver's next "approved" into a note). Returns the card, or null when this is not that case: the writer
- * was sent this thread themselves (the ordinary reply door reads it), or no open card is behind it.
+ * was sent this thread themselves (the ordinary reply door reads it), or no open card is behind it. With `noteOnly`
+ * (the door has already ruled this copy can land nothing) neither exit applies: it is filed on the card its headers
+ * name, else on the card of the thread the door matched.
  */
 export async function joinCopiedReply(
   env: Env,
   message: { fromHeader: string | null; subject: string; inReplyTo: string | null; references: string | null; messageId: string | null; raw: string; mail: Mail; emlKey: string | null },
   partnerEmail: string,
+  noteOnly?: { threadCardId: string | null },
 ): Promise<string | null> {
   const sender = partnerEmail.toLowerCase();
   const partner = partnerByEmail(sender);
-  if (!partner || (!message.inReplyTo && !message.references)) return null;
-  const own = await replyThreadFromHeaders(env, message);
-  if (own && own.to_address.toLowerCase() === sender && !(await isCopiedNotice(env, own.token))) return null;
-  const cardId = await cardOfCopiedThread(env, message, sender);
+  if (!partner) return null;
+  if (!noteOnly) {
+    if (!message.inReplyTo && !message.references) return null;
+    const own = await replyThreadFromHeaders(env, message);
+    if (own && own.to_address.toLowerCase() === sender) return null;
+  }
+  const cardId = (await cardOfCopiedThread(env, message, noteOnly ? "" : sender)) ?? noteOnly?.threadCardId ?? null;
   if (!cardId) return null;
   const card = await env.WP_OS_DB.prepare("SELECT firm_scope, kind, state FROM work_card WHERE id = ?1").bind(cardId).first<{ firm_scope: string; kind: string | null; state: string }>();
   if (!card) return null;
