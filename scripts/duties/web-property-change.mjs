@@ -2110,9 +2110,11 @@ async function reviewForLanding({ job, names, jobDir, packageDir, ctx, progress,
       writeFileSync(path.join(jobDir, `prompt-LAND-review-${number}.md`), prompt);
       const addDirs = [jobDir, packageDir, skills].filter(existsSync);
       const claudeArgs = (model) => reviewClaudeArgs({ model, outPath, readPage: READ_PAGE, addDirs, denied: MODEL_DENIED_TOOLS });
-      // Deal terms or fund figures in its words or the partner's files make it private. The job folder is left out here: it
-      // holds the diff as a .patch, which the material reader cannot open and would call private every time.
-      const priv = routeFor({ kind: job.card_kind, phase: "LAND", prompt, materialDirs: [packageDir], privateModelOnly: job.private_model_only === true }).private;
+      // Deal terms or fund figures in the job's words or the partner's files make it private. Only those are read here: the
+      // reviewer's standing instructions name money themselves, and the job folder holds the diff as a .patch, which the
+      // material reader cannot open. Either would call every pass private.
+      const asked = [job.request ?? job.ask, job.plan?.text].filter(Boolean).join("\n");
+      const priv = routeFor({ kind: job.card_kind, phase: "LAND", prompt: asked, materialDirs: [packageDir].filter(existsSync), privateModelOnly: job.private_model_only === true }).private;
       const r = await runReview({ job, prompt, model: job.model, cwd: names.worktree, addDirs, jobDir, materialDirs: [jobDir, packageDir], signal, onLine: progress, claudeOnly: true, claudeArgs });
       writeFileSync(path.join(jobDir, `claude-LAND-review-${number}.out`), `${r.out}\n--- stderr ---\n${r.err}`);
       const text = r.code === 0 && !signal.aborted && existsSync(outPath) ? readFileSync(outPath, "utf8") : null;
