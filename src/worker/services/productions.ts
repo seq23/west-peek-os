@@ -8,7 +8,7 @@ import { SEARCH_MODEL, earlierSearch, formatCheck, runBeganAt, servedBySearchLan
 import { steeredPrompt } from "../../shared/work/instruction";
 import { blockCard } from "./blocks";
 import { cannotDetail, steerFor, type Interpreter } from "./instruction";
-import { standingSteer } from "./emailThread";
+import { NOT_A_COPIED_STEER, standingSteer } from "./emailThread";
 import { partnersOwnWords } from "../../shared/intake/replyBody";
 import { pageTextOf, urlIsLive } from "../effects/urlLiveness";
 import { createWorkCardInternal } from "./workCards";
@@ -702,7 +702,7 @@ export async function unansweredReplies(env: Env, cardId: string): Promise<{ wor
   // Answered means a note that WORKED them went (its `replies_through`); a note sent without working them answered nothing.
   const last = await env.WP_OS_DB.prepare("SELECT MAX(json_extract(payload_json, '$.replies_through')) AS at FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'productions.delivered'")
     .bind(cardId).first<{ at: string | null }>().catch(() => null);
-  const rows = (await env.WP_OS_DB.prepare("SELECT body, thread_token, created_at FROM work_steer WHERE from_card_id = ?1 AND created_at > ?2 ORDER BY created_at ASC")
+  const rows = (await env.WP_OS_DB.prepare(`SELECT body, thread_token, created_at FROM work_steer WHERE from_card_id = ?1 AND created_at > ?2 AND ${NOT_A_COPIED_STEER} ORDER BY created_at ASC`)
     .bind(cardId, last?.at ?? "").all<{ body: string; thread_token: string | null; created_at: string }>()).results ?? [];
   // His own new words only (quoted history, signature and footer cut, deterministically), each once.
   const words = [...new Set(rows.map((r) => partnersOwnWords(r.body) || r.body.trim()).filter(Boolean))];

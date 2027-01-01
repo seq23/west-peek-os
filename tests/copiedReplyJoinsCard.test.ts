@@ -4,6 +4,9 @@ import type { Env } from "../src/worker/env";
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { joinCopiedReply } from "../src/worker/services/emailThread";
 import { stripLateThreadPrefix } from "../src/shared/work/approvalReply";
+import { sendUnderstoodReplies, type SeatRead } from "../src/worker/services/partnerUnderstood";
+import { firstRead } from "./helpers/aiShapes";
+import { heldForOwner } from "./helpers/ownerPage";
 
 vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteStandIn")).withSiteRead(await orig()));
 
@@ -154,5 +157,96 @@ describe("a partner's reply to the other partner, with os@ copied, joins the thr
     await copied("Use the orange.");
     expect(await description()).toContain("Sequoia wrote to someone else on this job's thread");
     expect(await description()).toContain("still waits for the answer it asked for");
+  });
+});
+
+/*
+ * THE NEXT TICK READS THE STORED EMAIL TOO (1 Jan 2027, review of #967). The door filed the words as a note; the first
+ * read then took them as her own reply: "Put just the hero live now", written to Scooter, opened a landing job already
+ * approved in her name, and "The pricing page is approved" answered her other waiting card.
+ */
+describe("copied words are a note to the first read too", () => {
+  const OTHER = "wc_other";
+  const OUR_TOKEN = "wpt_577ad733d8aa49c981d6029a987613ed@westpeek.ventures";
+  const FORMS = [
+    ["the SES id", `<${SES}> <${HIS_CHANGES}>`],
+    ["our thread token", `<${OUR_TOKEN}> <${HIS_CHANGES}>`],
+  ] as const;
+
+  const live = async () => {
+    const kept = new Map<string, unknown>();
+    const text = (v: unknown) => (typeof v === "string" ? v : new TextDecoder().decode(v as ArrayBuffer));
+    env = {
+      ...env, WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key", WP_OS_EMAIL_FROM: "os@westpeek.ventures",
+      WP_OS_DOCUMENTS: { put: async (k: string, v: unknown) => (kept.set(k, v), { key: k }), get: async (k: string) => (kept.has(k) ? { text: async () => text(kept.get(k)) } : null) },
+    } as unknown as Env;
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO work_card (id, title, kind, state, owner_id, requested_by_email, firm_scope, created_by, block_reason, block_trying, block_stopped, block_needed, block_who, block_actions_json) VALUES (?1, 'Pricing page', 'WEB_PROPERTY_CHANGE', 'BLOCKED', 'aie_porter', ?2, 'west-peek', 'test', 'a_question_for_you', 'the preview', 'waiting for a word', 'PREVIEW READY. Look at it.', 'SEQUOIA', '[{\"key\":\"ANSWER\"}]')",
+    ).bind(OTHER, SEQUOIA).run();
+  };
+  const state = async () => ({
+    cards: await all<{ id: string; state: string; block_answer: string | null }>("SELECT id, state, block_answer FROM work_card ORDER BY id"),
+    filedOn: await all<{ work_card_id: string }>("SELECT work_card_id FROM inbound_message"),
+    landNow: await all("SELECT message_key FROM work_card_land_now"),
+    asks: await all("SELECT * FROM partner_ask"),
+    brief: await all("SELECT brief_json FROM partner_understood WHERE brief_json IS NOT NULL"),
+  });
+  const UNTOUCHED = {
+    cards: [{ id: CARD, state: "BLOCKED", block_answer: null }, { id: OTHER, state: "BLOCKED", block_answer: null }],
+    filedOn: [{ work_card_id: CARD }],
+    landNow: [],
+    asks: [],
+    brief: [],
+  };
+  const tick = async (read: SeatRead) => sendUnderstoodReplies(env, new Date(Date.now() + 1000), read);
+  const reads = (words: string, decision: Record<string, unknown>) => {
+    const prompts: string[] = [];
+    const read: SeatRead = async (_e, input) => (prompts.push(input.prompt), { ok: true, detail: "ok", text: firstRead({ asks: [words], decision: decision as never }) });
+    return { prompts, read };
+  };
+  const notice = async () => (await heldForOwner(env)).filter((h) => h.body.includes("did not count as an approval"));
+
+  for (const [form, references] of FORMS) {
+    const write = (words: string) => mail(SEQUOIA, SCOOTER, OS, words, { "in-reply-to": `<${HIS_CHANGES}>`, references });
+
+    it(`by ${form}: "put just the hero live now", written to him, opens no landing job and approves nothing`, async () => {
+      await live();
+      const words = "Put just the hero live now.";
+      await write(words);
+      const { prompts, read } = reads(words, { kind: "approve", landNow: { part: "the hero" } });
+      await tick(read);
+      expect(prompts[0]).toContain(`WHO THIS WAS WRITTEN TO: ${SCOOTER}`);
+      expect(await state()).toEqual(UNTOUCHED);
+      expect((await notice()).length).toBe(1);
+    });
+
+    it(`by ${form}: "the pricing page is approved" answers no other card and moves no email`, async () => {
+      await live();
+      const words = "The pricing page is approved.";
+      await write(words);
+      const { prompts, read } = reads(words, { kind: "approve", elsewhere: [{ card: OTHER, words }], aboutThisCard: false });
+      await tick(read);
+      expect(prompts.length).toBe(1);
+      expect(await state()).toEqual(UNTOUCHED);
+      expect((await notice()).length).toBe(1);
+    });
+  }
+
+  it("opens nothing from the word list either, when no model can read it", async () => {
+    await live();
+    await mail(SEQUOIA, SCOOTER, OS, "Land it now", { "in-reply-to": `<${HIS_CHANGES}>`, references: FORMS[0][1] });
+    let tried = 0;
+    await tick(async () => (tried++, { ok: false, text: "", detail: "no model is up" }));
+    expect(tried).toBe(1);
+    expect((await state()).landNow).toEqual([]);
+  });
+
+  it("stays quiet on a copied thank-you", async () => {
+    await live();
+    await mail(SEQUOIA, SCOOTER, OS, "Thank you, this is lovely.", { "in-reply-to": `<${HIS_CHANGES}>`, references: FORMS[0][1] });
+    await tick(async () => ({ ok: true, detail: "ok", text: firstRead({ none: true, decision: { kind: "nothing" } as never }) }));
+    // Read and settled, not crashed part-way: the row says so.
+    expect(await all("SELECT state FROM partner_understood WHERE state != 'CLAIMED'")).toHaveLength(1);
+    expect(await heldForOwner(env)).toEqual([]);
   });
 });

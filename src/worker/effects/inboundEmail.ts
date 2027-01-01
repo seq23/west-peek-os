@@ -1312,6 +1312,9 @@ async function handleInboundEmailOnce(
     if (!mail || asked.length > 0 || addressesIn(message.headers.get("to")).some((a) => isChiefAddress(a) || a === INTAKE_MAILBOX.toLowerCase())) return false;
     const card = await joinCopiedReply(env, { fromHeader: message.headers.get("from"), subject, inReplyTo, references, messageId: inboundMessageKey(message.headers), raw: kept.text ?? "", mail, emlKey: kept.key }, authority.partnerAddress!);
     if (!card) return false;
+    // MARKED AS COPIED BEFORE IT IS LINKED: the sweep reads only linked mail, and reads this one as a note, never as his reply.
+    if (kept.rowId) await env.WP_OS_DB.prepare("UPDATE inbound_message SET mail_authority_json = json_set(COALESCE(mail_authority_json, '{}'), '$.copied_to', ?2) WHERE id = ?1")
+      .bind(kept.rowId, addressesIn(message.headers.get("to")).join(", ")).run();
     await linkStoredMessage(env, kept, card);
     await appendEvent(env, {
       eventType: "inbound_email.received", actorType: "system", actorId: "inbound_email", objectType: "inbound_email",

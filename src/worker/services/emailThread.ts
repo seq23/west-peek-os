@@ -383,6 +383,10 @@ async function keepReplyMaterials(
   return { written, attached };
 }
 
+/** A steer written to somebody else (`joinCopiedReply`) carries this id, so no reader of "what he replied" takes it. */
+const COPIED_STEER = "wst_copied_";
+export const NOT_A_COPIED_STEER = `substr(id, 1, ${COPIED_STEER.length}) <> '${COPIED_STEER}'`;
+
 /**
  * FILE A COPIED REPLY ON THE CARD ITS THREAD IS ABOUT, and nothing more. The words were written to somebody else, so
  * they never answer the card's block, never approve or force anything, and do not wake a waiting card (a wake would
@@ -418,7 +422,7 @@ export async function joinCopiedReply(
       await env.WP_OS_DB.prepare(
         "INSERT OR IGNORE INTO work_steer (id, card_kind, from_card_id, said_by, body, thread_token, firm_scope, message_id) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7)",
       )
-        .bind(`wst_${crypto.randomUUID()}`, card.kind, cardId, sender, keptWords(written), card.firm_scope, message.messageId)
+        .bind(`${COPIED_STEER}${crypto.randomUUID()}`, card.kind, cardId, sender, keptWords(written), card.firm_scope, message.messageId)
         .run();
     }
     await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
@@ -1504,7 +1508,7 @@ export async function standingSteer(
   const rows = (
     await env.WP_OS_DB.prepare(
       `SELECT body, said_by, created_at FROM work_steer
-        WHERE card_kind = ?1 AND firm_scope = ?2
+        WHERE card_kind = ?1 AND firm_scope = ?2 AND ${NOT_A_COPIED_STEER}
         ORDER BY created_at DESC LIMIT ?3`,
     )
       .bind(cardKind, firmScope, limit)

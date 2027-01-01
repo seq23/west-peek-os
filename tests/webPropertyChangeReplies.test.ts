@@ -19,7 +19,7 @@ import { sweepIdentity } from "../src/worker/services/workSweep";
 import { preApprovalIn } from "../src/shared/work/approvalReply";
 import { readLocalJobReport, WEB_PROPERTY_CHANGE_KIND } from "../src/shared/work/localJobs";
 import { jobAsClaimed, KEPT_FOR_NEXT_BUILD, REPLANNED_WITH_REPLY, HIS_REPLIES_SINCE, releaseMacAsleepBlocks, blockedEmailDetail, finishOriginalAsk, missingSecretsOf, needsPreview, parkPhase, phaseModel, readWebPropertyChange, rulesFor, runWebPropertyChangeCard, handQuestionToChief, type WebPropertyChangeRow } from "../src/worker/services/webPropertyChange";
-import { steerFromReply } from "../src/worker/services/emailThread";
+import { joinCopiedReply, steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { handleDeveloperChanges, handleDeveloperEmail } from "../src/worker/services/developerDirection";
 import { answerBlock, resurfaceStaleBlocks } from "../src/worker/services/blocks";
@@ -1109,6 +1109,25 @@ describe("a partner's reply is permission to continue (owner, 27 Sep 2026)", () 
     expect(String((await card(porter.id)).block_needed)).toMatch(/^Waiting on: your word on the preview[\s\S]*Why: every site change previews before it goes live[\s\S]*To clear it by email: reply "approved"[\s\S]*PREVIEW READY\./);
     return { ...porter, planToken };
   }
+
+  it("PREVIEW: \"approved\" written to him with this system only copied lands nothing and says so; his own word still lands (1 Jan 2027)", async () => {
+    const p = await atPreview("preview copied");
+    const raw = `From: ${SEQUOIA}\nTo: ${SCOOTER}\nCc: os@joinwestpeek.com\nSubject: Re: Porter: blocked\n\napproved`;
+    const joined = await joinCopiedReply(env, { fromHeader: `<${SEQUOIA}>`, subject: "Re: Porter: blocked", inReplyTo: threadReference(await p.token()), references: null, messageId: "<copied-yes@mail.gmail.com>", raw, mail: await readMail(raw), emlKey: null }, SEQUOIA);
+    expect(joined).toBe(p.id);
+    // Filed on a waiting card it wakes nothing; woken by anything else, the sweep reads the note and still lands nothing.
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'OPEN' WHERE id = ?1").bind(p.id).run();
+    sent.length = 0;
+    await tickFor(p.id);
+    const row = (await readWebPropertyChange(env, p.id))!;
+    expect(row.land_approved_at).toBeFalsy();
+    expect(row.forced_by).toBeFalsy();
+    expect(row.phase).not.toBe("LAND");
+    expect(JSON.stringify((await env.WP_OS_DB.prepare("SELECT response FROM work_card_note WHERE work_card_id = ?1").bind(p.id).all()).results)).toContain("Nothing lands from it");
+    await replyFrom(SCOOTER, "approved", await p.token());
+    await tickFor(p.id);
+    expect((await readWebPropertyChange(env, p.id))!.land_approved_by).toBe("fu_scooter_taylor");
+  });
 
   it("PREVIEW: a free-form positive reply with no changes LANDS it, the same as \"approved\" (her decision, 27 Sep 2026)", async () => {
     const p = await atPreview("preview A");

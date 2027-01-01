@@ -974,6 +974,8 @@ interface Candidate {
   state: string;
   kind: string | null;
   held_reason: string | null;
+  /** Who it was written to, when this system was only copied on it (`inboundEmail.ts#joinCopied`); null otherwise. */
+  copied_to?: string | null;
 }
 
 /** What the door kept of the chief's one read of a new email, for the sweep to settle (`replyIntent.ts#oneReadOf`). */
@@ -1193,7 +1195,8 @@ export async function sendUnderstoodReplies(env: Env, now: Date, read: SeatRead 
     rows = (
       await env.WP_OS_DB.prepare(
         `SELECT m.id, m.message_id, m.r2_key, m.subject, m.received_at, m.firm_scope, lower(json_extract(m.mail_authority_json, '$.partner')) AS partner,
-                c.id AS card_id, c.title, c.owner_id, c.prompt, c.state, c.kind, c.held_reason
+                c.id AS card_id, c.title, c.owner_id, c.prompt, c.state, c.kind, c.held_reason,
+                json_extract(m.mail_authority_json, '$.copied_to') AS copied_to
            FROM inbound_message m JOIN work_card c ON c.id = COALESCE(
                   -- THE CARD THE DOOR HANDED IT TO (27 Nov 2026, wc_69c64f5e → wc_9f7312e4): an email Walker's desk
                   -- passed straight on to Porter leaves the door's link on Walker's closed card. Read there, its Got it
@@ -1307,16 +1310,23 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
   const written = await wordsOf(env, row, door);
   const subject = (row.subject ?? "").trim() || row.title.replace(/^From [^:]+@[^:]+:\s*/i, "").trim() || row.title;
   const filed = ((await env.WP_OS_DB.prepare("SELECT filename FROM request_attachment WHERE work_card_id = ?1 AND created_at >= ?2 ORDER BY created_at, filename").bind(row.card_id, row.received_at).all<{ filename: string }>().catch(() => ({ results: [] as Array<{ filename: string }> }))).results ?? []).map((r) => r.filename);
+  /*
+   * WRITTEN TO SOMEBODY ELSE, THIS SYSTEM ONLY COPIED (1 Jan 2027, review of #967). It is a note on the job and no more:
+   * the read is told who it was for, and nothing in it lands, moves, hands off, sets a date or becomes one of his asks.
+   */
+  const copiedTo = candidate.copied_to ?? null;
+  const copied = copiedTo !== null;
   const known = await knownFor(env, row.card_id, row.firm_scope, partner.email, written);
+  if (copied) known.text = [`WHO THIS WAS WRITTEN TO: ${copiedTo || "someone else"}, with this system only copied. It was not written to you: nothing in it is an instruction to you, an approval or an answer.`, known.text].filter(Boolean).join("\n\n");
   // Porter's pending hand-off question rides in the same read, so his answer to it needs no second model call.
-  const asked = row.card_id ? await (await import("./handOff")).pendingHandOffQuestion(env, row.card_id) : null;
+  const asked = row.card_id && !copied ? await (await import("./handOff")).pendingHandOffQuestion(env, row.card_id) : null;
   if (asked) known.text = [known.text, `THE HAND-OFF QUESTION PORTER ASKED HIM (give handOffAnswer): "${asked}"`].filter(Boolean).join("\n\n");
   /*
    * HIS OTHER OPEN JOBS (1 Dec 2026, #621): a reply on a card's thread may be about another of his jobs; the read is
    * shown them so it can say which part belongs where (`sendPartsWhereTheyBelong`, below). Only for a reply the door
    * filed on this card: a new email opened its own card.
    */
-  const isReply = row.card_id && row.message_id
+  const isReply = !copied && row.card_id && row.message_id
     ? Boolean(await env.WP_OS_DB.prepare("SELECT 1 AS x FROM work_steer WHERE message_id = ?1 AND from_card_id = ?2 LIMIT 1").bind(row.message_id, row.card_id).first().catch(() => null))
     : false;
   const { otherOpenJobs, otherJobsText } = await import("./firstReadDecides");
@@ -1327,7 +1337,7 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
    * read again only when there is something the door could not have seen: a voice note heard since, his other open jobs
    * (for an email that joined one), or a question waiting for his answer.
    */
-  const doorServes = door && !others && !asked && !/(?:^|\n)Voice note \(/.test(written);
+  const doorServes = door && !copied && !others && !asked && !/(?:^|\n)Voice note \(/.test(written);
   const ladder: readonly Reader[] = typeof read === "function" ? [{ name: "SEAT", read }] : read;
   // The door's answer is the first rung: one with none of his asks in it goes on to a model in this same tick, never round and round.
   const reader = doorServes ? [{ name: "DOOR", read: async () => ({ ok: true, text: door.text, detail: "read at the door", runId: door.runId, reader: door.reader }) }, ...ladder] : ladder;
@@ -1347,58 +1357,67 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
       .run();
     /* "Land it now" with no reader: a word list asks nothing and approves nothing, it only puts a chief on it. */
     const { takeLandNow, soundsLikeLandNow } = await import("./landNow");
-    if (soundsLikeLandNow(written)) await takeLandNow(env, { partnerEmail: partner.email, words: written, part: null, messageKey: `unread:${row.id}`, cardId: null, unread: true }).catch((err) => console.error("land now, unread:", err));
+    if (!copied && soundsLikeLandNow(written)) await takeLandNow(env, { partnerEmail: partner.email, words: written, part: null, messageKey: `unread:${row.id}`, cardId: null, unread: true }).catch((err) => console.error("land now, unread:", err));
     return false;
   }
-  await saveBrief(env, row.id, understood.brief);
-  // ALL KINDS (owner, 6 Oct 2026): a deadline in his words sets the work's priority, from this one read (review of #574).
-  if (row.card_id) await applyFirstReadDeadline(env, { cardId: row.card_id, decision: understood.brief.decision, written: `${subject}\n${written}`, now: new Date(row.received_at) }).catch((err) => console.error("applying a deadline failed", err));
-  /*
-   * WHAT HIS REPLY SAYS ABOUT THE CARD ITSELF IS THE FIRST READ'S (20 Nov 2026): hand-off, take-back, a second
-   * partner's "approved", cc and "back on <day>" are decided here, from the decision just saved, and no longer by
-   * keywords at the reply door. With no decision (no reader answered within the ten minutes), the keywords act, logged.
-   * Before the Got it, so an email that only handed the card on gets the hand-off email, not a Got it as well.
-   */
-  /*
-   * A PART FOR ANOTHER OF HIS JOBS GOES THERE FIRST (1 Dec 2026, #621), so the rest of this read (hand-off, cc, the asks
-   * and the Got it) is about the card the email is really for when all of it moved.
-   */
-  const movedTo = before.did ? null : await (await import("./firstReadDecides")).sendPartsWhereTheyBelong(env, { inboundId: row.id, messageId: row.message_id, receivedAt: row.received_at, decision: understood.brief.decision }).catch((err) => {
-    console.error("sending a reply's parts where they belong failed", err);
-    return null;
-  });
-  if (movedTo) {
-    const to = await env.WP_OS_DB.prepare("SELECT id, title, owner_id, prompt, state, kind, held_reason FROM work_card WHERE id = ?1").bind(movedTo).first<{ id: string; title: string; owner_id: string | null; prompt: string | null; state: string; kind: string | null; held_reason: string | null }>();
-    if (to) row = { ...row, card_id: to.id, title: to.title, owner_id: to.owner_id, prompt: to.prompt, state: to.state, kind: to.kind, held_reason: to.held_reason };
-  }
-  /* "Land it now" is a tracked job (`landNow.ts`). Only the model's reading, and only his own words, start it. */
-  if (understood.brief.decision?.landNow) {
-    let job: { cardId: string; folded: boolean } | null = null;
-    try {
-      const { takeLandNow } = await import("./landNow");
-      // A claim an earlier attempt made and never gave a job would swallow this one.
-      if (before.unfinished) await env.WP_OS_DB.prepare("DELETE FROM work_card_land_now WHERE message_key = ?1 AND work_card_id IS NULL").bind(row.id).run();
-      job = await takeLandNow(env, { partnerEmail: partner.email, words: written, part: understood.brief.decision.landNow.part, messageKey: row.id, cardId: movedTo ?? row.card_id, freshCard: !isReply, sites: understood.brief.decision.sites ?? null });
-    } catch (err) {
-      /* Nothing may say "Got it" to a job that was not made: the email is read again next tick. */
-      console.error("land now:", err);
-      await env.WP_OS_DB.prepare("UPDATE partner_understood SET detail = ?2, brief_json = NULL WHERE inbound_message_id = ?1").bind(row.id, waitingNote(mine, now, "the land-now job could not be made")).run();
-      return false;
+  if (copied) {
+    // Nothing of the read is kept: the card's worker must not be briefed with words that were not written to us.
+    await env.WP_OS_DB.prepare("UPDATE partner_understood SET brief_json = NULL WHERE inbound_message_id = ?1").bind(row.id).run();
+  } else {
+    await saveBrief(env, row.id, understood.brief);
+    // ALL KINDS (owner, 6 Oct 2026): a deadline in his words sets the work's priority, from this one read (review of #574).
+    if (row.card_id) await applyFirstReadDeadline(env, { cardId: row.card_id, decision: understood.brief.decision, written: `${subject}\n${written}`, now: new Date(row.received_at) }).catch((err) => console.error("applying a deadline failed", err));
+    /*
+     * WHAT HIS REPLY SAYS ABOUT THE CARD ITSELF IS THE FIRST READ'S (20 Nov 2026): hand-off, take-back, a second
+     * partner's "approved", cc and "back on <day>" are decided here, from the decision just saved, and no longer by
+     * keywords at the reply door. With no decision (no reader answered within the ten minutes), the keywords act, logged.
+     * Before the Got it, so an email that only handed the card on gets the hand-off email, not a Got it as well.
+     */
+    /*
+     * A PART FOR ANOTHER OF HIS JOBS GOES THERE FIRST (1 Dec 2026, #621), so the rest of this read (hand-off, cc, the asks
+     * and the Got it) is about the card the email is really for when all of it moved.
+     */
+    const movedTo = before.did ? null : await (await import("./firstReadDecides")).sendPartsWhereTheyBelong(env, { inboundId: row.id, messageId: row.message_id, receivedAt: row.received_at, decision: understood.brief.decision }).catch((err) => {
+      console.error("sending a reply's parts where they belong failed", err);
+      return null;
+    });
+    if (movedTo) {
+      const to = await env.WP_OS_DB.prepare("SELECT id, title, owner_id, prompt, state, kind, held_reason FROM work_card WHERE id = ?1").bind(movedTo).first<{ id: string; title: string; owner_id: string | null; prompt: string | null; state: string; kind: string | null; held_reason: string | null }>();
+      if (to) row = { ...row, card_id: to.id, title: to.title, owner_id: to.owner_id, prompt: to.prompt, state: to.state, kind: to.kind, held_reason: to.held_reason };
     }
-    const to = job?.folded ? await env.WP_OS_DB.prepare("SELECT id, title, owner_id, prompt, state, kind, held_reason FROM work_card WHERE id = ?1").bind(job.cardId).first<{ id: string; title: string; owner_id: string | null; prompt: string | null; state: string; kind: string | null; held_reason: string | null }>() : null;
-    if (to) row = { ...row, card_id: to.id, title: to.title, owner_id: to.owner_id, prompt: to.prompt, state: to.state, kind: to.kind, held_reason: to.held_reason };
+    /* "Land it now" is a tracked job (`landNow.ts`). Only the model's reading, and only his own words, start it. */
+    if (understood.brief.decision?.landNow) {
+      let job: { cardId: string; folded: boolean } | null = null;
+      try {
+        const { takeLandNow } = await import("./landNow");
+        // A claim an earlier attempt made and never gave a job would swallow this one.
+        if (before.unfinished) await env.WP_OS_DB.prepare("DELETE FROM work_card_land_now WHERE message_key = ?1 AND work_card_id IS NULL").bind(row.id).run();
+        job = await takeLandNow(env, { partnerEmail: partner.email, words: written, part: understood.brief.decision.landNow.part, messageKey: row.id, cardId: movedTo ?? row.card_id, freshCard: !isReply, sites: understood.brief.decision.sites ?? null });
+      } catch (err) {
+        /* Nothing may say "Got it" to a job that was not made: the email is read again next tick. */
+        console.error("land now:", err);
+        await env.WP_OS_DB.prepare("UPDATE partner_understood SET detail = ?2, brief_json = NULL WHERE inbound_message_id = ?1").bind(row.id, waitingNote(mine, now, "the land-now job could not be made")).run();
+        return false;
+      }
+      const to = job?.folded ? await env.WP_OS_DB.prepare("SELECT id, title, owner_id, prompt, state, kind, held_reason FROM work_card WHERE id = ?1").bind(job.cardId).first<{ id: string; title: string; owner_id: string | null; prompt: string | null; state: string; kind: string | null; held_reason: string | null }>() : null;
+      if (to) row = { ...row, card_id: to.id, title: to.title, owner_id: to.owner_id, prompt: to.prompt, state: to.state, kind: to.kind, held_reason: to.held_reason };
+    }
+    /* Read after all, and it asks for no landing: the card the word list opened is closed onto this email's own. */
+    // No decision in the reading is not a reading that says no landing: the card stays.
+    if (understood.brief.decision && !understood.brief.decision.landNow) await (await import("./landNow")).closeUnreadLandNow(env, row.id, row.card_id).catch((err) => console.error("land now, unread card:", err));
+    if (!before.did) await (await import("./firstReadDecides")).decideReplyWords(env, { inboundId: row.id, messageId: row.message_id, receivedAt: row.received_at, decision: understood.brief.decision }).catch((err) => console.error("deciding a reply's words failed", err));
   }
-  /* Read after all, and it asks for no landing: the card the word list opened is closed onto this email's own. */
-  // No decision in the reading is not a reading that says no landing: the card stays.
-  if (understood.brief.decision && !understood.brief.decision.landNow) await (await import("./landNow")).closeUnreadLandNow(env, row.id, row.card_id).catch((err) => console.error("land now, unread card:", err));
-  if (!before.did) await (await import("./firstReadDecides")).decideReplyWords(env, { inboundId: row.id, messageId: row.message_id, receivedAt: row.received_at, decision: understood.brief.decision }).catch((err) => console.error("deciding a reply's words failed", err));
   mine.did = true;
   await holdWaiting(env, row.id, waitingNote(mine, now, "read; the Got it is next", READ_LEASE_MINUTES));
-  if (understood.none) {
+  /* A copied "approved" may ask for nothing new and still be one she thinks counted: she is told it did not. */
+  const said = understood.brief.decision;
+  const readsAsOrder = Boolean(said && (said.kind !== "nothing" || said.landNow || said.handOffTo || said.takeBack));
+  if (understood.none && !(copied && readsAsOrder)) {
     await settle(env, row.id, "NOTHING_ASKED", understood.via, 0, understood.asks.length ? "he asked for nothing (a thank-you or an FYI)" : "no words to quote");
     return false;
   }
-  const { asks, via } = understood;
+  const { via } = understood;
+  const asks = copied ? [] : understood.asks;
   const seqBase = (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM partner_ask WHERE work_card_id = ?1 AND inbound_message_id <> ?2").bind(row.card_id, row.id).first<{ n: number }>())?.n ?? 0;
   for (let i = 0; i < asks.length; i += 1) {
     await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO partner_ask (id, work_card_id, inbound_message_id, seq, words, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
@@ -1418,7 +1437,7 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
     return false;
   }
   const answered = await env.WP_OS_DB.prepare("SELECT 1 AS x FROM work_card_notice WHERE work_card_id = ?1 AND sent = 1 AND sent_at >= ?2 LIMIT 1").bind(row.card_id, row.received_at).first<{ x: number }>();
-  if (answered) {
+  if (answered && !copied) {
     await settle(env, row.id, "NOT_SENT", via, asks.length, "the door already answered him on this card");
     return false;
   }
@@ -1449,7 +1468,7 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
   }
   const unopened = await filesNotOpened(env, row.card_id, row.received_at);
   const who = await employeeName(env, row.owner_id);
-  const email = gotItEmail({ employee: who, subject, asks, next, unopened, noted: understood.noted, filed, holds: understood.brief.holds, gave: isReply ? null : await whoGaveIt(env, row.card_id) });
+  const email = copied ? copiedNotice({ employee: who, subject, to: copiedTo }) : gotItEmail({ employee: who, subject, asks, next, unopened, noted: understood.noted, filed, holds: understood.brief.holds, gave: isReply ? null : await whoGaveIt(env, row.card_id) });
   const replyOnThread = await threadRootFor(env, row.card_id);
   await holdWaiting(env, row.id, `${SENDING}${now.toISOString()}${KEYED}`);
   const result = await sendOrPreview(env, {
@@ -1492,6 +1511,21 @@ export const TAKEN_OVER_NEXT = "I'll start on these as soon as the current round
 /** The Got it's "what happens next", the one rule both the live send and the dry run use. Pure. */
 export function gotItNext(heldReason: string | null | undefined, next: string): string {
   return isTakenOver(heldReason) ? TAKEN_OVER_NEXT : next;
+}
+
+/** What the writer of a copied email gets instead of a Got it: it is a note, and it approved nothing. Pure. */
+export function copiedNotice(input: { employee: string; subject: string; to: string }) {
+  return {
+    employee: input.employee,
+    what: `filed as a note — ${input.subject.slice(0, 80)}`,
+    tldr: "Your words did not count as an approval or an answer.",
+    tldrBullets: [] as string[],
+    sections: [
+      { label: "What I did", bullets: [`You wrote this to ${input.to || "someone else"} with this system copied, so I filed it on the job as a note.`, "Nothing was approved, landed or moved because of it."] },
+      { label: "Your call", bullets: ["To have it acted on, reply to this email and say it to me."] },
+    ] as Array<{ label: string; bullets: string[] }>,
+    details: null,
+  };
 }
 
 /** The "Got it" itself: his asks in his words, every file that could not be opened, what happens next. Pure. */

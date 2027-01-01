@@ -56,6 +56,8 @@ export async function firstReadOf(env: Env, cardId: string, opts: { after?: stri
           AND (?2 IS NULL OR m.received_at > ?2)
           AND (?3 IS NULL OR m.received_at <= ?3)
           AND (?4 IS NULL OR lower(json_extract(m.mail_authority_json, '$.partner')) = ?4)
+          -- Words written to somebody else, with this system copied, are nobody's reply to a card.
+          AND json_extract(m.mail_authority_json, '$.copied_to') IS NULL
         ORDER BY m.received_at DESC LIMIT 1`,
     )
       .bind(cardId, opts.after ?? null, until, opts.from?.trim().toLowerCase() ?? null)
