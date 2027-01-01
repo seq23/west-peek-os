@@ -198,7 +198,7 @@ async function companyForTitle(env: Env, title: string): Promise<CompanyForTitle
   const m = /^(?:Deck|Deal flow|Scouted):\s*(.+?)(?:\s+Deck)?$/i.exec(title.trim());
   if (!m) return null;
   const name = m[1]!.trim();
-  // THE WHOLE NAME, NEVER ITS START (1 Jan 2027): a prefix test handed "Deck: Mercury" the record of "Mercury Bio".
+  // THE WHOLE NAME, NEVER ITS START (1 Jan 2027): a prefix test handed "Deck: Example" the record of "Example Quill".
   // The second spelling keeps a company whose own name ends in "Deck". `=`, not LIKE: D1 refuses a pattern over 50 bytes.
   const asWritten = title.trim().slice(title.trim().indexOf(":") + 1).trim();
   return env.WP_OS_DB.prepare(
