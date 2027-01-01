@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { appendEvent } from "../events";
-import { readDeck } from "./deckReader";
+import { deckReadingLines, readDeck } from "./deckReader";
 import { decodeHeader, deckLinks, messageText, pdfAttachments, readMail, unreadableDeckAttachments } from "../effects/mail";
 import { dealFromMessage, intakeDealFromEmail } from "./dealIntake";
 import { createWorkCardInternal } from "./workCards";
@@ -164,6 +164,28 @@ async function handOffToAnalyst(env: Env, deck: { id: string; work_card_id: stri
 
 /** The hand-off, reachable for a test that has no model to read a deck with. */
 export const __handOffToAnalystForTests = handOffToAnalyst;
+
+/**
+ * THE READING GOES ON THE CARD, as the card itself says it will. Handed to the worker's prompt alone, it was lost to
+ * anyone who got the card's words instead: a takeover or a hand-off. The card is read from the row, because a hand-off
+ * in this same run may have moved the deck. Best-effort: the reading is already stored.
+ */
+async function addReadingToCard(env: Env, deckId: string, applied: string): Promise<void> {
+  try {
+    const deck = await env.WP_OS_DB.prepare("SELECT work_card_id, filename, applied_json, read_at FROM pending_deck WHERE id = ?1")
+      .bind(deckId)
+      .first<{ work_card_id: string | null; filename: string; applied_json: string | null; read_at: string | null }>();
+    const lines = deck ? deckReadingLines({ ...deck, applied_json: applied }) : [];
+    if (!deck?.work_card_id || lines.length === 0) return;
+    await env.WP_OS_DB.prepare(
+      "UPDATE work_card SET description = COALESCE(description, '') || ?2 WHERE id = ?1 AND state IN ('OPEN','IN_PROGRESS','BLOCKED')",
+    )
+      .bind(deck.work_card_id, `\n\n--- the deck's reading ---\n${lines.join("\n")}`)
+      .run();
+  } catch (err) {
+    console.error("deck_reading: the reading could not be added to its card", err);
+  }
+}
 
 export async function runDeckReading(env: Env): Promise<{ read: number; failed: number; skipped: number; deferred: number; retrying: number }> {
   // No bucket means nothing can be read, and saying "no decks waiting" would be a lie about a
@@ -511,14 +533,13 @@ export async function runDeckReading(env: Env): Promise<{ read: number; failed: 
       }
     }
 
+    const applied = JSON.stringify({ filled, corrected, rename_proposed: renameProposed, claims: reading.reading.claims, missing: reading.reading.missing });
     await env.WP_OS_DB.prepare(
       "UPDATE pending_deck SET state = 'READ', applied_json = ?2, read_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1",
     )
-      .bind(
-        deck.id,
-        JSON.stringify({ filled, corrected, rename_proposed: renameProposed, claims: reading.reading.claims, missing: reading.reading.missing }),
-      )
+      .bind(deck.id, applied)
       .run();
+    await addReadingToCard(env, deck.id, applied);
 
     /*
      * WHAT THE DECK CLAIMS IS NOT WHAT THE FIRM KNOWS. The filled fields are stamped with their
