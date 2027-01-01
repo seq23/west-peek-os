@@ -77,7 +77,7 @@ import { routeFor, runInOrder } from "../lib/model-roles.mjs";
 import { runAgyWorker } from "../chiefs/agy-lane.mjs";
 import { HELPER_DENY } from "../chiefs/helper.mjs";
 import { withSelfReviewFixed, writeSelfReview } from "../lib/pr-self-review.mjs";
-import { landLinesNote, parseLandCheck, sortCodes, writeLandLines } from "../lib/pr-land-lines.mjs";
+import { landLinesNote, parseLandCheck, reviewNeededLine, sortCodes, writeLandLines } from "../lib/pr-land-lines.mjs";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -1964,6 +1964,35 @@ export async function applyPagesEnv(pagesEnv, env, progress, registry = null, op
 
 // ── The duty ─────────────────────────────────────────────────────────────────────────────────
 
+/** One read of `land --check <pr>`: read-only, exit 0 nothing to fix | 1 the list | 75 GitHub unread. */
+async function readLandCheck({ land, number, cwd, signal }) {
+  try {
+    const { stdout, stderr } = await sh(land, ["--check", String(number)], { cwd, env: process.env, timeout: 5 * 60_000, signal });
+    return { code: 0, out: `${stdout}\n${stderr}` };
+  } catch (err) {
+    return { code: typeof err?.code === "number" ? err.code : 1, out: `${err?.stdout ?? ""}\n${err?.stderr ?? ""}` };
+  }
+}
+
+/**
+ * A GREEN BUILD SAYS THEN THAT ITS PR WAITS ON A REVIEWER (31 Dec 2026). Only LAND asked, so a review was first asked for
+ * after the partner had approved the preview. The answer is a line on the report and never stops the preview: a check
+ * that could not be read is said in the progress log, and LAND reads it again before anything merges.
+ */
+async function reviewNeededOn({ number, cwd, signal, progress }) {
+  const land = path.join(homedir(), "bin", "land");
+  if (!existsSync(land)) {
+    progress(`whether PR #${number} needs a review was not read: ${land} is not on this Mac`);
+    return null;
+  }
+  progress(`land --check #${number}`);
+  const read = await readLandCheck({ land, number, cwd, signal });
+  const line = reviewNeededLine(number, read.out);
+  if (line) progress(line);
+  else if (read.code !== 0 && !parseLandCheck(read.out).codes.length) progress(`whether PR #${number} needs a review was not read: land --check exit ${read.code}`);
+  return line;
+}
+
 /**
  * Run one phase. Always returns a report object; never throws for a job-level failure (the
  * claimer reports what comes back). Throws only when the job itself is malformed.
@@ -1976,14 +2005,7 @@ export async function applyPagesEnv(pagesEnv, env, progress, registry = null, op
  * `deps` lets the self-test drive land and the model. Returns `{ ok: true, line }` or `{ ok: false, reason }`.
  */
 export async function landLinesFirst({ job, names, jobDir, packageDir, attachments, ctx, progress, land }, deps = {}) {
-  const check = deps.check ?? (async () => {
-    try {
-      const { stdout, stderr } = await sh(land, ["--check", String(job.pr.number)], { cwd: names.worktree, env: process.env, timeout: 5 * 60_000, signal: ctx.signal });
-      return { code: 0, out: `${stdout}\n${stderr}` };
-    } catch (err) {
-      return { code: typeof err?.code === "number" ? err.code : 1, out: `${err?.stdout ?? ""}\n${err?.stderr ?? ""}` };
-    }
-  });
+  const check = deps.check ?? (() => readLandCheck({ land, number: job.pr.number, cwd: names.worktree, signal: ctx.signal }));
   const turn = deps.turn ?? (async (note, linesPath) => {
     const prompt = `${readPorterPrompt(job.phase)}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath: linesPath, planText: job.plan?.text ?? null, landOutput: null, mergeSha: null, attachments, extraLines: [] })}\n\n${note}`;
     writeFileSync(path.join(jobDir, "prompt-LAND-lines.md"), prompt);
@@ -2397,6 +2419,7 @@ async function runPhase(job, ctx) {
     const firstRun = previewUrl ? await firstRunOn(names.worktree, previewUrl, ctx.env, secrets.allowed, progress) : { ok: true, line: "first run: this repo has no preview to run it on" };
     if (!firstRun.ok && !firstRun.waits_seconds) return { phase, status: "failed", reason: firstRun.line, ...carried };
     const changedFiles = await changedFilesFor(names.worktree, pr.number, headBefore);
+    const reviewNeeded = checks.state === "GREEN" ? await reviewNeededOn({ number: pr.number, cwd: names.worktree, signal: ctx.signal, progress }) : null;
     const carriedJobs = carriedJobsOf(job, (branch) => branchIsAncestor(names.worktree, branch));
     const report = {
       phase,
@@ -2413,6 +2436,7 @@ async function runPhase(job, ctx) {
       head_before: headBefore ?? undefined,
       check_state: checks.state,
       check_url: checks.url ?? undefined,
+      ...(reviewNeeded ? { review_needed: reviewNeeded } : {}),
       preview_url: previewUrl ?? undefined,
       changed_files: changedFiles,
       // The model's own proof, then what the SCRIPT did about delivery config — in that order, so
@@ -3175,6 +3199,7 @@ async function runSeveral(job, ctx) {
     const building = new Set(partsToBuild(job, parts).map((p) => p.repo));
     const heads = [];
     const finished = [];
+    const reviews = [];
     for (const p of parts) {
       if (building.has(p.repo)) {
         progress(`BUILD of ${p.repo}, the one-repo road`);
@@ -3188,6 +3213,7 @@ async function runSeveral(job, ctx) {
         joinPartReport(joined, p.repo, r);
         if (r.change_name) changeNames.add(r.change_name);
         if (r.notes) notes.push(`${p.repo}: ${r.notes}`);
+        if (r.review_needed) reviews.push(`${p.repo}: ${r.review_needed}`);
         reports.push({ repo: p.repo, pr_url: r.pr_url, pr_number: r.pr_number, branch: r.branch, check_state: r.check_state, check_url: r.check_url, preview_url: r.preview_url, changed_files: r.changed_files, proof: r.proof || undefined, head_sha: r.head_sha });
         continue;
       }
@@ -3203,6 +3229,8 @@ async function runSeveral(job, ctx) {
       const undeployed = undeployedPreviewReason(checks.state, previewUrl, p.pages_hosts, pr.url);
       if (undeployed) return { phase, status: "failed", reason: `${p.repo}: ${undeployed}`, parts: reports };
       const changedFiles = await changedFilesFor(p.names.worktree, pr.number);
+      const reviewNeeded = checks.state === "GREEN" ? await reviewNeededOn({ number: pr.number, cwd: p.names.worktree, signal: ctx.signal, progress }) : null;
+      if (reviewNeeded) reviews.push(`${p.repo}: ${reviewNeeded}`);
       reports.push({ repo: p.repo, pr_url: pr.url, pr_number: pr.number, branch: p.names.branch, check_state: checks.state, check_url: checks.url ?? undefined, preview_url: previewUrl ?? undefined, changed_files: changedFiles, proof: undefined });
     }
     // A REBUILD THAT MOVED NOTHING IN ANY REPO FAILS, as the one-repo path does: never the old preview offered as his changes.
@@ -3222,6 +3250,7 @@ async function runSeveral(job, ctx) {
       check_state: red.some((r) => r.check_state === "RED") ? "RED" : red.length ? "PENDING" : "GREEN",
       proof: reports.map((r) => `── ${r.repo} ──\n${r.proof ?? "(re-observed; built in an earlier run)"}`).join("\n\n"),
       parts: reports,
+      ...(reviews.length ? { review_needed: reviews.join(" · ") } : {}),
       // What THIS rebuild reported, across every repo rebuilt (absent when none was).
       ...(anyRebuilt ? joinedFields(joined) : {}),
       reason: red.length ? `not every PR is green: ${red.map((r) => `${r.repo} ${r.check_state} (${r.pr_url})`).join(", ")}` : undefined,
