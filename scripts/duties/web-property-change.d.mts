@@ -7,7 +7,10 @@ export function privateProofFor(
   ctx: unknown,
   jobDir: string,
   progress: (line: string) => void,
-): Promise<{ ok: boolean; checked: number; line?: string | null; reason?: string; files?: string[] }>;
+  source?: { diff: string | null; blobs?: Map<string, string> } | null,
+): Promise<{ ok: boolean; checked: number; line?: string | null; reason?: string; files?: string[]; unknown?: boolean }>;
+/** The commit already on GitHub for the first of these branches that has one; "" when none does. */
+export function publishedHeadOf(worktree: string, branches: readonly (string | null | undefined)[]): Promise<string>;
 /**
  * Types for the two pure readers `tests/porterNotices.test.ts` holds to the Worker's own
  * (`cleanPreviewUrls` in src/shared/work/porterNotices.ts) — one rule, two runtimes, the same answers.
@@ -114,6 +117,7 @@ export function landLinesFirst(
     turn?: (note: string, linesPath: string) => Promise<unknown>;
     write?: (lines: any, codes: any) => { ok: boolean; line?: string; tag?: string; why?: string };
     review?: (reviewer: ReadonlyArray<{ code: string; why: string }>) => Promise<{ ok: boolean; line?: string; reason?: string; waits_seconds?: number }>;
+    mayPublish?: (text: string) => Promise<{ ok: boolean; unknown?: boolean; reason?: string }>;
   },
 ): Promise<{ ok: boolean; line?: string; reason?: string; waits_seconds?: number }>;
 export function rebuildBlock(job: any): string[];

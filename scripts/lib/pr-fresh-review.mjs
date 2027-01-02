@@ -126,7 +126,7 @@ export function freshReviewPrompt({ number, url, head, why, request, plan, outPa
  * `{ text, spent }` · `postPass(line)` and `postFail(body)` → `{ ok, out }`. Returns `{ ok: true, line }` or
  * `{ ok: false, reason, waits_seconds? }`.
  */
-export async function freshReview({ number, runId, reviewer, privateJob = false }, { view, turn, postPass, postFail }) {
+export async function freshReview({ number, runId, reviewer, privateJob = false }, { view, turn, postPass, postFail, mayPublish }) {
   const notDone = (why, more = {}) => ({ ok: false, reason: `NAMED STOP [LAND_REVIEW_NOT_DONE] PR #${number} needs a fresh review before it lands and none was finished, so nothing was posted or landed: ${why}`.slice(0, 1200), ...more });
   const failed = (head, what) => ({ ok: false, reason: `NAMED STOP [LAND_REVIEW_FAILED] a fresh reviewer read PR #${number} at ${head.slice(0, 8)} and it does not pass, so it was not landed: ${what}`.slice(0, 1500) });
   const alreadyFailed = ({ comments, head, headAt }) => {
@@ -148,10 +148,12 @@ export async function freshReview({ number, runId, reviewer, privateJob = false 
   const current = alreadyFailed(now);
   if (current) return current;
 
-  // Private as the Worker marked it, or as the script routed this very turn: either keeps the notes off the public PR.
-  const held = privateJob || said.private === true;
   const head = before.head.slice(0, 12);
   const notes = ruling.findings.map((f) => `- ${f.blocking ? "Blocking" : "Note"}: ${f.finding}`).join("\n");
+  // Private as the Worker marked it, as the script routed this very turn, or the reviewer's own words failing the check
+  // a push passes: any of them keeps the notes off the public PR. No check, no notes.
+  const clear = privateJob || said.private === true ? null : await Promise.resolve(mayPublish?.(`${notes}\n${ruling.lookedAt}`)).catch(() => null);
+  const held = !clear?.ok;
   if (!ruling.pass) {
     const posted = await postFail(`VERDICT: fail at ${head}\n\nA fresh reviewer (landing run ${runId}), not the builder, read this commit.\n\n${held ? "It does not pass; findings are on the card." : notes}`);
     return failed(before.head, `${ruling.findings.map((f) => f.finding).join("; ").slice(0, 1000)}${posted.ok ? "" : " (the findings could not be posted on the pull request)"}`);

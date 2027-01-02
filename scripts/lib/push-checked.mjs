@@ -93,7 +93,9 @@ async function outgoing(cwd, revs, extraText) {
  * Returns { ok: true, head, line } or { ok: false, tag, reason, head }. Never pushes main.
  */
 export async function pushChecked({ cwd, branch, check, extraText = [] }) {
-  const refused = (tag, reason, head = null) => ({ ok: false, tag, head, reason: `${tag} Nothing was pushed: ${reason}` });
+  // A branch already on GitHub keeps what it had: only this round is said to be unpushed.
+  let already = false;
+  const refused = (tag, reason, head = null) => ({ ok: false, tag, head, reason: `${tag} Nothing was pushed${already ? " from this round (what the branch already had on GitHub is still there)" : ""}: ${reason}` });
   if (PROTECTED.has(String(branch ?? ""))) return refused("NAMED STOP [PUSH_REFUSED]", `"${branch}" is not a job's branch`);
   let head = null;
   let source;
@@ -104,10 +106,11 @@ export async function pushChecked({ cwd, branch, check, extraText = [] }) {
     if (on !== branch) return refused("NAMED STOP [PUSH_REFUSED]", `the worktree is on "${on}", not the job's branch "${branch}"`);
     head = (await git(cwd, ["rev-parse", "HEAD"])).trim();
     const { revs, refs } = await unpublished(cwd, head);
+    already = refs.has(`refs/heads/${branch}`);
     const { commits, ...read } = await outgoing(cwd, revs, extraText);
     source = read;
     // No new commit and the branch is already there (it may have moved on without us): there is nothing to send.
-    nothingNew = commits === 0 && refs.has(`refs/heads/${branch}`);
+    nothingNew = commits === 0 && already;
     verdict = await check(source);
   } catch (err) {
     return refused(CHECK_NOT_RUN, `the privacy check could not run (${String(err instanceof Error ? err.message : err).slice(0, 300)})`, head);
@@ -116,7 +119,8 @@ export async function pushChecked({ cwd, branch, check, extraText = [] }) {
   if (nothingNew) return { ok: true, head, line: verdict.line ?? null };
   try {
     // Exactly the commit that was read, never whatever the branch has become since.
-    await git(cwd, ["push", "-q", "origin", `${head}:refs/heads/${branch}`]);
+    // No tags go with it: an annotated tag's words were never read.
+    await git(cwd, ["push", "-q", "--no-follow-tags", "origin", `${head}:refs/heads/${branch}`]);
   } catch (err) {
     return { ok: false, tag: "NAMED STOP [PUSH_REFUSED]", head, reason: `NAMED STOP [PUSH_REFUSED] git could not push ${branch}: ${String(err instanceof Error ? err.message : err).slice(0, 300)}` };
   }
@@ -127,7 +131,7 @@ export async function pushChecked({ cwd, branch, check, extraText = [] }) {
 /**
  * AFTER A PRIVATE STOP THE WORK STAYS HERE. The commits are kept under refs/held/, which no push sends, and the
  * branch goes back to before them: left on the branch they would be in the history of every later push, so no
- * rebuild could ever pass. Answers the ref, or null when it could not be made (then nothing is moved).
+ * rebuild could ever pass. Answers the ref, or null when the branch could not be moved back (`HELD_STUCK`).
  */
 export async function holdBack(cwd, branch, head) {
   if (!head) return null;
@@ -135,12 +139,38 @@ export async function holdBack(cwd, branch, head) {
     const ref = `refs/held/${branch}/${head.slice(0, 12)}`;
     await git(cwd, ["update-ref", ref, head]);
     const mine = (await git(cwd, ["rev-list", "--ignore-missing", "--first-parent", "--reverse", "--stdin"], (await unpublished(cwd, head)).revs)).split("\n").filter(Boolean);
-    // --keep never throws away an uncommitted change: it refuses instead, and the branch stays where it is.
-    if (mine.length) await git(cwd, ["reset", "-q", "--keep", `${mine[0]}^`]).catch(() => {});
+    if (mine.length) {
+      const base = `${mine[0]}^`;
+      try {
+        await git(cwd, ["reset", "-q", "--keep", base]);
+      } catch {
+        // --keep refuses over an uncommitted edit of the same file. The edit is saved beside the held commits first,
+        // then the branch moves, or every later rebuild would stop on the same commits.
+        const wip = (await git(cwd, ["stash", "create"])).trim();
+        if (wip) await git(cwd, ["update-ref", `${ref}-uncommitted`, wip]);
+        await git(cwd, ["reset", "-q", "--hard", base]);
+      }
+    }
     return ref;
   } catch {
     return null;
   }
+}
+
+/** The stop that says held work is still on its branch: the Worker tells the chief of staff (`HELD_STUCK_STOP`). */
+export const HELD_STUCK = "NAMED STOP [HELD_WORK_STUCK]";
+
+/** A HOLD THAT COULD NOT MOVE THE BRANCH IS FINISHED BEFORE THE NEXT ROUND, so it does not stop that round too. */
+export async function holdLeftOver(cwd, branch) {
+  const held = (await git(cwd, ["for-each-ref", "--format=%(objectname)", `refs/held/${branch}/`]).catch(() => "")).split("\n").filter(Boolean);
+  for (const sha of held) {
+    // merge-base answers "no" by exiting non-zero; the saved uncommitted edits are never ancestors.
+    const onBranch = await git(cwd, ["merge-base", "--is-ancestor", sha, "HEAD"]).then(() => true, () => false);
+    // One GitHub already has was let through since it was held: nothing above it is moved off for it.
+    const published = onBranch && (await git(cwd, ["branch", "-r", "--contains", sha]).catch(() => "")).trim() !== "";
+    if (onBranch && !published) return holdBack(cwd, branch, (await git(cwd, ["rev-parse", "HEAD"])).trim());
+  }
+  return null;
 }
 
 /**

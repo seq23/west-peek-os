@@ -1513,6 +1513,19 @@ describe("the developer may direct any job with a work instruction, and with not
     expect(String(held.block_needed), "the Mac's tag and advice are not repeated to him").not.toMatch(/NAMED STOP|What you can do/);
   });
 
+  it("held work that could not leave its branch is handed to the chief of staff once", async () => {
+    const id = await atPreview("stuck1", SCOOTER);
+    const told = async () => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.held_stuck_handed_to_chief'").bind(id).first<{ n: number }>())!.n;
+    const notes = async () => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card WHERE owner_id IN ('aie_walker', 'aie_wren') AND title LIKE 'Held work is stuck:%'").first<{ n: number }>())!.n;
+    for (let i = 0; i < 2; i += 1) {
+      expect((await door(id, `rebuild the dashboard to the full scope ${i}`)).status).toBe(200);
+      await tickFor(id);
+      await macReports(id, { phase: "BUILD", status: "failed", reason: "NAMED STOP [HELD_WORK_STUCK] the held work could not be moved off the branch. NAMED STOP [PRIVATE_HELD] Nothing was pushed: a file is private" });
+      await tickFor(id);
+      expect([await told(), await notes()]).toEqual([1, 1]);
+    }
+  });
+
   /** 14 Nov 2026: review findings for a developer rebuild that is queued (not waiting on a word) join it, still staged. */
   it("the tail door adds to a queued developer rebuild, keeping it staged and quiet; a job with no rebuild of hers is refused", async () => {
     const id = await atPreview("dev10", SCOOTER);

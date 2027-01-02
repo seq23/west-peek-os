@@ -25,7 +25,7 @@ import { holdsHost, hostsSentence, pagesHostsOf, partsFor, readWebPropertyAsk, s
 import { loadRegistry, recordRepoFacts, registryEntryFor } from "./webPropertyRegistry";
 import { outboundFilesFor } from "./workCardFiles";
 import { recordDnsWaits } from "./dnsWaits";
-import { DNS_RECHECK_MINUTES, DNS_WAIT_DAYS, PRIVATE_HELD_STOP, privateHeldWhy, asksNoApprovalYet, missingSecretLine, waitDetail } from "../../shared/work/porterWaits";
+import { DNS_RECHECK_MINUTES, DNS_WAIT_DAYS, HELD_STUCK_STOP, PRIVATE_HELD_STOP, privateHeldWhy, asksNoApprovalYet, missingSecretLine, waitDetail } from "../../shared/work/porterWaits";
 import { dueLine } from "../../shared/intake/dueTime";
 import type { MissingSecret } from "../../shared/work/localJobs";
 import { doneLines } from "../../shared/work/partnerPractices";
@@ -2267,6 +2267,7 @@ export async function applyReport(
       await update(env, card.id, { pr_url: agg.pr_url, check_state: agg.check_state, check_green_at: agg.check_green_at, preview_url: agg.preview_url, build_proof: agg.build_proof });
     }
     await appendFinding(env, card.id, `${report.phase} failed on the Mac: ${report.reason}`);
+    if ((report.reason ?? "").includes(HELD_STUCK_STOP)) await handHeldStuckToChief(env, card);
     // A PRIVACY STOP IS NOT A FAILED ATTEMPT (2 Jan 2027): the same work would stop again. The partner hears which file
     // and what clears it, on the first try. A check that could not run keeps its retries.
     if ((report.reason ?? "").includes(PRIVATE_HELD_STOP)) {
@@ -4011,6 +4012,19 @@ export async function handQuestionToChief(env: Env, card: WebPropertyChangeCard,
   if (!handed) return false;
   await appendEvent(env, { eventType: "work_card.question_handed_to_chief", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { question: asked, to: handed.chief, chief_card: handed.card } });
   return true;
+}
+
+/** Held work the Mac could not move off its branch: the chief of staff is told, once for the card. */
+async function handHeldStuckToChief(env: Env, card: WebPropertyChangeCard): Promise<void> {
+  const had = await env.WP_OS_DB.prepare(
+    "SELECT 1 AS hit FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.held_stuck_handed_to_chief' LIMIT 1",
+  ).bind(card.id).first<{ hit: number }>();
+  if (had) return;
+  const words = `Porter held work back from the change on "${card.title.slice(0, 120)}" (${card.id}) because of a private document, and could not move it off its branch on the Mac. Porter tries again before the next build. If the card stops again, this is why. This approves nothing.`;
+  // Nobody to hand it to leaves no record, so the next report tries again; the finding on the card says it either way.
+  const handed = await fileCardTurn(env, card, words, `Held work is stuck: ${card.title}`);
+  if (!handed) return;
+  await appendEvent(env, { eventType: "work_card.held_stuck_handed_to_chief", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { to: handed.chief, chief_card: handed.card } });
 }
 
 /** A turn for the chief of staff who takes this card's partner: Walker then Wren, or Wren. Null when neither can be filed. */
