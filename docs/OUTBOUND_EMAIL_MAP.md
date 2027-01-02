@@ -44,6 +44,21 @@ kinds listed `inbox` in `src/shared/email/ownerMail.ts`; the rest of hers go to 
 
 Not senders: HeyReach (via 8raise) is LinkedIn, not email.
 
+## The last look before an outside email leaves
+
+`src/worker/services/agentMailGate.ts` reads the finished letter, text and HTML, at the four places in the Worker that
+hand an employee's mail to a transport (the approved effect, the brand send, a chief's reply, a preview approval):
+
+- Mail to an outside address with no partner's yes on record must end with the AI line as its last line, in the text
+  and in the HTML; otherwise nothing is sent (`AI_DISCLOSURE_MISSING`). Mail a partner approved, or typed themselves,
+  needs none.
+- Mail signed as Scooter is held (`SCOOTER_HOLD`) until he approves that letter or has "Send as me instead" on,
+  mail the other partner typed included.
+- A read that fails is a refusal. A sign-off woven into a sentence of the body is not caught.
+
+A weekly job, `injection_canary` (Mondays), puts a TEST message carrying an instruction through the stranger door and
+fails loudly if the instruction shows up anywhere that gives it authority.
+
 ## Inventory
 
 **Who gets the outside footer (owner's ruling, 26 Dec 2026).** Mail a partner types themselves, one-to-one, goes exactly as typed, with no footer. AI-drafted mail, brand mail, a chief's mail and anything a machine login files carry the unsubscribe link and postal address (`footerAtSend`; `tests/partnerTypedFooter.test.ts`).

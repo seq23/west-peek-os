@@ -337,7 +337,7 @@ function selfTest() {
   say(noStrip.violations.some((v) => /does not import claudeChildEnv/.test(v)) && noStrip.violations.some((v) => /defines its own claudeChildEnv/.test(v)), "a duty script with its own env copy instead of the shared vault strip is caught");
   const missingSession = check({ ...files, door: files.door.replace("await openPartnerSession(env", "await otherRunner(env") });
   say(missingSession.violations.some((v) => /when no model could read it/.test(v)), "an unread email that names a chief must open that chief's session");
-  const nameFirst = check({ ...files, door: files.door.replace("const written = await readableMessage(", "const early = addresseeIn(written); const written = await readableMessage(") });
+  const nameFirst = check({ ...files, door: files.door.replace("const written = fenceQuoted(await readableMessage(", "const early = addresseeIn(written); const written = fenceQuoted(await readableMessage(") });
   say(nameFirst.violations.some((v) => /before the chief has read/.test(v)), "a name match ahead of the chief's read must be refused");
   const takenByPorter = check({ ...files, door: files.door.replace(/ web = null;/, " web = web;") });
   say(takenByPorter.violations.some((v) => /someone other than Porter/.test(v)), "work the read gave to someone else must never be a website job");

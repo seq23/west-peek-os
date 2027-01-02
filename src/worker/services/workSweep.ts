@@ -36,8 +36,9 @@ import { PRODUCTIONS_PARTNER } from "../../shared/registry/partners";
 import { confidentialSeatRead, privateCard } from "./partnerUnderstood";
 import { businessesFor } from "../../shared/brain/brainSections";
 import { PARTNER_SESSION_KIND, WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
+import { LOOK_CHIEFS, lookTitle, RESCUE_IS_HIGH } from "../../shared/work/agentWake";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { carriesAlertWords, markAlertWords } from "./alertMarks";
+import { carriesAlertWords, carryWords, markAlertWords, markWords, turnIsDataOnly, wordsAreOutside } from "./alertMarks";
 import { isFaultOnOurSide, isOurSideReason, isTechnicalBlock } from "../../shared/work/blocks";
 
 /**
@@ -192,34 +193,25 @@ function sweepContext(env: Env, firmScope: string): RouteContext {
  * work. 3: everything else, a page or scheduled session included.
  */
 const ORDINARY_RANK = 3;
+const IS_LOOK_SQL = `title IN (${LOOK_CHIEFS.map((c) => `'${lookTitle(c.name)}'`).join(", ")})`;
 const CLAIM_RANK_SQL = `CASE WHEN kind = '${PARTNER_SESSION_KIND}'
                   AND EXISTS (SELECT 1 FROM partner_session s WHERE s.work_card_id = work_card.id AND s.source = 'EMAIL')
              THEN CASE WHEN priority = 'URGENT' THEN 0 ELSE 1 END
-             WHEN priority = 'URGENT' THEN 2 ELSE ${ORDINARY_RANK} END`;
+             WHEN priority = 'URGENT' THEN 2
+             WHEN ${IS_LOOK_SQL} THEN ${ORDINARY_RANK + 1} ELSE ${ORDINARY_RANK} END`;
 
 /** RANKED: by `CLAIM_RANK_SQL`, then oldest. OLDEST: age alone, the turn that keeps ordinary work from starving (`sweepTick`). */
 export type ClaimTurn = "RANKED" | "OLDEST";
 
 /**
- * Claim the next waiting card, or null. The claim is the lock: the UPDATE is conditional on the
- * lease being free, so two runners racing for the same card cannot both win it.
+ * The cards a sweep may claim now: one WHERE, used by the claim and by the minute check (services/agentWake.ts).
+ * Each caller adds the attempt ceiling itself, on ?2, so the claim's own bound stays where its validator reads it.
  */
-export async function claimNextCard(env: Env, now: Date, turn: ClaimTurn = "RANKED"): Promise<SweepCard | null> {
-  const nowIso = now.toISOString();
+export async function claimableCards(now: Date, maxAttempts: number): Promise<{ where: string; binds: unknown[] }> {
   const { UNDERSTOOD_WINDOW_MINUTES, UNREAD_HELD_DAYS, WAITING_FOR_READER } = await import("./partnerUnderstood");
-  const candidate = await env.WP_OS_DB.prepare(
-    `SELECT id, title, kind, owner_id, state, COALESCE(work_attempts, 0) AS work_attempts, firm_scope,
-            requested_by_email, preview_first, result_recipient, preview_owner_id,
-            -- 0224: her words on the finished email. 0160: who handed the work on. Both ride to
-            -- replyToRequester on the card, because the reply is built in one place from one row.
-            requester_notes, requester_notes_by, assigned_from_card_id,
-            -- PARTNER_MESSAGE's whole instruction lives here — "how to do it", the Create door's own
-            -- field, and the email door's parsed ask (services/dealIntake.ts). Carried, never
-            -- interpreted here; see services/partnerMessage.ts.
-            prompt, next_action, waiting_until,
-            ${CLAIM_RANK_SQL} AS claim_rank
-       FROM work_card
-      WHERE owner_type = 'AI' AND owner_id IS NOT NULL
+  return {
+    where: `
+      owner_type = 'AI' AND owner_id IS NOT NULL
         AND state IN ('OPEN', 'IN_PROGRESS')
         -- HELD (0227, Wave D). Not a state value — see the long comment on that migration — so
         -- this clause, not the one above, is what keeps a held card out of the sweep's hands. A
@@ -233,7 +225,6 @@ export async function claimNextCard(env: Env, now: Date, turn: ClaimTurn = "RANK
         AND (COALESCE(work_card.kind, '') <> 'TLC_BRAND_TALK'
              OR EXISTS (SELECT 1 FROM work_card_note n WHERE n.work_card_id = work_card.id AND n.acknowledged_at IS NULL))
         AND (lease_until IS NULL OR lease_until < ?1)
-        AND COALESCE(work_attempts, 0) < ?2
         -- A CARD THE MAC HOLDS IS NOT WAITING (21 Sep 2026). Its LOCAL_JOB is queued or running;
         -- claiming it would spend a tick saying so while every younger card waits. It becomes
         -- claimable the moment the run is reported, failed or abandoned.
@@ -261,11 +252,43 @@ export async function claimNextCard(env: Env, now: Date, turn: ClaimTurn = "RANK
                (m.received_at >= ?3 AND NOT EXISTS (SELECT 1 FROM partner_understood u WHERE u.inbound_message_id = m.id AND u.state <> 'CLAIMED'))
                OR (m.received_at >= ?5 AND EXISTS (SELECT 1 FROM partner_understood w WHERE w.inbound_message_id = m.id AND w.state = 'CLAIMED' AND w.detail LIKE '${WAITING_FOR_READER}%'))
              )
-        )
+        )`,
+    binds: [now.toISOString(), maxAttempts, new Date(now.getTime() - UNDERSTOOD_WINDOW_MINUTES * 60_000).toISOString(), new Date(now.getTime() + 60_000).toISOString(), new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString()],
+  };
+}
+
+/** Blocked and not handed to a chief in the last day (?1 a day ago). */
+export const UNRUNG_BLOCKED_SQL = `c.state = 'BLOCKED' AND COALESCE(c.owner_id, '') NOT IN ('aie_wren', 'aie_walker') AND c.kind IS NOT '${PARTNER_SESSION_KIND}'
+        AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
+                         AND e.event_type = 'work_card.stuck_chief_handed' AND e.created_at > MAX(?1, COALESCE(c.blocked_at, '')))`;
+/** A job run of the last day (?1) that failed and no chief was told of. */
+export const UNRUNG_RUNS_SQL = `r.status IN ('FAILED', 'DEAD_LETTER') AND r.started_at > ?1
+        AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'job_run' AND e.object_id = r.id AND e.event_type = 'job_run.chief_rung')`;
+
+/**
+ * Claim the next waiting card, or null. The claim is the lock: the UPDATE is conditional on the
+ * lease being free, so two runners racing for the same card cannot both win it.
+ */
+export async function claimNextCard(env: Env, now: Date, turn: ClaimTurn = "RANKED"): Promise<SweepCard | null> {
+  const nowIso = now.toISOString();
+  const { where, binds } = await claimableCards(now, MAX_WORK_ATTEMPTS);
+  const candidate = await env.WP_OS_DB.prepare(
+    `SELECT id, title, kind, owner_id, state, COALESCE(work_attempts, 0) AS work_attempts, firm_scope,
+            requested_by_email, preview_first, result_recipient, preview_owner_id,
+            -- 0224: her words on the finished email. 0160: who handed the work on. Both ride to
+            -- replyToRequester on the card, because the reply is built in one place from one row.
+            requester_notes, requester_notes_by, assigned_from_card_id,
+            -- PARTNER_MESSAGE's whole instruction lives here — "how to do it", the Create door's own
+            -- field, and the email door's parsed ask (services/dealIntake.ts). Carried, never
+            -- interpreted here; see services/partnerMessage.ts.
+            prompt, next_action, waiting_until,
+            ${CLAIM_RANK_SQL} AS claim_rank
+       FROM work_card
+      WHERE ${where} AND COALESCE(work_attempts, 0) < ?2
       ORDER BY ${turn === "RANKED" ? "claim_rank ASC, " : ""}created_at ASC
       LIMIT 1`,
   )
-    .bind(nowIso, MAX_WORK_ATTEMPTS, new Date(now.getTime() - UNDERSTOOD_WINDOW_MINUTES * 60_000).toISOString(), new Date(now.getTime() + 60_000).toISOString(), new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString())
+    .bind(...binds)
     .first<SweepCard>();
   if (!candidate) return null;
   const lease = new Date(now.getTime() + LEASE_MINUTES * 60_000).toISOString();
@@ -674,19 +697,22 @@ export async function handStuckToChief(
   ).bind(card.id, chief, reason).first<{ id: string }>();
   let out: { ok: true; card: string; already?: true } | { ok: false; code: string };
   const alerted = await carriesAlertWords(env, card.id);
+  const outsider = await wordsAreOutside(env, card.id);
   if (openTurn?.id) {
     if (alerted) await markAlertWords(env, openTurn.id, card.firm_scope).run();
+    await carryWords(env, card.id, openTurn.id);
+    if (!a.partnerWait && !a.quiet) await env.WP_OS_DB.prepare(RESCUE_IS_HIGH).bind(openTurn.id, card.id).run();
     out = { ok: true, card: openTurn.id, already: true };
     // A partner wait's turn stays open until the partner answers, so each new ring wakes it for a fresh session
     // (26 Dec 2026): it looks again, never just sits filed. A session still running is left alone.
     if (a.partnerWait) {
-      const armed = await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = NULL, run_count = 0 WHERE work_card_id = ?1 AND (current_run_id IS NULL OR applied_run_id IS current_run_id)").bind(openTurn.id).run();
+      const armed = await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = NULL, run_count = 0, partner_words = 0 WHERE work_card_id = ?1 AND (current_run_id IS NULL OR applied_run_id IS current_run_id)").bind(openTurn.id).run();
       if (armed.meta.changes) {
         await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'OPEN', work_attempts = 0, lease_until = NULL, block_reason = NULL, waiting_until = NULL, waiting_for = NULL WHERE id = ?1 AND state NOT IN ('DONE','CANCELLED')").bind(openTurn.id).run();
       }
     }
   } else {
-    out = await fileChiefTurnOnce(env, chief, `${a.partnerWait ? "Watching" : a.quiet ? "Quiet" : "Stuck"}: ${card.title}`, words, card.firm_scope, undefined, { privately: alerted, outsideWords: alerted });
+    out = await fileChiefTurnOnce(env, chief, `${a.partnerWait ? "Watching" : a.quiet ? "Quiet" : "Stuck"}: ${card.title}`, words, card.firm_scope, undefined, { privately: alerted, outsideWords: alerted, dataOnly: outsider, rescues: a.partnerWait || a.quiet ? undefined : card.id });
   }
   await appendEvent(env, {
     eventType: "work_card.stuck_chief_handed",
@@ -714,6 +740,7 @@ export async function passStuckCard(env: Env, from: string, cardId: string, raw:
   if (!card) return { ok: false, code: "HANDOFF_REQUIRED" } as const;
   // A sender's words travel with the card AND with the note a turn writes about it, so both are asked.
   const alerted = await carriesAlertWords(env, cardId) || (!!fromCard && await carriesAlertWords(env, fromCard));
+  const limited = alerted || await turnIsDataOnly(env, cardId) || (!!fromCard && await turnIsDataOnly(env, fromCard));
   const open = await env.WP_OS_DB.prepare(
     `SELECT json_extract(e.payload_json, '$.chief_card') AS id FROM event_record e JOIN work_card t ON t.id = json_extract(e.payload_json, '$.chief_card')
       WHERE e.object_type = 'work_card' AND e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'
@@ -722,6 +749,7 @@ export async function passStuckCard(env: Env, from: string, cardId: string, raw:
   if (open?.id) {
     // Marked before the words land: a session that starts in between already has read-only tools.
     if (alerted) await markAlertWords(env, open.id, card.firm_scope).run();
+    else if (limited) await markWords(env, open.id, true).run();
     const added = await (await import("./partnerSession")).addChiefNote(env, open.id, chiefSessionFor(from)?.employee.name ?? "the other chief", parsed.data.words);
     if (!added.ok) return { ok: false, code: "NOT_DELIVERED", card: open.id, reason: `Your words were not delivered. ${added.reason}` } as const;
     return added.already ? { ok: true, card: open.id, already: true } as const : { ok: true, card: open.id, added: true } as const;
@@ -729,14 +757,14 @@ export async function passStuckCard(env: Env, from: string, cardId: string, raw:
   const wait = await (await import("./webPropertyChange")).previewAskStands(env, cardId);
   // A turn holding a sender's words only reads, so it is never told to send, file or change anything.
   const readsOnly = "It holds a sender's words, so this turn cannot send, file or change anything: say in your report what a partner must do, or hand it on with hand_to_chief.";
-  const words = wait ? `${partnerWaitWords({ id: cardId, title: card.title }, "Porter", wait, await otherOpenAsks(env, cardId, wait))}${alerted ? `\n\n${readsOnly}` : ""}\n\nPassed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"}. Their note:\n${parsed.data.words}` : [
+  const words = wait ? `${partnerWaitWords({ id: cardId, title: card.title }, "Porter", wait, await otherOpenAsks(env, cardId, wait))}${limited ? `\n\n${readsOnly}` : ""}\n\nPassed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"}. Their note:\n${parsed.data.words}` : [
     `STUCK CARD passed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"} — yours to tail until it is DONE. "${card.title}" (${cardId}) is ${card.state === "BLOCKED" ? "blocked" : "open and not moving"}.`,
     `Their note:\n${parsed.data.words}`,
-    alerted
+    limited
       ? `Find the cause by reading only. ${readsOnly}`
       : `Find the cause, send a fault in the repository's code to Porter with file_repair, and ${to === "aie_walker" ? await emailScooter(env, "tell the partner what is happening and when to expect it.") : "tell the partner what is happening and when to expect it."}`,
   ].join("\n\n");
-  const out = await fileChiefTurnOnce(env, to, `${wait ? "Watching" : "Stuck"}: ${card.title}`, words, card.firm_scope, undefined, { privately: alerted, outsideWords: alerted });
+  const out = await fileChiefTurnOnce(env, to, `${wait ? "Watching" : "Stuck"}: ${card.title}`, words, card.firm_scope, undefined, { privately: alerted, outsideWords: alerted, dataOnly: limited && !alerted, rescues: wait ? undefined : cardId });
   if (!out.ok) return out;
   await appendEvent(env, {
     eventType: "work_card.stuck_chief_handed", actorType: "ai_employee", actorId: from, objectType: "work_card", objectId: cardId,
@@ -756,11 +784,9 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
   const dayAgo = new Date(now.getTime() - 24 * 3600_000).toISOString();
   const cards = await env.WP_OS_DB.prepare(
     `SELECT c.* FROM work_card c
-      WHERE c.state = 'BLOCKED' AND COALESCE(c.owner_id, '') NOT IN ('aie_wren', 'aie_walker') AND c.kind IS NOT ?3
-        AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
-                         AND e.event_type = 'work_card.stuck_chief_handed' AND e.created_at > MAX(?1, COALESCE(c.blocked_at, '')))
+      WHERE ${UNRUNG_BLOCKED_SQL}
       ORDER BY c.blocked_at ASC LIMIT ?2`,
-  ).bind(dayAgo, limit, PARTNER_SESSION_KIND).all<SweepCard & { block_raw: string | null; block_reason: string | null }>();
+  ).bind(dayAgo, limit).all<SweepCard & { block_raw: string | null; block_reason: string | null }>();
   let n = 0;
   const { previewAskStands, resendMissingPreview } = await import("./webPropertyChange");
   for (const card of cards.results ?? []) {
@@ -788,8 +814,7 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
   // A failed scheduled job is a stop too: the newest failures of the last day, once each.
   const jobs = await env.WP_OS_DB.prepare(
     `SELECT r.id, r.job_id, r.status, r.error, r.outcome_summary, r.firm_scope, j.name FROM job_run r JOIN scheduled_job j ON j.id = r.job_id
-      WHERE r.status IN ('FAILED', 'DEAD_LETTER') AND r.started_at > ?1
-        AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'job_run' AND e.object_id = r.id AND e.event_type = 'job_run.chief_rung')
+      WHERE ${UNRUNG_RUNS_SQL}
       ORDER BY r.started_at DESC LIMIT ?2`,
   ).bind(dayAgo, limit).all<{ id: string; job_id: string; status: string; error: string | null; outcome_summary: string; firm_scope: string; name: string }>();
   for (const run of jobs.results ?? []) {
@@ -969,7 +994,7 @@ const openJobStop = (jobId: string, firmScope: string): { sql: string; binds: st
   binds: [jobId, firmScope],
 });
 
-export async function fileChiefTurnOnce(env: Env, chief: string, title: string, words: string, firmScope: string, same?: { sql: string; binds: string[] }, hold: { privately?: boolean; outsideWords?: boolean } = {}): Promise<{ ok: true; card: string; joined: boolean } | { ok: false; code: string }> {
+export async function fileChiefTurnOnce(env: Env, chief: string, title: string, words: string, firmScope: string, same?: { sql: string; binds: string[] }, hold: { privately?: boolean; outsideWords?: boolean; dataOnly?: boolean; rescues?: string } = {}): Promise<{ ok: true; card: string; joined: boolean } | { ok: false; code: string }> {
   const { fileChiefTurn } = await import("./partnerSession");
   const { WorkCardError } = await import("./workCards");
   try {
@@ -979,6 +1004,8 @@ export async function fileChiefTurnOnce(env: Env, chief: string, title: string, 
         also: (cardId) => [
           ...(hold.privately ? [env.WP_OS_DB.prepare("UPDATE work_card SET model_access = 'PRIVATE_MODEL_ONLY' WHERE id = ?1").bind(cardId)] : []),
           ...(hold.outsideWords ? [markAlertWords(env, cardId, firmScope)] : []),
+          ...(hold.dataOnly ? [markWords(env, cardId, true)] : []),
+          ...(hold.rescues ? [env.WP_OS_DB.prepare(RESCUE_IS_HIGH).bind(cardId, hold.rescues)] : []),
         ],
       });
     return { ok: true, card: filed.card, joined: filed.joined };
@@ -1024,14 +1051,15 @@ export async function followChiefRepairs(env: Env, now: Date): Promise<number> {
     // Only waiting on a partner who already holds the preview email: a turn now would ask them a second time.
     if (await (await import("./webPropertyChange")).previewAskStands(env, ask.card_id).catch(() => null)) continue;
     const alerted = await carriesAlertWords(env, ask.card_id);
+    const limited = alerted || await turnIsDataOnly(env, ask.card_id);
     const words = [
       `REPAIR FOLLOW-UP — yours until the card is DONE. "${ask.title}" (${ask.card_id}) is ${ask.state === "BLOCKED" ? "still blocked" : "not done yet"}.`,
       ask.summary,
-      alerted
+      limited
         ? "Do this: read the card and say in your report where it stands and what a partner must do. It holds a sender's words, so this turn reads only."
         : "Do this: read the card. If the repair has landed, retry_card. If no repair id is named above, file it with file_repair. Never move the card to another owner.",
     ].join("\n\n");
-    const out = await fileChiefTurnOnce(env, chief, `Repair: ${ask.title}`, words, ask.firm_scope, undefined, { privately: alerted, outsideWords: alerted });
+    const out = await fileChiefTurnOnce(env, chief, `Repair: ${ask.title}`, words, ask.firm_scope, undefined, { privately: alerted, outsideWords: alerted, dataOnly: limited && !alerted, rescues: ask.card_id });
     if (!out.ok) continue;
     await appendEvent(env, {
       eventType: "work_card.stuck_chief_handed", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: ask.card_id,

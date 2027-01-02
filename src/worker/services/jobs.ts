@@ -719,6 +719,12 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
     return { status: "SUCCEEDED", summary: notes.lines.join("\n"), artifacts, work: { owed: notes.due, done: notes.emailed } };
   }
 
+  if (job.job_key === "injection_canary") {
+    const { runInjectionCanary } = await import("./injectionCanary");
+    const out = await runInjectionCanary(env, now);
+    return { status: out.passed ? "SUCCEEDED" : "FAILED", summary: out.summary, artifacts, work: { owed: 1, done: out.passed ? 1 : 0 } };
+  }
+
   if (job.job_key === "wren_weekly_learn") {
     const { readWeeklyLearn, describeWeeklyLearn } = await import("./weeklyLearn");
     const lines = describeWeeklyLearn(await readWeeklyLearn(env, now, job.firm_scope));
@@ -946,9 +952,12 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
   if (payload.session === "OWN" && employeeId && typeof payload.words === "string" && payload.words.trim()) {
     const { openChiefTurn } = await import("./partnerSession");
     const { sweepIdentity } = await import("./workSweep");
-    const cardId = await openChiefTurn(env, sweepIdentity(job.firm_scope), employeeId, "SCHEDULE",
-      `Your own recurring work, set up at your partner's direction:\n"""\n${payload.words.trim()}\n"""`, job.firm_scope, payload.words);
-    return { status: "SUCCEEDED", summary: "Filed the chief's own recurring session.", artifacts: [{ kind: "WORK_CARD", ref_type: "work_card", ref_id: cardId }], work: { owed: 1, done: 1 } };
+    const request = `Your own recurring work, set up at your partner's direction:\n"""\n${payload.words.trim()}\n"""`;
+    const { closeOwnCheckCopies, continueOwnCheck } = await import("./dailySessions");
+    const open = await continueOwnCheck(env, employeeId, request, job.firm_scope, now);
+    const cardId = open?.id ?? await openChiefTurn(env, sweepIdentity(job.firm_scope), employeeId, "SCHEDULE", request, job.firm_scope, payload.words);
+    const closed = await closeOwnCheckCopies(env, cardId, now);
+    return { status: "SUCCEEDED", summary: `${open ? (open.due ? "Carried on the chief's own recurring session on its open card." : "A session is already working on the chief's own recurring card, so it was left alone.") : "Filed the chief's own recurring session."}${closed.length ? ` Closed ${closed.length} older ${closed.length === 1 ? "copy" : "copies"} of it.` : ""}`, artifacts: [{ kind: "WORK_CARD", ref_type: "work_card", ref_id: cardId }], work: { owed: 1, done: 1 } };
   }
 
   const { run } = await runAi(env, {
@@ -1376,6 +1385,8 @@ export async function runDueJobs(
   // MAIL HELD IN HER PAUSE IS WORKED FIRST after a resume (review of #618, F2).
   const { replayHeldMail } = await import("./chiefControls");
   const held = await replayHeldMail(env, undefined, now).catch((err: unknown) => [{ job_key: "held_mail_replay", status: "ERROR", summary: err instanceof Error ? err.message : String(err) }]);
+  // A failure here never stops the tick: the check's old stamp is what raises it (services/agentWake.ts).
+  await import("./agentWake").then((m) => m.sweepAgentWake(env, now)).catch((err: unknown) => console.error("agent wake check failed", err));
   const limit = opts.limit ?? 1;
   if (limit === 0) return [...held, ...await runDueJobsAll(env, now)];
   const dueFirst = (

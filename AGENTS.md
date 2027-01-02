@@ -92,14 +92,26 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   runs it and stamps the Worker (`docs/OPERATIONS.md`).
   TLC brand emails are ON by default (owner, 25 Dec 2026): a partner turns them off by emailing Wren. TLC hands-off
   mode (`src/shared/tlc/handsOff.ts`) stays off until the owner switches it on.
+- **The AI line is the last line** (owner, 1 Jan 2027: "ai disclosure needs to be a the bottom andnot in the way"): under
+  the message, signature and footer, small and quiet, never in the subject or a banner. Outside mail no partner approved
+  does not leave without it, and mail signed as Scooter is held until he says yes or has "Send as me instead" on
+  (`src/worker/services/agentMailGate.ts`).
 - **To stop brand emails:** the switch on the Learning Club page, or `node scripts/ops/brand-email-off.mjs`, which reads
   the switch back before it says "off". Never write `tlc_setting` by hand: a stop typed under a made-up key stopped
   nothing for ten days (14 Dec 2026).
 - **Once an LP signs on, that LP and their records belong to West Peek.** LP search runs in Boss OS, and Boss OS jobs,
   code and agents never move into this repo. Today nothing hands a signed LP from Boss OS to West Peek OS.
-- **Goal, not built: Wren is to take over the West Peek Ventures inbox** ("westpeek ventures - B (wren should takeover
-  there)"). Until then Boss OS's Simone leaves that inbox's mail alone unless Sequoia gives her a direct,
-  time-limited OK.
+- **Scooter leads the firm's info inbox; Wren works it for him** (owner, 1 Jan 2027: "wren needs to let scooter take the
+  lead on that inbox ---only take direction and offer proactively to do things to scooter"). On that inbox Wren takes
+  direction from Scooter only and offers him what she can do in one
+  round-up a day at most, none on a day with nothing to offer ("the offers need to be like one round up per day or
+  less", Sequoia, 1 Jan 2027), each offer made once and never as a reminder. LP mail still
+  needs Sequoia's yes; money, a lock-in or the fund deck still needs both. **Today:** new mail there is worked as it
+  arrives by the desk it belongs to (`firmMailbox.ts`). **Not built yet:** Wren's offers to Scooter.
+- **Sequoia's own West Peek mailbox is private to Sequoia and Wren.** Wren reads it every day through Sequoia's sign-in
+  (`chiefDailyMail.ts`, each read recorded in `chief_mail_read`), drafts, and replies on Sequoia's tap or where Sequoia has
+  switched auto-send on (`chiefReplies.ts`). Scooter is never shown it. Boss OS's Simone leaves both inboxes alone
+  unless Sequoia gives her a direct, time-limited OK.
 
 ## Layout
 

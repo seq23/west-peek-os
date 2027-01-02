@@ -3,7 +3,7 @@ import { developerDirector, isWorkInstruction } from "./developerDirection";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { mintThreadToken, threadForSesIds, threadHeaders, threadTokensIn, type EmailThreadRow } from "../../shared/email/thread";
-import { partnersOwnWords, writtenAndQuoted } from "../../shared/intake/replyBody";
+import { fenceQuoted, partnerTyped, partnersOwnWords, writtenAndQuoted } from "../../shared/intake/replyBody";
 import { containsGenuineQuestion } from "../../shared/intake/genuineQuestion";
 import { addressIn, mailAuthority } from "../../shared/intake/partnerAuthority";
 import { PARTNER_SESSION_KIND, WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
@@ -432,7 +432,7 @@ export async function joinCopiedReply(
   const split = writtenAndQuoted(`\r\n\r\n${message.mail.text}`, { inReplyTo: message.inReplyTo, references: message.references, subject: message.subject });
   const { written } = await keepReplyMaterials(env, {
     cardId, firmScope: card.firm_scope, partnerAddress: sender, raw: message.raw, mail: message.mail, emlKey: message.emlKey,
-    written: (split.applied ? partnersOwnWords(split.written) : split.written).trim(), typed: split.written,
+    written: fenceQuoted((split.applied ? partnersOwnWords(split.written) : split.written).trim()), typed: split.written,
   });
   if (written.length >= 2) {
     // The steer the ordinary door files: the words a hand-back counts as answered (developerDirection.ts).
@@ -636,6 +636,19 @@ export async function steerFromReply(
       reason: "it replies to one of our notes but has nothing written above the quoted original",
       attempted: true,
     };
+  }
+  // A forwarded block under the partner's words is data (p0-split): fenced before any note, model or build reads it.
+  const theirs = partnerTyped(mail.text, message.subject);
+  written = fenceQuoted(written);
+  // A bare forward is somebody else's words: filed on the card as data, and it decides, redirects and builds nothing.
+  if (!theirs) {
+    if (thread.object_type !== "work_card") {
+      return { steered: false, thread, written, reason: "it forwards somebody else's words with nothing of the partner's own typed over them", attempted: true };
+    }
+    await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
+      .bind(`wcn_${crypto.randomUUID()}`, thread.object_id, partnerByEmail(authority.partnerAddress)?.firmUserId ?? "unknown", keptWords(written), thread.firm_scope)
+      .run();
+    return { steered: true, thread, written, reason: "", attempted: true, answered: false, attached };
   }
 
   /*

@@ -50,3 +50,32 @@ export async function carryAlerts(env: Env, from: string, to: string, firmScope:
     await appendEvent(env, { eventType: row.event_type, actorType: "system", actorId: "alert_ring", objectType: "work_card", objectId: to, firmScope, payload: JSON.parse(row.payload_json) });
   }
 }
+
+/*
+ * ONLY A VERIFIED PARTNER'S OWN WORDS ARE INSTRUCTIONS (agents plan p0-split, 1 Jan 2027). Mail marks the card it lands
+ * on: a partner's authenticated own words, or words from outside (a stranger, a failed check, a forward with nothing
+ * typed over it). THE LATEST MARK DECIDES, so a partner writing on a stranger's card gets her usual reach back. A card
+ * with no mail mark (typed in the OS, a schedule) is untouched. Apart from the alert marks, which never lift.
+ */
+export const WORDS_OUTSIDE = "words.outside";
+export const WORDS_PARTNER = "words.partner";
+const LATEST_WORDS = `SELECT event_type FROM event_record WHERE object_type = 'work_card' AND object_id = ?1
+  AND event_type IN ('${WORDS_OUTSIDE}', '${WORDS_PARTNER}') ORDER BY rowid DESC LIMIT 1`;
+
+export const markWords = (env: Env, cardId: string, outside: boolean): D1PreparedStatement => env.WP_OS_DB.prepare(
+  `INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json)
+   SELECT ?1, ?3, 'system', 'inbound_email', 'work_card', id, firm_scope, '{}' FROM work_card WHERE id = ?2`,
+).bind(crypto.randomUUID(), cardId, outside ? WORDS_OUTSIDE : WORDS_PARTNER);
+
+export async function wordsAreOutside(env: Env, cardId: string): Promise<boolean> {
+  return (await env.WP_OS_DB.prepare(LATEST_WORDS).bind(cardId).first<{ event_type: string }>())?.event_type === WORDS_OUTSIDE;
+}
+
+/** A turn on this card reads and files cards only: it carries an alert, or words that are not a partner's. */
+export const turnIsDataOnly = async (env: Env, cardId: string): Promise<boolean> =>
+  (await carriesAlertWords(env, cardId)) || (await wordsAreOutside(env, cardId));
+
+/** A card filed from data keeps the mark: a hand-on, a Stuck turn or a Repair turn about it is data only too. */
+export async function carryWords(env: Env, from: string, to: string): Promise<void> {
+  if (await wordsAreOutside(env, from)) await markWords(env, to, true).run();
+}
