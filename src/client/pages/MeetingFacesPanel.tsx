@@ -616,7 +616,7 @@ export function AfterPanel({ meetingId, onChanged, closeout }: { meetingId: stri
         {/* What the room BUILT — dashboards, decks, documents — lives on the company or LP this
             meeting is about and under Documents; these are the link rows. */}
         <h4>Built from this meeting</h4>
-        <ArtifactShelf about={meetingId} showObject emptyNote="Nothing was built from this meeting. In the room, say “make this a dashboard” over a table, or ask for a deck or a one-pager." testId="after-built-rows" />
+        <ArtifactShelf keepOnFailure about={meetingId} showObject emptyNote="Nothing was built from this meeting. In the room, say “make this a dashboard” over a table, or ask for a deck or a one-pager." testId="after-built-rows" />
       </section>
 
       {closeout}

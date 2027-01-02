@@ -59,6 +59,10 @@ const ANSWERS: Record<string, unknown> = {
   "/api/funds/f1/policies/reserve": { current: { version_no: 4, reserve_json: JSON.stringify({ reserve_pct: 25, rationale: "Held for the companies owned." }) } },
   "/api/follow-on": { reviews: [], pending_count: 2 },
   "/api/allocation/scenarios": { scenarios: [{ id: "s1", name: "Base case", status: "DRAFT", model_version: "m1" }] },
+  "/api/allocation/scenarios/s1": {
+    model_version: "m1", outcome_label: "A plan, not a forecast.", assumptions: [{ id: "a1", assumption_key: "exit_years", assumption_value: "7", basis: "stated" }],
+    options: [{ id: "o1", option_type: "FOLLOW_ON", label: "Back Example Co again", capital: 50000, decision: "PROPOSED", proposed_by_type: "HUMAN" }],
+  },
   "/api/portfolio/allocation?fund_id=f1": {
     fund: { id: "f1", name: "Fund I", first_close_on: null }, companies: 3, provisional: false, note: null,
     plan: { fundSize: 1000000, initial: 500000 }, deployment: { deployed: 100000, timeline: [], secondaries_deployed: 0 },
@@ -359,6 +363,23 @@ describe("a refetch that fails keeps the screen and says so", () => {
     const answer = find(host, "secondaries-answer").textContent;
     await refreshFails(host, [find(host, "secondaries-purchases-count")]);
     expect(find(host, "secondaries-answer").textContent).toBe(answer);
+  });
+
+  it("the scenario open on the plan", async () => {
+    at(READ_AT);
+    const host = await open(createElement(FundStrategyPage, { onNavigate: () => {} }));
+    press(find(host, "scenario-open-s1"));
+    await settle();
+    await refreshFails(host, [find(host, "scenario-detail"), find(host, "option-o1")]);
+  });
+
+  it("never says a scenario has no options when it could not be read", async () => {
+    const host = await open(createElement(FundStrategyPage, { onNavigate: () => {} }));
+    failing = 503;
+    press(find(host, "scenario-open-s1"));
+    await settle();
+    expect(find(host, "scenario-unread").textContent).toContain("could not be read");
+    expect(host.querySelector('[data-testid="no-options"]')).toBeNull();
   });
 
   it("a server fault keeps it too; a refusal does not", async () => {
