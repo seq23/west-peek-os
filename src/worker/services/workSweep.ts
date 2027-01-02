@@ -203,7 +203,10 @@ const CLAIM_RANK_SQL = `CASE WHEN kind = '${PARTNER_SESSION_KIND}'
 /** RANKED: by `CLAIM_RANK_SQL`, then oldest. OLDEST: age alone, the turn that keeps ordinary work from starving (`sweepTick`). */
 export type ClaimTurn = "RANKED" | "OLDEST";
 
-/** The cards a sweep may claim now: one WHERE, used by the claim and by the minute check (services/agentWake.ts). */
+/**
+ * The cards a sweep may claim now: one WHERE, used by the claim and by the minute check (services/agentWake.ts).
+ * Each caller adds the attempt ceiling itself, on ?2, so the claim's own bound stays where its validator reads it.
+ */
 export async function claimableCards(now: Date, maxAttempts: number): Promise<{ where: string; binds: unknown[] }> {
   const { UNDERSTOOD_WINDOW_MINUTES, UNREAD_HELD_DAYS, WAITING_FOR_READER } = await import("./partnerUnderstood");
   return {
@@ -222,7 +225,6 @@ export async function claimableCards(now: Date, maxAttempts: number): Promise<{ 
         AND (COALESCE(work_card.kind, '') <> 'TLC_BRAND_TALK'
              OR EXISTS (SELECT 1 FROM work_card_note n WHERE n.work_card_id = work_card.id AND n.acknowledged_at IS NULL))
         AND (lease_until IS NULL OR lease_until < ?1)
-        AND COALESCE(work_attempts, 0) < ?2
         -- A CARD THE MAC HOLDS IS NOT WAITING (21 Sep 2026). Its LOCAL_JOB is queued or running;
         -- claiming it would spend a tick saying so while every younger card waits. It becomes
         -- claimable the moment the run is reported, failed or abandoned.
@@ -282,7 +284,7 @@ export async function claimNextCard(env: Env, now: Date, turn: ClaimTurn = "RANK
             prompt, next_action, waiting_until,
             ${CLAIM_RANK_SQL} AS claim_rank
        FROM work_card
-      WHERE ${where}
+      WHERE ${where} AND COALESCE(work_attempts, 0) < ?2
       ORDER BY ${turn === "RANKED" ? "claim_rank ASC, " : ""}created_at ASC
       LIMIT 1`,
   )

@@ -33,7 +33,7 @@ async function waitingItems(env: Env, now: Date): Promise<Item[]> {
   const reads = await Promise.all([
     env.WP_OS_DB.prepare(`SELECT ${cardId} AS wake_id, 'work_card' AS object_type, id AS object_id, firm_scope, created_at AS since
         FROM work_card INDEXED BY idx_wake_card_claimable
-        WHERE ${where} AND ${NOT_WOKEN(cardId)} ORDER BY created_at DESC LIMIT 20`).bind(...binds).all<Item>(),
+        WHERE ${where} AND COALESCE(work_attempts, 0) < ?2 AND ${NOT_WOKEN(cardId)} ORDER BY created_at DESC LIMIT 20`).bind(...binds).all<Item>(),
     env.WP_OS_DB.prepare(`SELECT ${blockedId} AS wake_id, 'work_card' AS object_type, c.id AS object_id, c.firm_scope, c.blocked_at AS since
         FROM work_card c WHERE ${UNRUNG_BLOCKED_SQL} AND ${NOT_WOKEN(blockedId)} ORDER BY c.blocked_at DESC LIMIT 20`)
       .bind(dayAgo).all<Item>(),

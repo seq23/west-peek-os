@@ -223,6 +223,12 @@ describe("the free minute check", () => {
     expect(woken).toBe(1);
   });
 
+  it("never wakes the sweep for a card whose attempts are spent", async () => {
+    const id = await card();
+    await run("UPDATE work_card SET work_attempts = 3 WHERE id = ?1", id);
+    expect((await sweepAgentWake(env, at(0))).woken).toBe(0);
+  });
+
   it("never wakes the sweep for its own failed run, so a failing sweep keeps its five minutes", async () => {
     await sweepRuns(1, -30, "FAILED");
     expect((await sweepAgentWake(env, at(0))).woken).toBe(0);
