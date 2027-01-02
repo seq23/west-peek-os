@@ -471,7 +471,7 @@ describe("the app around the screen", () => {
   it("keeps who is on the page, never that it could not be read", async () => {
     at(READ_AT);
     rooms = { "/api/workforce/lounge": { employees: ["Wyatt", "Walter", "Preston"].map((name) => ({ id: name, name, status: "ACTIVE" })) } };
-    window.location.hash = "#/research-library";
+    window.location.hash = "#/fund-strategy";
     const host = await open(createElement(App));
     await settle();
     expect(host.querySelector('[data-testid^="page-host-"]')).not.toBeNull();

@@ -8,7 +8,9 @@ last good answer when a refetch gets none (no connection, a server fault, too ma
 the screen says one line: "Could not refresh. Showing what was read at <time>." A refusal or a miss (401, 403, 404) is an
 answer and still takes the data down. It is on for the three Learning Club surfaces, the deck, the partners list, the
 secondaries lists, the panel beside a Google Meet, the app's own sign-in read, the fund strategy page with its bands,
-the meetings page with an open meeting record, and the room sponsors page. The fund strategy, meetings and room
+the meetings page with an open meeting record (its built rows too), the room sponsors page, the scenario open on the
+plan (which no longer says "No options" when it could not be read), the card saying who is on a page and the count of
+notices waiting. The fund strategy, meetings and room
 sponsors pages also keep their header figures during a refetch, and a failed first read now says so instead of claiming
 an empty record. On an open meeting record the brief, the close-out and the taken-off list say they could not be read
 instead of saying there is none.
