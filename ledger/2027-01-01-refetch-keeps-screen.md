@@ -23,3 +23,9 @@ the panel beside a Google Meet.
 
 **Known limit:** screens not named above still show their "could not be read" line when a refetch fails. The partners
 list component is not mounted anywhere in the app today.
+
+**After the review:** a room window or Meet panel opened directly also reads again when the tab comes back (`App`
+wires it). A redirected API call is taken as a sign-in that has run out: the screen stays and says to copy anything
+typed, then reload to sign in again, in a live region that is on the page before it says anything. On the Learning
+Club's locked plan, a box nobody typed in takes the newer value, a typed one keeps the words and says the other partner
+changed it, and the server refuses a lock sent from an older version (409 `EVENT_CHANGED`, nothing saved).
