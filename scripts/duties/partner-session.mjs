@@ -856,7 +856,7 @@ export async function run(job, ctx, dependencies = {}) {
     // THE PLAN'S ORDER (chief_session.lanes, her ruling 14 Dec 2026). The owner's 18 Dec 2026 order: West Peek's seat,
     // its API key while it has credit, then her Codex and agy (a chief's seats unless her switch is off: the Worker stamps
     // it at the claim; a never-flipped switch reads on), then the Worker's Workers AI draft.
-    for (const key of chiefSeats(table, job.backup_lanes_on === true)) {
+    for (const key of chiefSeats(table, job.backup_lanes_on === true, job.no_paid_api === true)) {
       const seat = seatFor(key);
       if (!seat || signal.aborted) break;
       const noTextMaterials = job.materials_readable === false || job.attachments?.length;

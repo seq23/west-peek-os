@@ -12,7 +12,7 @@ import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { reportRun } from "../src/worker/ai/subscriptionSeats";
 import { partnerByName, PARTNERS } from "../src/shared/registry/partners";
-import { askKey, MAX_CONTINUATIONS, MAX_SESSION_ASKS, MAX_SESSION_RUNS, mergeAsks, redirectSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
+import { askKey, MAX_CONTINUATIONS, MAX_SESSION_ASKS, MAX_SESSION_RUNS, OUR_WAIT_MAX, mergeAsks, redirectSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
 import { centralDay, centralDayBounds } from "../src/shared/centralDay";
 import { answerBlock, resurfaceStaleBlocks } from "../src/worker/services/blocks";
 import { sweepOnce } from "../src/worker/services/workSweep";
@@ -833,4 +833,59 @@ it("the done email says done only when every ask is done; otherwise how many are
   const all = doneEmailWithAsks("the weekend list", "found", { section, counts: { DONE: 8, IN_PROGRESS: 0, NOT_DONE: 0 } }, "wc_x");
   expect(all.what).toBe("done — the weekend list");
   expect(all.tldr).toMatch(/^Finished: 8 done/);
+});
+
+// Her words, 1 Jan 2027: a job waiting on usage or our own repair holds and resumes by itself; it never becomes a STUCK email.
+const runCount = async (id: string) => (await sessionRow(id)).run_count;
+const ourWait = (words: string, at: Date, on?: "our_work" | "usage") => ({ words, status: "WAITING", why: "The repair is still landing.",
+  wait: { who: "the repair", until: new Date(at.getTime() + 5 * 60_000).toISOString(), ...(on ? { on } : {}) } });
+const turn = async (id: string, at: Date) => runPartnerSessionCard(env, await sweepCard(id) as never, at);
+
+it("a wait on our own repair outlasts the run limit: each check is an hour off, spends no run and never blocks", async () => {
+  const first = await wrenTurn("Close the card once the repair is in");
+  const { id } = first;
+  const start = Date.now();
+  let runId = first.runId;
+  for (let i = 0; i < MAX_SESSION_RUNS + 2; i++) {
+    const at = new Date(start + i * 2 * 3600_000);
+    if (i) { await turn(id, at); runId = await claimLatest(id); }
+    await macReports(runId, { phase: "SESSION", status: "ok", asks: [ourWait("Close the card once the repair is in", at, "our_work")] });
+    expect(await turn(id, at)).toMatchObject({ held: true, blocked: false, waitUntil: new Date(at.getTime() + 3600_000).toISOString() });
+    expect(await runCount(id)).toBe(0);
+  }
+  expect((await sweepCard(id) as { state: string }).state).toBe("IN_PROGRESS");
+  expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND event_type LIKE '%stuck%'").bind(id).first()).toEqual({ n: 0 });
+});
+
+it("the run is given back only so many times, and a wait on a person is not one of ours", async () => {
+  const capped = await wrenTurn("Check the capped repair");
+  await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = json_set(COALESCE(report_json,'{}'), '$.our_waits', ?2) WHERE work_card_id = ?1").bind(capped.id, OUR_WAIT_MAX).run();
+  const now = new Date();
+  await macReports(capped.runId, { phase: "SESSION", status: "ok", asks: [ourWait("Check the capped repair", now, "our_work")] });
+  await turn(capped.id, now);
+  expect(await runCount(capped.id)).toBe(1);
+
+  const mixed = await wrenTurn("Wait on the repair; Wait on the vendor");
+  await macReports(mixed.runId, { phase: "SESSION", status: "ok", asks: [ourWait("Wait on the repair", now, "our_work"), ourWait("Wait on the vendor", now)] });
+  expect(await turn(mixed.id, now)).toMatchObject({ held: true, waitUntil: new Date(now.getTime() + 5 * 60_000).toISOString() });
+  expect(await runCount(mixed.id)).toBe(1);
+});
+
+it("usage running out under a run that had saved progress costs no run", async () => {
+  const { id, runId } = await wrenTurn("Write the long note");
+  expect((await saveAsk(runId, { words: "Write the long note", status: "IN_PROGRESS" })).body.ok).toBe(true);
+  expect(await runCount(id)).toBe(1);
+  await macReports(runId, { phase: "SESSION", status: "failed", reason: "Usage ran out.", model_unavailable: true, waits_seconds: 1800 });
+  await sweep(id);
+  // Parked again at once: that new park is the one run counted, the cut one was given back.
+  expect(await runCount(id)).toBe(1);
+  expect((await sessionRow(id)).report).toMatchObject({ our_waits: 1 });
+});
+
+it("save_ask keeps what a wait is for and which card it watches", async () => {
+  const { id, runId } = await wrenTurn("Follow the repair card");
+  const saved = await saveAsk(runId, { words: "Follow the repair card", status: "WAITING", why: "landing",
+    wait: { who: "the repair", until: new Date(Date.now() + 3600_000).toISOString(), card_id: "wc_repair", on: "our_work" } });
+  expect(saved.body.ok).toBe(true);
+  expect(((await sessionRow(id)).report.asks![0] as { wait?: unknown }).wait).toMatchObject({ card_id: "wc_repair", on: "our_work" });
 });

@@ -40,7 +40,8 @@ Write exactly one JSON object to RESULT_FILE (the path is in the context) before
 
 Set `email_partner` to true when your partner requested an email update or when the enabled schedule calls for one. Follow the daytime watch and reminder settings below. An email request is always answered by email.
 
-`status` per ask is one of `DONE`, `IN_PROGRESS`, `QUESTION`, `NOT_DONE`, or `WAITING` (with `why`). Use `WAITING` when an ask depends on someone else replying and no work on that ask can proceed. Include `"wait": {"who": "person or role", "until": "2027-01-04T15:00:00.000Z"}` with the actual next check time in UTC, in the report and when saving the ask. Keep working on other runnable asks. Leave earlier WAITING asks alone until they come back as IN_PROGRESS. If you could not work at all,
+`status` per ask is one of `DONE`, `IN_PROGRESS`, `QUESTION`, `NOT_DONE`, or `WAITING` (with `why`). Use `WAITING` when an ask depends on someone else replying and no work on that ask can proceed.
+When an ask waits only on our own work (a repair, a pull request landing, your helper, another of our cards), that is `WAITING` too, never `NOT_DONE`: set `wait.on` to `our_work`. When it waits only on a model seat or credit renewing, set `wait.on` to `usage` and `wait.until` to the renewal time. Leave `wait.on` out when a person or an outside company has to act. Include `"wait": {"who": "person or role", "until": "2027-01-04T15:00:00.000Z"}` with the actual next check time in UTC, in the report and when saving the ask. Keep working on other runnable asks. Leave earlier WAITING asks alone until they come back as IN_PROGRESS. If you could not work at all,
 write `{"phase":"SESSION","status":"failed","reason":"why, in one line the partner would understand"}`. A run that writes no
 result file has not run.
 

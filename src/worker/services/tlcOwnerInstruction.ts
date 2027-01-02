@@ -187,7 +187,8 @@ export const defaultAngleWriter: AngleWriter = async (env, input) => {
     actor: { type: "AI", aiEmployeeId: "aie_wynn", roles: [], firmScopes: ["west-peek"] },
     inputs: [prompt],
     sensitivity: "PUBLIC",
-    budgetContext: { requiresSearch: false, expectedOutputTokens: 200 },
+    // Her own note is what is read: a partner's words, so the API stays open to it (shared/ai/seatOrder.ts#paidApiBarred).
+    budgetContext: { requiresSearch: false, expectedOutputTokens: 200, partnerMail: true },
     routing: { category: "INTELLIGENCE" },
   } as never);
   if (run.status !== "COMPLETED" || !run.output_text) return null;
