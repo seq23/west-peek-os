@@ -162,7 +162,7 @@ describe("chief runner", () => {
     expect(budget(assistant("next", 500_000))).toBe("The session reached its token limit.");
     expect(readChiefRunBudget()({ ...result, usage: { input_tokens: 5, output_tokens: 4 } })).toBeNull();
     expect(readChiefRunBudget()(result)).toBe("The session did not report its usage.");
-    expect(readChiefRunBudget()({ ...result, num_turns: 41 })).toBe("The session reached its turn limit.");
+    expect(readChiefRunBudget()({ ...result, num_turns: 61 })).toBe("The session reached its turn limit.");
   });
 
   it("lets a long session finish: text it re-reads counts a tenth, fresh text counts in full", () => {

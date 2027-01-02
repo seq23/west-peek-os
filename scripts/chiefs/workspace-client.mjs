@@ -3,10 +3,11 @@ import { connect } from "node:net";
 
 /**
  * How long one chief tool call may take. tell_partner is longer (29 Dec 2026): the Worker has models read the note
- * before it sends, which outlasted the 30 seconds every call had, so the chief was told the send failed.
+ * before it sends, which outlasted the 30 seconds every call had, so the chief was told the send failed. worker_result
+ * is one long wait (1 Jan 2027, scripts/chiefs/worker.mjs).
  */
-export const CHIEF_TOOL_MS = { default: 30_000, tell_partner: 120_000, slack: 5_000 };
-export const chiefToolMs = (tool) => (tool === "tell_partner" ? CHIEF_TOOL_MS.tell_partner : CHIEF_TOOL_MS.default);
+export const CHIEF_TOOL_MS = { default: 30_000, tell_partner: 120_000, worker_result: 285_000, slack: 5_000 };
+export const chiefToolMs = (tool) => (tool === "tell_partner" || tool === "worker_result" ? CHIEF_TOOL_MS[tool] : CHIEF_TOOL_MS.default);
 
 export function callChiefTool(socket, tool, args) {
   return new Promise((resolve, reject) => {

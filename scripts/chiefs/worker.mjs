@@ -26,8 +26,14 @@ export const WORKER_PHASE = "WORK";
 export const MAX_WORKER_TASKS = 3;
 export const MAX_WORKER_FILES = 10;
 export const INLINE_TEXT_BYTES = 100_000;
-/** Under the broker's 35 s socket timeout and Codex's 36 s MCP tool timeout. */
-export const RESULT_WAIT_MS = 30_000;
+/**
+ * One wait for a helper's answer. Every wait is one of the session's turns: at 30 seconds a ten-minute job took twenty
+ * of the 40, and that is what cut off 11 of Wren's 63 runs on 1 Jan 2027 (519 of their 620 tool uses were this wait).
+ * Under the tool's own limit (CHIEF_TOOL_MS) and the five minutes a model's saved reading of the session lasts. The agy
+ * seat's own limit on a tool is not published, so it keeps the short wait.
+ */
+export const RESULT_WAIT_MS = 270_000;
+export const SHORT_WAIT_MS = 30_000;
 export const MAX_ANSWER_CHARS = 60_000;
 /** The one file a seat started by chiefClaudeArgs may write. */
 const RESULT_FILE = "result-SESSION.json";
@@ -183,10 +189,10 @@ export function createChiefWorker(job, signal, deps) {
     return { ok: true, id, status: "running", private: route.private, route: route.why };
   }
 
-  async function result(args) {
+  async function result(args, waitMs = RESULT_WAIT_MS) {
     const t = tasks.get(String(args?.id ?? ""));
     if (!t) return refusal("UNKNOWN_WORKER_TASK");
-    if (t.state.status === "running") await Promise.race([t.promise, waitOrStop(RESULT_WAIT_MS, live)]);
+    if (t.state.status === "running") await Promise.race([t.promise, waitOrStop(waitMs, live)]);
     return { ...t.state };
   }
 

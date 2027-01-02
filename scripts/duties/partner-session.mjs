@@ -28,7 +28,7 @@ import { approveManagedWork } from "../chiefs/approve.mjs";
 import { createChiefBrowser } from "../chiefs/browser.mjs";
 import { createEffectJudge } from "../chiefs/effect-judge.mjs";
 import { HELPER_MAX_TOKENS, HELPER_MAX_TURNS, helperChildEnvironment, helperClaudeArgs, helperCheckout, helperCodexArgs, helperGuardMissing } from "../chiefs/helper.mjs";
-import { createChiefWorker } from "../chiefs/worker.mjs";
+import { createChiefWorker, SHORT_WAIT_MS } from "../chiefs/worker.mjs";
 import { createChiefLand } from "../chiefs/land.mjs";
 import { drainBriefings, settleBriefings } from "../chiefs/briefing.mjs";
 import { readBriefingContext } from "../chiefs/briefing-context.mjs";
@@ -118,7 +118,8 @@ export function readSessionResult(text) {
 // ── The run ──────────────────────────────────────────────────────────────────────────────────
 
 const OS_ORIGIN = "https://os.joinwestpeek.com";
-const MAX_TURNS = 40;
+/** Room beyond the tool calls for the waits, the files it reads and the result it writes: with 40 for both, a run was cut off before its "calls remaining" warning could come. */
+const MAX_TURNS = MAX_CALLS + 20;
 const MAX_TOKENS = 1_000_000;
 const MAX_SECONDS = 2 * 60 * 60;
 const MAX_ATTACHMENT_BYTES = 30 * 1024 * 1024;
@@ -491,7 +492,7 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
       return filed;
     }
     if (tool === "hand_to_worker") return work().start(args);
-    if (tool === "worker_result") return checkedLocal(tool, () => work().result(args));
+    if (tool === "worker_result") return checkedLocal(tool, () => work().result(args, seat.lane.startsWith("agy:") ? SHORT_WAIT_MS : undefined));
     // The Worker decides who and on whose words (Wren on a partner's turn, Walker on Scooter's; quoted words; or Wren's own
     // repair, which carries none); only then does the Mac land. Simone's passed commit comes from the Worker, never the call.
     if (tool === "land_pr") {
@@ -685,7 +686,7 @@ export function chiefCodexArgs(output, socket) {
     "-c", "permissions.chief.network.enabled=false",
     ...(socket ? ["-c", `mcp_servers.chief.command=${JSON.stringify(process.execPath)}`,
       "-c", `mcp_servers.chief.args=${JSON.stringify([WORKSPACE_MCP, socket])}`,
-      "-c", "mcp_servers.chief.required=true", "-c", "mcp_servers.chief.tool_timeout_sec=126",
+      "-c", "mcp_servers.chief.required=true", "-c", "mcp_servers.chief.tool_timeout_sec=296",
       // `codex exec` cannot ask anyone: without this every call to our own broker is cancelled. The broker is the gate,
       // and the Claude seat allows the same tools (chiefClaudeArgs).
       "-c", 'mcp_servers.chief.default_tools_approval_mode="approve"'] : []),
