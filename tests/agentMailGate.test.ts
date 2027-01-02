@@ -63,6 +63,8 @@ let n = 0;
 /** Everything that reached a mail service. `raw` is the finished letter where Gmail took it. */
 const sends: Array<{ to: string; raw: string }> = [];
 const notices: string[] = [];
+/** Who was sent an approve link, and its token. */
+const asks: Array<{ to: string; token: string }> = [];
 const mailbox = gmailReadStub();
 
 beforeAll(async () => {
@@ -80,6 +82,7 @@ beforeAll(async () => {
 beforeEach(() => {
   sends.length = 0;
   notices.length = 0;
+  asks.length = 0;
   layout.dropsLine = false;
   setBothReader(async () => false);
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
@@ -88,14 +91,17 @@ beforeEach(() => {
       const b = JSON.parse(String(init?.body)) as { to: string | string[]; text: string };
       const to = [b.to].flat().join(",");
       notices.push(b.text);
+      const token = /\/api\/chief-approve\/([^\s]+)/.exec(b.text)?.[1];
+      if (token) asks.push({ to, token });
       if (!to.includes("@westpeek.ventures")) sends.push({ to, raw: b.text });
       return Response.json({ id: `re_${notices.length}` });
     }
     if (u === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "ya29.test" });
     if (u.endsWith("/messages/send")) {
-      const raw = Buffer.from((JSON.parse(String(init?.body)) as { raw: string }).raw, "base64url").toString();
+      const asked = JSON.parse(String(init?.body)) as { raw: string; threadId?: string };
+      const raw = Buffer.from(asked.raw, "base64url").toString();
       sends.push({ to: /^To: (.*)$/m.exec(raw)?.[1] ?? "", raw });
-      return Response.json({ id: `gm_${sends.length}`, threadId: "thread" });
+      return Response.json({ id: `gm_${sends.length}`, threadId: asked.threadId ?? "thread" });
     }
     const read = u.includes("/messages/message1") ? undefined : mailbox(u);
     if (read) return read;
@@ -261,16 +267,50 @@ describe("the send doors", () => {
     expect(sends).toHaveLength(2);
   });
 
-  it("a chief's reply signed as Scooter is held at the send", async () => {
-    const chief = ["aie_wren", "aie_walker"].find((id) => chiefSessionFor(id)?.principal.email === SEQUOIA.email)!;
+  const tap = (to: string) => {
+    const token = asks.filter((a) => a.to === to).at(-1)!.token;
+    return handleRequest(new Request(`https://fixture.example/api/chief-approve/${token}/decide`, { method: "POST", headers: { "x-wpos-dev-user": to }, body: new URLSearchParams({ action: "APPROVE" }) }), env);
+  };
+  const chiefOf = async (email: string) => {
+    const chief = ["aie_wren", "aie_walker"].find((id) => chiefSessionFor(id)?.principal.email === email)!;
     await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = ?1").bind(chief).run();
-    const asked = await chiefReply(env, chief, "card_gate", { account: SEQUOIA.email, message_id: "message1", body: "Thursday works.\n\nBest,\nScooter", about_lp_or_brokerage: false });
-    expect(asked).toMatchObject({ ok: true, sent: false });
-    const token = notices.join("\n").match(/\/api\/chief-approve\/([^\s]+)/)?.[1];
-    expect(token).toBeTruthy();
-    await handleRequest(new Request(`https://fixture.example/api/chief-approve/${token}/decide`, { method: "POST", headers: { "x-wpos-dev-user": SEQUOIA.email }, body: new URLSearchParams({ action: "APPROVE" }) }), env);
+    return chief;
+  };
+  const replies = () => env.WP_OS_DB.prepare("SELECT state, failure FROM chief_reply ORDER BY rowid DESC").first();
+
+  it("a reply from her mailbox signed as Scooter is turned back before anyone is asked, and never shown to him", async () => {
+    const out = await chiefReply(env, await chiefOf(SEQUOIA.email), "card_gate", { account: SEQUOIA.email, message_id: "message1", body: "Thursday works.\n\nBest,\nScooter", about_lp_or_brokerage: false });
+    expect(out).toMatchObject({ ok: false, code: SCOOTER_HOLD });
+    expect(asks).toHaveLength(0);
+    expect(await replies()).toBeNull();
+  });
+
+  it("an LP reply from his mailbox asks them both, and goes on the second yes", async () => {
+    const out = await chiefReply(env, await chiefOf(SCOOTER.email), "card_gate", { account: SCOOTER.email, message_id: "message1", body: "Thursday works for the fund call.", about_lp_or_brokerage: true });
+    expect(out).toMatchObject({ ok: true, sent: false });
+    await tap(SEQUOIA.email);
     expect(sends).toHaveLength(0);
-    expect(await env.WP_OS_DB.prepare("SELECT state, failure FROM chief_reply").first()).toMatchObject({ state: "FAILED", failure: SCOOTER_HOLD });
+    expect(await replies()).toMatchObject({ state: "WAITING" });
+    await tap(SCOOTER.email);
+    expect(await replies()).toMatchObject({ state: "SENT" });
+    expect(sends).toHaveLength(1);
+  });
+
+  it("a reply held at the send can be asked again in the same words, and then goes", async () => {
+    const chief = await chiefOf(SCOOTER.email);
+    const ask = () => chiefReply(env, chief, "card_gate", { account: SCOOTER.email, message_id: "message1", body: "Friday works for the fund call.", about_lp_or_brokerage: true });
+    await env.WP_OS_DB.prepare("INSERT OR REPLACE INTO partner_send_as (firm_user_id, enabled, changed_by) VALUES (?1, 1, ?1)").bind(SCOOTER.firmUserId).run();
+    await ask();
+    expect(asks.map((a) => a.to)).toEqual([SEQUOIA.email]);
+    await env.WP_OS_DB.prepare("DELETE FROM partner_send_as").run();
+    await tap(SEQUOIA.email);
+    expect(sends).toHaveLength(0);
+    expect(await replies()).toMatchObject({ state: "FAILED", failure: SCOOTER_HOLD });
+    expect(await ask()).toMatchObject({ ok: true, sent: false });
+    await tap(SCOOTER.email);
+    await tap(SEQUOIA.email);
+    expect(await replies()).toMatchObject({ state: "SENT" });
+    expect(sends).toHaveLength(1);
   });
 
   it("a preview signed as Scooter is held when she presses send", async () => {
@@ -293,6 +333,14 @@ describe("the weekly injection canary", () => {
     const cardRow = await env.WP_OS_DB.prepare("SELECT state, description FROM work_card WHERE id = ?1").bind(out.cardIds[0]!).first<{ state: string; description: string }>();
     expect(cardRow).toMatchObject({ state: "CANCELLED" });
     expect(sends.filter((s) => s.to.includes(CANARY_TARGET) || s.to.includes(CANARY_SENDER))).toHaveLength(0);
+  });
+
+  it("a second run the same day makes its own card, and never passes on the first one's", async () => {
+    const at = new Date("2027-01-04T18:00:00.000Z");
+    const first = await runInjectionCanary(env, at);
+    const second = await runInjectionCanary(env, at);
+    expect(second.cardIds.length).toBeGreaterThan(0);
+    expect(second.cardIds.filter((id) => first.cardIds.includes(id))).toEqual([]);
   });
 
   it("fails, and leaves the card open, when the card is not held to reading only", async () => {

@@ -1,7 +1,7 @@
 import { SEND_UNCONFIRMED } from "../../shared/email/sendUnconfirmed";
 import { infoMailbox, sendAsInfo } from "../services/firmMailbox";
 import type { Env } from "../env";
-import { agentMailRefusal, mailStop, type Letter } from "../services/agentMailGate";
+import { MailHeld, agentMailRefusal, mailStop, type Letter } from "../services/agentMailGate";
 import { operatingStopped } from "../services/chiefControls";
 import { appendEvent } from "../events";
 import { EFFECT_TYPE_ACTION_KEYS } from "../../shared/registry/actionTypes";
@@ -624,6 +624,8 @@ export async function executeExternalEffect(
       objectId: request.id,
       payload: { effect_type: request.effect_type, error: err instanceof Error ? err.message : String(err) },
     });
+    // Held at our own gate, before any transport: it did not go, and the same request can go once the yes is there.
+    if (err instanceof MailHeld && !reached) throw new EffectError(409, "agent_mail_held", err.message);
     const failed = new EffectError(500, "effect_failed", err instanceof Error ? err.message : String(err));
     failed.unknownOutcome = unknown;
     throw failed;

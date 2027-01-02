@@ -20,6 +20,7 @@ import { PARTNERS } from "../../shared/registry/partners";
 import { appendEvent } from "../events";
 import { recordGate, unapprovedLine } from "./outboundGate";
 import { autoSendOn } from "./chiefReplies";
+import { SCOOTER_HOLD, needsScooter } from "./agentMailGate";
 import { DECLINED, askPartners, hasEveryYes, readNewMail, releaseNewMail, type NewMailRow } from "./chiefNewMail";
 
 export const correspondenceArgs = z.discriminatedUnion("op", [
@@ -34,7 +35,7 @@ export const CORRESPONDENCE_DAILY_LIMIT = 20;
 /** A reservation older than this belongs to a run that died before its review card was written. */
 const RESERVATION_STALE_MS = 10 * 60_000;
 /** Refusals the executor raises before any delivery attempt: the message was certainly not sent. */
-const NOT_ATTEMPTED = new Set(["operations_paused", "preview_cannot_send", "not_found", "denied", "unknown_effect_type", "ai_email_disabled", "authorization_required", "tlc_sponsor_lane"]);
+const NOT_ATTEMPTED = new Set(["operations_paused", "preview_cannot_send", "not_found", "denied", "unknown_effect_type", "ai_email_disabled", "authorization_required", "tlc_sponsor_lane", "agent_mail_held"]);
 type Row = NewMailRow & { words_key?: string | null };
 /** Codes that mean an approved message did not go: each is recorded on the row and told to the owner. */
 const FAILED = new Set(["DELIVERY_REFUSED", "DELIVERY_UNCONFIRMED", "OUTSIDE_EMAIL_NOT_ALLOWED", "APPROVAL_DOES_NOT_MATCH", "RECIPIENT_ASKED_TO_STOP",
@@ -65,6 +66,10 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
     const from = info ?? employeeSenderAddress(name);
     // Who is writing is said in the email itself, and the partner approves it with the rest of the words.
     const said = aiMemberLine(name);
+    // Only a chief can ask Scooter for his yes, so anyone else writes under their own name, told before a card is made.
+    if (!seat && (await needsScooter(env, { from, to: [args.to], text: args.text }))) {
+      return { ok: false, code: SCOOTER_HOLD, why: `It is signed as Scooter. Sign it as ${name}, or ask Wren to send it in his name.` };
+    }
     // One AI line either way, as on replies: the unapproved line says it on mail no partner saw.
     const body = (line: string | null) => outsideBody(env, { words: args.text, to: [args.to], said: line ? null : said, unapproved: line });
     const text = await body(null);
@@ -215,7 +220,7 @@ async function attempt(env: Env, actor: Actor, row: Row): Promise<Delivery> {
       // Refused before any delivery attempt: release the claim so the same approved message can go once permission returns.
       await releaseOutsideOnce(env, row.id);
       await back();
-      return { ok: false, id: row.id, code: "DELIVERY_REFUSED", why: err.code === "tlc_sponsor_lane" ? err.message : err.code };
+      return { ok: false, id: row.id, code: "DELIVERY_REFUSED", why: err.code === "tlc_sponsor_lane" || err.code === "agent_mail_held" ? err.message : err.code };
     }
     // Anything else may have happened after the provider accepted the mail: never retry blind.
     await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET state='UNCONFIRMED' WHERE id=?1").bind(row.id).run();

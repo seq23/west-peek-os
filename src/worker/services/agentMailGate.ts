@@ -135,4 +135,16 @@ export async function agentMailRefusal(env: Env, letter: Letter, by: YesOnRecord
   return undisclosed && !yes.length ? { code: AI_DISCLOSURE_MISSING, why: LINE_WHY } : null;
 }
 
-export const mailStop = (refusal: MailRefusal): Error => new Error(`NAMED STOP [${refusal.code}]: ${refusal.why}`);
+/** Must Scooter be asked before this letter can go? An unreadable switch counts as off, as it does at the send. */
+export async function needsScooter(env: Env, letter: Letter): Promise<boolean> {
+  return signedAsScooter(letter) && !(await scooterSendsAsHimself(env).catch(() => false));
+}
+
+/** A letter stopped at this gate has certainly not left, so it is never recorded as one that may have. */
+export class MailHeld extends Error {
+  constructor(readonly refusal: MailRefusal) {
+    super(`NAMED STOP [${refusal.code}]: ${refusal.why}`);
+  }
+}
+
+export const mailStop = (refusal: MailRefusal): MailHeld => new MailHeld(refusal);

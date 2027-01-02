@@ -372,6 +372,13 @@ describe("any employee writes from it, on one partner's yes", () => {
     expect(await t.db.prepare("SELECT state FROM chief_correspondence WHERE id = ?1").bind(row.id).first<string>("state")).toBe("SENT");
   });
 
+  it("an employee cannot sign as Scooter, and is told before any card is made", async () => {
+    await cardOf("wc_info_signed");
+    expect(await chiefCorrespondence(env, "aie_wyatt", "wc_info_signed", { op: "prepare", to: "di@acme.test", subject: "Hi", text: "Hello Di.\n\nBest,\nScooter" }))
+      .toMatchObject({ ok: false, code: "SCOOTER_HOLD", why: expect.stringContaining("Sign it as Wyatt") });
+    expect(await t.db.prepare("SELECT COUNT(*) AS n FROM chief_correspondence WHERE work_card_id = 'wc_info_signed'").first<number>("n")).toBe(0);
+  });
+
   it("an employee writes only for a card that is theirs, and Stop on her list stops it after the yes too", async () => {
     await cardOf("wc_info_other", "aie_wren");
     expect(await chiefCorrespondence(env, "aie_wyatt", "wc_info_other", { op: "prepare", to: "x@acme.test", subject: "Hi", text: "Hello" })).toMatchObject({ ok: false, code: "PARTNER_TASK_REQUIRED" });
