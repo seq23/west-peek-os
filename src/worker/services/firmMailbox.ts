@@ -186,6 +186,8 @@ export async function sendAsInfo(
 const CURSOR = "info_inbox:cursor_ms";
 const EVERY_MINUTES = 5;
 const PER_TICK = 10;
+/** More than one tick works, so mail the clock second already counted never fills the read. */
+const OLDEST_READ = 50;
 /** Account notices (the bank, the card processor): kept in the mailbox for anyone to read, never made into a task. */
 const NOTICE_DOMAINS = ["mercury.com", "stripe.com", "google.com", "cloudflare.com", "github.com", "anthropic.com"];
 
@@ -202,7 +204,8 @@ export function writtenToUs(header: (name: string) => string, ownAddress: string
   if (NOTICE_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) return false;
   if (header("list-unsubscribe") || /\b(?:bulk|list|junk)\b/i.test(header("precedence"))) return false;
   if (header("auto-submitted") && !/^no$/i.test(header("auto-submitted").trim())) return false;
-  return !/^(?:no-?reply|do-?not-?reply|notifications?|alerts?|mailer-daemon|postmaster|bounces?)\b/.test(from);
+  // login@, verify@ and their like send sign-in codes: each one used to open a card asking what it was.
+  return !/^(?:no-?reply|do-?not-?reply|notifications?|alerts?|mailer-daemon|postmaster|bounces?|log-?in|sign-?in|verify|verification|otp|codes?)\b/.test(from);
 }
 
 /**
@@ -238,8 +241,17 @@ export async function sweepInfoInbox(env: Env, now: Date, fetchImpl: typeof fetc
   const { handleInboundEmail, headersOfRaw } = await import("../effects/inboundEmail");
   const { recordStop } = await import("./outsideStop");
   const token = (await firmMailToken(env, own, fetchImpl))!;
-  const list = await gmail<{ messages?: Array<{ id: string }> }>(token, `messages?maxResults=50&q=${encodeURIComponent(`in:inbox after:${Math.floor(since / 1000)}`)}`, fetchImpl);
-  const metas = (await Promise.all((list.messages ?? []).map((m) => metaOf(token, m.id, fetchImpl)))).filter((m) => m.at > since).sort((a, b) => a.at - b.at).slice(0, PER_TICK);
+  // Google lists the newest first, so after an outage every page is read and the oldest are worked first: with only the
+  // first page, the cursor moved past whatever came before it. Mail a person has already archived counts too.
+  const ids: string[] = [];
+  let page: string | undefined;
+  do {
+    const q = encodeURIComponent(`-in:sent -in:drafts after:${Math.floor(since / 1000)}`);
+    const list = await gmail<{ messages?: Array<{ id: string }>; nextPageToken?: string }>(token, `messages?maxResults=500&q=${q}${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`, fetchImpl);
+    ids.push(...(list.messages ?? []).map((m) => m.id));
+    page = list.nextPageToken;
+  } while (page);
+  const metas = (await Promise.all(ids.slice(-OLDEST_READ).map((id) => metaOf(token, id, fetchImpl)))).filter((m) => m.at > since).sort((a, b) => a.at - b.at).slice(0, PER_TICK);
   const out: Array<{ id: string; did: string }> = [];
   for (const meta of metas) {
     if (writtenToUs((name) => meta.header(name), own)) {
