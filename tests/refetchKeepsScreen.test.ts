@@ -468,6 +468,27 @@ describe("the app around the screen", () => {
     expect(field.value).toBe("A study of");
   });
 
+  it("keeps who is on the page, never that it could not be read", async () => {
+    at(READ_AT);
+    rooms = { "/api/workforce/lounge": { employees: ["Wyatt", "Walter", "Preston"].map((name) => ({ id: name, name, status: "ACTIVE" })) } };
+    window.location.hash = "#/research-library";
+    const host = await open(createElement(App));
+    await settle();
+    expect(host.querySelector('[data-testid^="page-host-"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid^="page-host-unknown"]')).toBeNull();
+    await refreshFails(host, []);
+  });
+
+  it("keeps the count of notices waiting, never a made-up zero", async () => {
+    at(READ_AT);
+    rooms = { "/api/notifications?unread=1": { unread_count: 3, critical_unread: 0 } };
+    window.location.hash = "#/research-library";
+    const host = await open(createElement(App));
+    await settle();
+    expect(host.textContent).toContain("3 notices");
+    await refreshFails(host, []);
+  });
+
   it("the room keeps what it read and says so once", async () => {
     at(READ_AT);
     rooms = ROOM_READS;

@@ -47,7 +47,7 @@ export function PageHostCard({ navKey }: { navKey: string }) {
   const [portraitFailed, setPortraitFailed] = useState(false);
   const host = pageHost(navKey);
   // One request, cached by the hook per path — every hosted page reads the same roster.
-  const lounge = useApi<{ employees: LoungeEmployee[] }>(host ? "/api/workforce/lounge" : null, [navKey]);
+  const lounge = useApi<{ employees: LoungeEmployee[] }>(host ? "/api/workforce/lounge" : null, [navKey], { keepOnFailure: true });
 
   if (!host) return null;
 

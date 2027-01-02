@@ -2411,7 +2411,7 @@ function NewWorkCardControl({ onNavigate }: { onNavigate: (key: string) => void 
  * has something it does not.
  */
 function StatusBar({ onNavigate, refreshNonce }: { onNavigate: (key: string) => void; refreshNonce: number }) {
-  const notifications = useApi<{ unread_count: number; critical_unread: number }>("/api/notifications?unread=1", [refreshNonce]);
+  const notifications = useApi<{ unread_count: number; critical_unread: number }>("/api/notifications?unread=1", [refreshNonce], { keepOnFailure: true });
   const [online, setOnline] = useState(isOnline());
   const [queued, setQueued] = useState(queuedCaptures().length);
   const [message, setMessage] = useState<string | null>(null);
