@@ -175,10 +175,11 @@ async function addReadingToCard(env: Env, deckId: string, applied: string): Prom
     const deck = await env.WP_OS_DB.prepare("SELECT work_card_id, filename, applied_json, read_at FROM pending_deck WHERE id = ?1")
       .bind(deckId)
       .first<{ work_card_id: string | null; filename: string; applied_json: string | null; read_at: string | null }>();
-    const lines = deck ? deckReadingLines({ ...deck, applied_json: applied }) : [];
-    if (!deck?.work_card_id || lines.length === 0) return;
+    if (!deck?.work_card_id) return;
+    const lines = deckReadingLines({ ...deck, applied_json: applied });
+    if (lines.length === 0) lines.push(`The deck (${deck.filename}) was read.`);
     await env.WP_OS_DB.prepare(
-      "UPDATE work_card SET description = COALESCE(description, '') || ?2 WHERE id = ?1 AND state IN ('OPEN','IN_PROGRESS','BLOCKED')",
+      "UPDATE work_card SET description = COALESCE(description, '') || ?2 WHERE id = ?1 AND state IN ('OPEN','IN_PROGRESS','BLOCKED','DONE')",
     )
       .bind(deck.work_card_id, `\n\n--- the deck's reading ---\n${lines.join("\n")}`)
       .run();
@@ -266,16 +267,16 @@ export async function runDeckReading(env: Env): Promise<{ read: number; failed: 
        * is the same silent failure this file's own docstring is about: "the difference between 'the
        * deck said nothing about revenue' and 'nobody read the deck'".
        *
-       * The card is the thing a person actually works, so the reason lands there and the next action
-       * changes to match. Best-effort: a failure to annotate must not swallow the failure itself.
+       * Keep the reason visible on completed assessments too. Only active cards get a new next action.
+       * Best-effort: a failure to annotate must not swallow the failure itself.
        */
       if (deck.work_card_id) {
         try {
           await env.WP_OS_DB.prepare(
             `UPDATE work_card
-                SET description = description || ?2,
-                    next_action = ?3
-              WHERE id = ?1 AND state IN ('OPEN','IN_PROGRESS','BLOCKED')`,
+                SET description = COALESCE(description, '') || ?2,
+                    next_action = CASE WHEN state = 'DONE' THEN next_action ELSE ?3 END
+              WHERE id = ?1 AND state IN ('OPEN','IN_PROGRESS','BLOCKED','DONE')`,
           )
             .bind(
               deck.work_card_id,

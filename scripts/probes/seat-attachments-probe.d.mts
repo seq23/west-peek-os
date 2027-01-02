@@ -6,3 +6,4 @@ export function judge(kind: "image" | "pdf", result: { started: boolean; timedOu
 export function codexArgs(kind: "image" | "pdf", filePath: string, prompt: string): string[];
 export function claudeArgs(prompt: string): string[];
 export function promptFor(kind: "image" | "pdf", fileName: string, seat?: string): string;
+export function runAttachmentProbe(seat: "claude_code" | "codex" | null, options?: { quiet?: boolean }): Promise<Array<{ seat: string; kind: "image" | "pdf" } & ReturnType<typeof judge>>>;

@@ -51,7 +51,8 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
 import { codexOnSubscription, codexSeatHome, codexSeatUsable } from "../lib/codex-seat.mjs";
-import { attachmentNote, capabilitiesFromProof, claudeAttachArgs, codexAttachArgs, missingCapability, readProof, safeFileName } from "../lib/seat-attachments.mjs";
+import { attachmentNote, capabilitiesFromProof, claudeAttachArgs, codexAttachArgs, missingCapability, readProof, safeFileName, writeProof } from "../lib/seat-attachments.mjs";
+import { runAttachmentProbe } from "../probes/seat-attachments-probe.mjs";
 import { claudeSearchArgs, codexSearchArgs, parseClaudeSearch, parseCodexSearch, searchOutcome } from "../lib/seat-search.mjs";
 import { SEAT_TOKEN_MISSING, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, seatAccountNote } from "../lib/vault-env.mjs";
 import { EXIT_PLANNED_RESTART, repoHead, restartIfRepoMoved } from "./local-job-claimer.mjs";
@@ -81,6 +82,43 @@ const AGENT_VERSION = "3";
  */
 function currentCapabilities() {
   return [...BASE_CAPABILITIES, ...capabilitiesFromProof(readProof())];
+}
+
+const PROBE_RENEW_MS = 21 * 24 * 60 * 60 * 1000;
+const PROBE_RETRY_MS = 24 * 60 * 60 * 1000;
+
+async function probeSeat(seat) {
+  if (seat === "codex" && !codexSeatUsableHere().ok) {
+    console.error("Attachment proof fault: Codex is no longer signed in on its subscription.");
+    return;
+  }
+  const rows = await runAttachmentProbe(seat, { quiet: true });
+  for (const row of rows) {
+    if (row.status !== "PROVEN") console.error(`Attachment proof refresh: ${row.seat} ${row.kind} ${row.status}.`);
+  }
+}
+
+async function refreshAttachmentProof(seats, { now = Date.now(), probe = probeSeat } = {}) {
+  const proof = readProof() ?? { at: null, seats: {} };
+  const current = capabilitiesFromProof(proof, now);
+  for (const seat of seats) {
+    const last = Date.parse(proof.attempted?.[seat]);
+    if (last <= now && now - last < PROBE_RETRY_MS) continue;
+    const due = [["image", "image"], ["pdf", "document"]].filter(([kind, capability]) =>
+      !current.includes(`read_${capability}:${seat}`) || now - Date.parse(proof.seats[seat]?.[kind]?.at) >= PROBE_RENEW_MS,
+    );
+    if (due.length === 0) continue;
+    for (const [kind, capability] of due) {
+      if (current.includes(`read_${capability}:${seat}`)) continue;
+      const entry = proof.seats[seat]?.[kind];
+      const reason = entry?.ok === false ? "the last probe failed" : "the proof is missing or expired";
+      console.error(`Attachment proof fault: ${seat} cannot take ${kind} files because ${reason}.`);
+    }
+    // Record the attempt before calling the seat. Even a restart or an untested result keeps the daily cooldown.
+    writeProof({ ...proof, attempted: { ...proof.attempted, [seat]: new Date(now).toISOString() } });
+    await probe(seat);
+    return;
+  }
 }
 
 /** Must match HEARTBEAT_INTERVAL_S in src/worker/ai/subscriptionSeats.ts. Asserted at startup. */
@@ -444,8 +482,8 @@ async function whileStillHere(seats, everyMs, work) {
   }
 }
 
-/** `heartbeatMs` is only ever passed by the self-test, so it need not wait thirty seconds a ping. */
-async function cycle(seats, { heartbeatMs = HEARTBEAT_INTERVAL_S * 1000 } = {}) {
+/** The self-tests inject a short heartbeat interval and a synthetic probe. */
+async function cycle(seats, { heartbeatMs = HEARTBEAT_INTERVAL_S * 1000, refresh = refreshAttachmentProof } = {}) {
   const capabilities = currentCapabilities();
   await sendHeartbeat(seats, capabilities);
 
@@ -455,7 +493,13 @@ async function cycle(seats, { heartbeatMs = HEARTBEAT_INTERVAL_S * 1000 } = {}) 
     can_search: capabilities.includes("web_search"),
   });
   const run = claimed.body?.run;
-  if (!run) return { worked: false };
+  if (!run) {
+    if (!ONCE && claimed.status === 200 && run === null) {
+      const eligible = seats.filter((seat) => seat !== "codex" || claimed.body.backup_lanes_on === true);
+      await whileStillHere(seats, heartbeatMs, () => refresh(eligible));
+    }
+    return { worked: false };
+  }
 
   const seat = run.seat;
   if (!SEATS[seat]) {
@@ -670,6 +714,42 @@ echo answered
       } finally {
         globalThis.fetch = realFetch;
         for (const [k, v] of Object.entries(had)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+        rmSync(root, { recursive: true, force: true });
+      }
+    }],
+    ["an idle claimer renews old or missing proof once a day, leaves fresh proof alone, and respects the backup switch", async () => {
+      const root = mkdtempSync(path.join(tmpdir(), "wp-seat-proof-test-"));
+      const names = ["HOME", "WP_OS_MAC_ACCESS_CLIENT_ID", "WP_OS_MAC_ACCESS_CLIENT_SECRET"];
+      const saved = Object.fromEntries(names.map((k) => [k, process.env[k]]));
+      const fetch = globalThis.fetch;
+      const probed = [];
+      const now = Date.parse("2026-12-31T00:00:00Z");
+      let backupOn = false;
+      try {
+        Object.assign(process.env, { HOME: root, WP_OS_MAC_ACCESS_CLIENT_ID: "test", WP_OS_MAC_ACCESS_CLIENT_SECRET: "test" });
+        globalThis.fetch = async (url) => new Response(JSON.stringify(
+          new URL(url).pathname.endsWith("/claim") ? { run: null, backup_lanes_on: backupOn } : {},
+        ));
+        const at = (days) => new Date(now - days * 86_400_000).toISOString();
+        writeProof({ at: at(1), seats: { claude_code: { image: { ok: true, at: at(1) }, pdf: { ok: true, at: at(22) } } } });
+        const refresh = (seats) => refreshAttachmentProof(seats, {
+          now, probe: async (seat) => probed.push(seat),
+        });
+        const idle = () => cycle(["claude_code", "codex"], { refresh });
+        await idle();
+        await idle();
+        if (probed.join() !== "claude_code") return false;
+        backupOn = true;
+        await idle();
+        await idle();
+        if (probed.join() !== "claude_code,codex") return false;
+        backupOn = false;
+        writeProof({ at: at(1), seats: { claude_code: { image: { ok: true, at: at(1) }, pdf: { ok: true, at: at(1) } } } });
+        await idle();
+        return probed.filter((seat) => seat === "claude_code").length === 1;
+      } finally {
+        globalThis.fetch = fetch;
+        for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
         rmSync(root, { recursive: true, force: true });
       }
     }],

@@ -187,8 +187,7 @@ export function judge(kind, result) {
   return { status: "FAILED", why: `the answer did not show the file was read: ${String(result.out).trim().slice(0, 160) || "(empty)"}` };
 }
 
-async function main() {
-  const only = process.argv.includes("--seat") ? process.argv[process.argv.indexOf("--seat") + 1] : null;
+export async function runAttachmentProbe(only, { quiet = false } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "wp-seat-attachments-"));
   try {
     writeFileSync(path.join(dir, "probe.png"), solidPng(64, 64, [220, 20, 20]));
@@ -205,7 +204,7 @@ async function main() {
             : await runCli("claude", claudeArgs(prompt), dir);
         const verdict = judge(kind, result);
         rows.push({ seat, kind, ...verdict });
-        console.log(`${verdict.status.padEnd(8)} ${seat.padEnd(12)} ${kind.padEnd(6)} ${verdict.why}`);
+        if (!quiet) console.log(`${verdict.status.padEnd(8)} ${seat.padEnd(12)} ${kind.padEnd(6)} ${verdict.why}`);
       }
     }
     const proven = rows.filter((r) => r.status === "PROVEN").length;
@@ -216,9 +215,10 @@ async function main() {
      */
     if (rows.length > 0) {
       writeProof(mergeProof(readProof(), rows));
-      console.log(`\nProof written to ${proofPath()}. Restart nothing: the claimer re-reads it every cycle.`);
+      if (!quiet) console.log(`\nProof written to ${proofPath()}. Restart nothing: the claimer re-reads it every cycle.`);
     }
-    console.log(`\n${proven} of ${rows.length} combinations PROVEN. A seat is offered a file only for the combinations PROVEN here.`);
+    if (!quiet) console.log(`\n${proven} of ${rows.length} combinations PROVEN. A seat is offered a file only for the combinations PROVEN here.`);
+    return rows;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -251,5 +251,8 @@ function selfTest() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv.includes("--self-test")) selfTest();
-  else main().catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
+  else {
+    const only = process.argv.includes("--seat") ? process.argv[process.argv.indexOf("--seat") + 1] : null;
+    runAttachmentProbe(only).catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
+  }
 }

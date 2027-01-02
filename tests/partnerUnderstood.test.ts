@@ -7,7 +7,10 @@ import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
 import { claimNextCard, sweepOnce } from "../src/worker/services/workSweep";
 import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, holdsOf, questionsOf, sentencesOf, structuredAsks, understand, type SeatRead } from "../src/worker/services/partnerUnderstood";
+import { threadRootFor } from "../src/worker/services/requestReply";
 import type { Env } from "../src/worker/env";
+
+vi.mock("../src/worker/services/requestReply", { spy: true });
 
 /**
  * EMAILING THE OS FEELS LIKE TYPING TO CLAUDE — steps 1 and 7 (14 Nov 2026).
@@ -203,6 +206,25 @@ describe("an email the door handed straight on (27 Nov 2026, wc_69c64f5e → wc_
 });
 
 describe("late receipts", () => {
+  it.each(["DONE", "CANCELLED"])("settles without a receipt when the card becomes %s during receipt preparation", async (state) => {
+    const subject = `Fixture receipt ${state}`;
+    const ask = "check the draft";
+    await deliver(subject, `Please ${ask}.`);
+    const card = await cardFor(subject);
+    const actual = await vi.importActual<typeof import("../src/worker/services/requestReply")>("../src/worker/services/requestReply");
+    vi.mocked(threadRootFor).mockImplementationOnce(async (e, cardId) => {
+      const root = await actual.threadRootFor(e, cardId);
+      await e.WP_OS_DB.prepare("UPDATE work_card SET state = ?2 WHERE id = ?1").bind(cardId, state).run();
+      return root;
+    });
+    const read: SeatRead = async () => ({ ok: true, detail: "ok", text: firstRead({ asks: [ask], next: "I will check the draft." }) });
+    await sendUnderstoodReplies(env, new Date(), read);
+    expect((await cardFor(subject)).state).toBe(state);
+    const receipt = await env.WP_OS_DB.prepare("SELECT state, asks FROM partner_understood WHERE work_card_id = ?1").bind(card.id).first();
+    expect(receipt).toEqual({ state: "NOT_SENT", asks: 1 });
+    expect((await heldForOwner(env)).filter((notice) => notice.body.includes(subject))).toEqual([]);
+  });
+
   it.each([true, false])("keeps both asks without a receipt when the card is done (before the read: %s)", async (doneBeforeRead) => {
     const subject = doneBeforeRead ? "Fixture Harbor" : "Fixture Lantern";
     const asks = ["check the draft", "add the page title"];

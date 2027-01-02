@@ -1568,7 +1568,18 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
   const who = await employeeName(env, row.owner_id);
   const email = copied ? copiedNotice({ employee: who, subject, to: copiedTo }) : gotItEmail({ employee: who, subject, asks, next, unopened, noted: understood.noted, filed, holds: understood.brief.holds, gave: isReply ? null : await whoGaveIt(env, row.card_id) });
   const replyOnThread = await threadRootFor(env, row.card_id);
-  await holdWaiting(env, row.id, `${SENDING}${now.toISOString()}${KEYED}`);
+  // Check the card again in the same write that marks this receipt in flight.
+  const sending = await env.WP_OS_DB.prepare(
+    `UPDATE partner_understood SET detail = ?2 WHERE inbound_message_id = ?1 AND state = 'CLAIMED'
+       AND EXISTS (SELECT 1 FROM work_card WHERE id = ?3 AND state NOT IN ('DONE', 'CANCELLED'))`,
+  ).bind(row.id, `${SENDING}${now.toISOString()}${KEYED}`, row.card_id).run();
+  if ((sending.meta?.changes ?? 0) !== 1) {
+    const card = await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(row.card_id).first<{ state: string }>();
+    if (!card || card.state === "DONE" || card.state === "CANCELLED") {
+      await settle(env, row.id, "NOT_SENT", via, asks.length, card?.state === "DONE" ? "the card is already done" : "the card was closed as needing no action");
+    }
+    return false;
+  }
   const result = await sendOrPreview(env, {
     kind: "receipt",
     to: partner.email,
