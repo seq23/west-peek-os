@@ -22,6 +22,7 @@
  */
 
 import ORDER_TABLE from "../ai/modelOrder.json";
+import { FAST_PICKUP_ON, URGENT_SESSION, WAKE } from "./agentWake";
 import { readAsks, type Ask } from "./approvalReply";
 import { readMissingMaterials, type MissingMaterial } from "./missingMaterials";
 
@@ -72,7 +73,7 @@ export const CLAIM_LANES = ["github", "mac", "mac-land"] as const satisfies read
 /** How long a GitHub job waits before the Mac may take it: six missed 5-minute GitHub ticks. */
 export const GITHUB_FALLBACK_SECONDS = 30 * 60;
 /** How long a Mac job that GitHub may back up waits for the Mac (asleep, off or busy) before the runner takes it. */
-export const MAC_FALLBACK_SECONDS = 10 * 60;
+export const MAC_FALLBACK_SECONDS = WAKE.routineHandoffSeconds;
 
 export interface LocalJobKindSpec {
   /** The `work_card.kind`. */
@@ -192,8 +193,10 @@ export function laneCondition(lane: ClaimLane | null, nowIso: string, macAway = 
     // Only a phase that follows its kind's `mac` lane is backed up; a phase that names its own stays where it says.
     const backedUp = LOCAL_JOB_KINDS.filter((k) => k.githubAfterSeconds !== undefined).map((k) => {
       const names = ["", ...Object.keys(k.phases)].filter((p) => !k.phases[p as LocalJobPhase]?.runsOn && k.runsOn === "mac");
-      // A Mac known to be away is not waited for (26 Dec 2026): the age is zero.
-      return ` OR (${job} IN (${names.map((p) => `'${`${k.kind}:${p}`.replace(/'/g, "")}'`).join(", ") || "''"}) AND created_at <= '${ago(macAway ? 0 : k.githubAfterSeconds!)}')`;
+      // A Mac known to be away is not waited for (26 Dec 2026): the age is zero. An urgent ask waits two minutes.
+      const these = `${job} IN (${names.map((p) => `'${`${k.kind}:${p}`.replace(/'/g, "")}'`).join(", ") || "''"})`;
+      return ` OR (${these} AND created_at <= '${ago(macAway ? 0 : k.githubAfterSeconds!)}')`
+        + ` OR (${these} AND created_at <= '${ago(WAKE.urgentHandoffSeconds)}' AND ${URGENT_SESSION} AND ${FAST_PICKUP_ON})`;
     });
     // `mac_only`: a session that already asked for something only the Mac may do is never handed to GitHub again.
     return ` AND (run_kind <> 'LOCAL_JOB' OR ${job} IN (${pairs("github")})${backedUp.join("")}) AND json_extract(job_json, '$.mac_only') IS NULL`;

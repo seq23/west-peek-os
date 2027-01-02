@@ -52,7 +52,7 @@ function without(match: RegExp): Env {
   return { ...env, WP_OS_DB: broken };
 }
 
-const turns = async () => (await env.WP_OS_DB.prepare("SELECT title FROM work_card WHERE title LIKE 'Stuck:%'").all<{ title: string }>()).results ?? [];
+const turns = async () => (await env.WP_OS_DB.prepare("SELECT title, priority FROM work_card WHERE title LIKE 'Stuck:%'").all<{ title: string; priority: string }>()).results ?? [];
 
 async function alarmed(gate: string): Promise<void> {
   expect(mail).toHaveLength(1);
@@ -60,6 +60,7 @@ async function alarmed(gate: string): Promise<void> {
   expect(mail[0]!.subject).toContain("STUCK");
   expect(mail[0]!.text).toContain(gate);
   expect((await turns()).map((t) => t.title)).toEqual([expect.stringContaining(gate)]);
+  expect((await turns()).map((t) => t.priority), "it never waits for a spent Claude").toEqual(["HIGH"]);
 }
 
 describe("a send gate that cannot be read", () => {
