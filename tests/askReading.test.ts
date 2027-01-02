@@ -73,7 +73,48 @@ describe("the reading of a partner's email rides on its card", () => {
     const into = await cardOf("Kept job");
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED', merged_into_card_id = ?2 WHERE id = ?1").bind(from!.id, into!.id).run();
     // The folded job's privacy follows; its "do not publish yet" stays its own.
-    expect(await cardReading(env, into!, ["Please add a header link."], noModel)).toEqual({ ok: true, privacy: PLAN_ASK, live: "unstated" });
+    expect(await cardReading(env, into!, ["Please add a header link."], noModel)).toEqual({ ok: true, privacy: PLAN_ASK, live: "unstated", carried: true });
+  });
+
+  /** Two read jobs, the first folded into the second. `privacy` is what the first read found in the folded job's mail. */
+  async function folded(name: string, privacy: string | null) {
+    const read = (said: string | null, ask: string): SeatRead => async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: firstRead({ asks: [ask], privacy: said, live: "unstated" }) });
+    await deliver(`Folded ${name}`, "Hi Porter. Please build the sample page from the folder.");
+    await sendUnderstoodReplies(env, new Date(), read(privacy, "Please build the sample page from the folder."));
+    await deliver(`Kept ${name}`, "Hi Porter. Please add a header link.");
+    await sendUnderstoodReplies(env, new Date(), read(null, "Please add a header link."));
+    const from = await cardOf(`Folded ${name}`);
+    const into = await cardOf(`Kept ${name}`);
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED', merged_into_card_id = ?2 WHERE id = ?1").bind(from.id, into.id).run();
+    return { from, into };
+  }
+  const noMailReading = (cardId: string) => env.WP_OS_DB.prepare("DELETE FROM partner_understood WHERE work_card_id = ?1").bind(cardId).run();
+  const KEPT_WORDS = ["Please add a header link."];
+
+  it("a merged job whose words were typed has its privacy in ask_reading, and it comes along", async () => {
+    const { from, into } = await folded("typed job", null);
+    await noMailReading(from.id);
+    await env.WP_OS_DB.prepare("INSERT INTO ask_reading (work_card_id, text_hash, privacy, live, reader) VALUES (?1, 'sample-hash', ?2, 'unstated', 'CLAUDE')").bind(from.id, PLAN_ASK).run();
+    expect(await cardReading(env, into, KEPT_WORDS, noModel)).toEqual({ ok: true, privacy: PLAN_ASK, live: "unstated", carried: true });
+  });
+
+  it("a merged job nobody has read waits for the chief, never 'no privacy'", async () => {
+    const { from, into } = await folded("unread job", null);
+    await noMailReading(from.id);
+    const down: SeatRead = async () => ({ ok: false, detail: "usage spent", text: "" });
+    const waiting = await cardReading(env, into, KEPT_WORDS, down);
+    expect(waiting.ok).toBe(false);
+    expect((waiting as { reason: string }).reason).toContain("waiting for the chief");
+    const chief: SeatRead = async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: JSON.stringify({ privacy: PLAN_ASK, live: "unstated" }) });
+    expect(await cardReading(env, into, KEPT_WORDS, chief)).toEqual({ ok: true, privacy: PLAN_ASK, live: "unstated", carried: true });
+  });
+
+  it("a merged job sharing the kept job's Drive folder is not 'carried': its private file is in this package", async () => {
+    const { from, into } = await folded("same folder job", PLAN_ASK);
+    for (const id of [from.id, into.id]) {
+      await env.WP_OS_DB.prepare("INSERT OR REPLACE INTO web_property_change (work_card_id, target_repo, drive_folder_id) VALUES (?1, 'sample-site', 'sample-folder')").bind(id).run();
+    }
+    expect(await cardReading(env, into, KEPT_WORDS, noModel)).toEqual({ ok: true, privacy: PLAN_ASK, live: "unstated" });
   });
 
   it("a first read with NO reading in it is 'not read': the card waits for the chief, never 'no privacy'", async () => {

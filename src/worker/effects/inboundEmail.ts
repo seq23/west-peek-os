@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { workSweepDueNow } from "../services/sweepNow";
 import { tellPartnerCopiedNotWorked } from "../services/infoYesNotice";
+import { infoMailbox } from "../services/firmMailbox";
 import { applyChiefControlEmail, holdMailForResume, operatingStopped } from "../services/chiefControls";
 import { firmMachineMailNeedsNoCard, isFirmOwnSender, isFirmSelfTest } from "../../shared/intake/firmSelfTest";
 import { readInbound } from "../services/inboundRead";
@@ -1340,7 +1341,8 @@ async function handleInboundEmailOnce(
    */
   const toList = addressesIn(message.headers.get("to"));
   const ccList = addressesIn(message.headers.get("cc"));
-  const toUs = toList.some(isSystemAddress);
+  // The info mailbox is ours too (#990 review): a note To it was told "you only copied os@".
+  const toUs = toList.some((a) => isSystemAddress(a) || a === infoMailbox(env));
   const chiefCc = ccList.some(isChiefAddress) || isChiefAddress(message.to);
   // os@ on the Cc line, or blind-copied: addressed to someone else and no chief to account for its arrival.
   const osCopied = !toUs && (ccList.some((a) => isSystemAddress(a) && !isChiefAddress(a)) || (!options.fromFirmMailbox && toList.length > 0 && !chiefCc));
@@ -1373,8 +1375,6 @@ async function handleInboundEmailOnce(
             title: "A copied email was filed as a note, with no job to put it on",
             body: `From ${sender}, subject "${subject.slice(0, 120)}". The system was only copied, so nothing was acted on. To make it a job, send it to ${INTAKE_MAILBOX} directly.`,
             objectId: `${sender}:${subject}` });
-          // A line that cannot be sent never stops the note being filed.
-          await tellPartnerCopiedNotWorked(env, { headers: message.headers, partner: sender }).catch((e) => console.error("the copied-only line failed", e));
         }
         await appendEvent(env, {
           eventType: "inbound_email.received", actorType: "system", actorId: "inbound_email", objectType: "inbound_email",
@@ -1382,6 +1382,8 @@ async function handleInboundEmailOnce(
           payload: { from: sender, to: message.to, subject, triggers: [], routed: [], mailbox: INTAKE_MAILBOX, stored: kept.key, copied_reply_card: jobCard },
         });
         options.onHandled?.({ by: jobCard ? "copied_reply" : "copied_note", ref: jobCard, detail: "the system was only copied: filed as a note, not an answer or an approval" });
+        // Filed first: a line that cannot be read for or sent never stops the note being filed.
+        if (!jobCard) await tellPartnerCopiedNotWorked(env, { headers: message.headers, partner: sender, subject, words: written, firmScope }).catch((e) => console.error("the copied-only line failed", e));
         return;
       }
       copiedOnly = true;

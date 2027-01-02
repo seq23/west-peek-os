@@ -261,7 +261,7 @@ export interface LocalJobPayload {
    */
   private_model_only?: boolean;
   /** What the chief read in his words (`askReading.ts`): his own privacy sentence or null, and go-live vs preview-only. */
-  reading?: { privacy: string | null; live: "go_live" | "preview_only" | "unstated" };
+  reading?: { privacy: string | null; live: "go_live" | "preview_only" | "unstated"; carried?: boolean };
   /** 21 Sep 2026: the files they attached, fetched by the Mac by name through `path` (a Worker route) into the package's attachments dir. */
   attachments: Array<{ id: string; filename: string; media_type: string; bytes: number; path: string }>;
   /** From BUILD onward. */

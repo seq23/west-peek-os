@@ -1297,7 +1297,8 @@ export async function parkPhase(
     // The chief's reading of his words decides privacy; a reading not yet had means the job waits for it (15 Dec 2026).
     const reading = await cardReading(env, { id: card.id, firm_scope: card.firm_scope }, [payload.ask, payload.request, payload.card.title, ...(payload.plan?.answers ?? [])]);
     if (!reading.ok) return { parked: false, reason: reading.reason };
-    payload.reading = { privacy: reading.privacy, live: reading.live };
+    // `carried`: the sentence is a merged job's, whose folder this build never fetches, so no file here can be asked of it.
+    payload.reading = { privacy: reading.privacy, live: reading.live, ...(reading.carried ? { carried: true } : {}) };
     if (reading.privacy) {
       payload.constraints = [...(payload.constraints ?? []), privateMaterialConstraint(reading.privacy)];
       payload.private_model_only = true;

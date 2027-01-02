@@ -99,6 +99,16 @@ describe("BUILD proves what is private in the private document stayed out of the
     expect(privateProof({ reading: { privacy: null, live: "unstated" }, paths: PATHS, docs: [], diff: clean })).toEqual({ ok: true, checked: 0, line: null });
   });
 
+  it("a privacy sentence carried from a merged job never stops a build whose package holds no file it names", () => {
+    const clean = diffOf("<h1>Welcome</h1>");
+    const carried = { ...READING, carried: true as const };
+    const noDoc = ["01-site/Site brief.txt"];
+    expect(privateProof({ reading: carried, paths: noDoc, docs: [], diff: clean, publicTexts: [README] })).toMatchObject({ ok: true, checked: 0 });
+    // With the named file in the package, the carried sentence is checked like any other.
+    const leak = diffOf("<p>The cellar should hold 90 barrels and the shop price moves on.</p>");
+    expect(privateProof({ reading: carried, paths: PATHS, docs, diff: leak, publicTexts: [README] }).ok).toBe(false);
+  });
+
   it("NO READING on the job fails the proof as unknown, never passes as 'not private'", () => {
     const out = privateProof({ reading: undefined, paths: PATHS, docs, diff: "x" });
     expect(out.ok).toBe(false);

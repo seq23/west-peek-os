@@ -170,6 +170,8 @@ export function privateProof({ reading, paths, docs, diff, publicTexts = [] }) {
   if (sentence === undefined) return { ok: false, checked: 0, reason: "the chief's reading of the partner's words is not on the job, so whether anything is private is unknown" };
   if (sentence === null) return { ok: true, checked: 0, line: null };
   const named = privateDocsIn(paths, sentence);
+  // A merged job's sentence about a document this build never fetched cannot block the kept job: the file is not here to copy.
+  if (named.length === 0 && reading.carried === true) return { ok: true, checked: 0, line: "private-document check: the privacy request came with a job merged into this one, and no file in this package is the one it names" };
   if (named.length === 0) return { ok: false, checked: 0, reason: "the partner asked for a document to stay private, but no file in the package could be identified as that document (none is named private or confidential, and none carries a word of the partner's sentence), so nothing proves it stayed out of the PR" };
   const readable = (Array.isArray(docs) ? docs : []).filter((d) => named.includes(d.path) && typeof d.text === "string" && words(d.text).length >= PASSAGE_WORDS);
   if (readable.length === 0) return { ok: false, checked: 0, reason: `the private document (${named.join(", ")}) could not be read, so nothing proves it stayed out of the PR` };

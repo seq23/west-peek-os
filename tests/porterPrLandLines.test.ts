@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { NOT_BUILT_HEADING, landLinesProblem, parseLandCheck, prBodyWithLandLines, sortCodes, writeLandLines } from "../scripts/lib/pr-land-lines.mjs";
 import { freshReview, freshReviewPrompt, onlyNeedsFreshReview, readFreshReview, reviewClaudeArgs, standingFail } from "../scripts/lib/pr-fresh-review.mjs";
-import { landLinesFirst, runModel } from "../scripts/duties/web-property-change.mjs";
+import { landLinesFirst, landProof, runModel } from "../scripts/duties/web-property-change.mjs";
 
 /**
  * PORTER WRITES THE LINES land READS BEFORE IT LANDS (28 Nov 2026, wc_59ef2d40). Scooter's "Go ahead and publish"
@@ -149,6 +149,47 @@ describe("LAND writes the lines first, and never lands on a stop no turn can cle
     expect(out.ok).toBe(false);
     expect(out.reason).toMatch(/could not read/);
     expect(turns).toBe(0);
+  });
+});
+
+describe("a private job's cut items never go on the public PR", () => {
+  const CUT = "the sample fund figure on the home page";
+  const PROOF = "https://sample.example.test -> 200";
+
+  /** One landing whose builder cut one item: what was written to the PR, and what the LAND report then says. */
+  async function landed(job: Record<string, unknown>) {
+    const jobDir = mkdtempSync(path.join(tmpdir(), "landcut-"));
+    const written: string[][] = [];
+    const checks = [{ code: 1, out: CHECK_41 }, { code: 0, out: "" }];
+    const out = await landLinesFirst(
+      { job: { pr: { number: 41 }, ...job }, names: { worktree: "/tmp" }, jobDir, packageDir: "/nope", attachments: [], ctx: {}, progress: () => {}, land: "/bin/land" },
+      { check: async () => checks.shift()!, turn: async () => ({ status: "ok", land_lines: { ...lines(), not_built: [CUT] } }), write: (l: { not_built: string[] }) => (written.push(l.not_built), { ok: true, line: "w" }) },
+    );
+    expect(out.ok).toBe(true);
+    return { onPr: written[0], report: landProof({ live_proof: PROOF }, jobDir) };
+  }
+
+  it.each([
+    ["carries a privacy sentence", { reading: { privacy: "Keep this private.", live: "unstated" } }],
+    ["has no privacy reading", {}],
+    ["is marked private-model only", { reading: { privacy: null, live: "unstated" }, private_model_only: true }],
+  ])("a job that %s says only where the items are, and the LAND report carries them", async (_name, job) => {
+    const r = await landed(job);
+    expect(r.onPr).toEqual(["Items are on the card."]);
+    expect(r.report).toContain(CUT);
+    expect(r.report).toContain(PROOF);
+  });
+
+  it("a job read as not private keeps the words on the PR", async () => {
+    const r = await landed({ reading: { privacy: null, live: "unstated" }, request: "Add a header link." });
+    expect(r.onPr).toEqual([CUT]);
+    expect(r.report).toBe(PROOF);
+  });
+
+  it("a long live proof never pushes the kept items past what the card keeps", async () => {
+    const jobDir = mkdtempSync(path.join(tmpdir(), "landcut-"));
+    writeFileSync(path.join(jobDir, "cut-kept-off-pr-41.txt"), `Not built on PR #41: ${CUT}`);
+    expect(landProof({ live_proof: "x".repeat(9000) }, jobDir).slice(0, 8000)).toContain(CUT);
   });
 });
 

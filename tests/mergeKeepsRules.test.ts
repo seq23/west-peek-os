@@ -5,6 +5,8 @@ import type { Env } from "../src/worker/env";
 import { mergeCard } from "../src/worker/services/mergeCards";
 import { cardReading } from "../src/worker/services/askReading";
 import { asksAtDone, type SeatRead } from "../src/worker/services/partnerUnderstood";
+import { parkPhase, readWebPropertyChange, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
+import { privateProof } from "../scripts/lib/private-proof.mjs";
 
 /** #984 re-check, 1 Jan 2027: what a merge must leave true on the surviving job. Made-up words. */
 const SCOOTER = "scooter@westpeek.ventures";
@@ -64,5 +66,21 @@ describe("a merge keeps the surviving job's rules", () => {
       return { ok: true, detail: "", text: askMarks([{ number: 1, status: "DONE", why: "written" }]) };
     });
     expect(conf).toBe(true);
+  });
+
+  it("P4 the queued job says a privacy sentence was carried, so the Mac asks no file of it", async () => {
+    await card("wc_kept");
+    await card("wc_gone");
+    await mail("inm_p4a", "wc_kept", { words: "Make the footer green.", reading: { privacy: null, live: "unstated" } });
+    await mail("inm_p4b", "wc_gone", { words: "Sizes are in the sheet.", reading: { privacy: "The sheet is for the two of us only.", live: "unstated" } });
+    await env.WP_OS_DB.prepare("INSERT INTO web_property_change (work_card_id, target_repo, ask, firm_scope) VALUES ('wc_kept', 'join-west-peek-main', 'Make the footer green.', 'west-peek')").run();
+    await mergeCard(env, { fromCardId: "wc_gone", intoCardId: "wc_kept", actor: "fu_scooter_taylor" });
+    const kept = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = 'wc_kept'").first<WebPropertyChangeCard>())!;
+    const parked = await parkPhase(env, kept, (await readWebPropertyChange(env, "wc_kept"))!, "PLAN", {});
+    expect(parked).toMatchObject({ parked: true });
+    const job = await env.WP_OS_DB.prepare("SELECT job_json FROM subscription_seat_run WHERE work_card_id = 'wc_kept'").first<{ job_json: string }>();
+    expect(JSON.parse(job!.job_json).reading).toEqual({ privacy: "The sheet is for the two of us only.", live: "unstated", carried: true });
+    // The build after the merge: the sheet stayed in the merged job's folder, so the kept build is not stopped over it.
+    expect(privateProof({ reading: JSON.parse(job!.job_json).reading, paths: ["01-site/Site brief.txt"], docs: [], diff: "" })).toMatchObject({ ok: true });
   });
 });

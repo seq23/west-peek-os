@@ -22,6 +22,7 @@ import { decodeHeader, readMail } from "../effects/mail";
 import type { Env } from "../env";
 import { claimEvent } from "../events";
 import { operatingStopped } from "./chiefControls";
+import { readInbound } from "./inboundRead";
 import { answersAnEarlierStage, replyThreadFromHeaders, YES_NOTICE_OBJECT } from "./emailThread";
 import { sendOrPreview } from "./previewApproval";
 import { approvalCopies, approverAddress, currentRef } from "./tlcBrandReply";
@@ -95,21 +96,31 @@ function isAutomatedMail(headers: Headers): boolean {
 export const COPIED_LINE = `You only copied ${INTAKE_MAILBOX} on this, so nothing was done with it. To make it a job, send it to ${INTAKE_MAILBOX}.`;
 const COPIED_SUBJECT = "Nothing was done: you only copied the OS";
 export const COPIED_EVENT = "inbound_email.copied_ask_answered";
+/** What the one inbound read is told about a copied note: only work asked of the operating system is ours. */
+const COPIED_READ_CONTEXT = `none of ours: a partner of the firm wrote this to other people, with the firm's AI operating system (${INTAKE_MAILBOX}) only copied. Count in asks and we_owe ONLY work the partner asks the operating system or its AI team to do. What they ask or tell the other recipients is not ours: then asks is empty and we_owe is "none".`;
 
 /**
- * A PARTNER WHO ONLY COPIED os@, ON MAIL THAT IS ABOUT NO JOB, IS TOLD ONCE PER THREAD (1 Jan 2027). The copy stays a
- * note: nothing here makes a job or reads what the mail says. Only the authenticated partner the mail is from is
- * written to, never a machine. The caller has already established that the system was only copied and no job took it.
+ * A PARTNER WHO ONLY COPIED os@ ON AN ASK THAT IS ABOUT NO JOB IS TOLD ONCE PER THREAD (1 Jan 2027). The copy stays a
+ * note and nothing here makes a job. The line goes only when the one inbound read (shared/intake/inboundRead.ts) says
+ * the mail asks the operating system for work: a plain update, a hello to somebody else or no model answering is filed
+ * without a word (#990 review). Only the authenticated partner the mail is from is written to, never a machine. The
+ * claim is per partner, so one partner's line never uses up the other's on a shared thread. The caller has already
+ * established that the system was only copied and no job took it.
  */
-export async function tellPartnerCopiedNotWorked(env: Env, input: { headers: Headers; partner: string }): Promise<"sent" | "not_sent" | "nothing"> {
+export async function tellPartnerCopiedNotWorked(
+  env: Env,
+  input: { headers: Headers; partner: string; subject: string; words: string; firmScope: string },
+): Promise<"sent" | "not_sent" | "nothing"> {
   const { headers, partner } = input;
   if (addressIn(headers.get("from")) !== partner.toLowerCase() || isAutomatedMail(headers)) return "nothing";
   // The thread's first message: every later copy on it finds the same claim.
   const idIn = (name: string) => /<([^<>\s]+)>/.exec(headers.get(name) ?? "")?.[1] ?? "";
   const thread = (idIn("references") || idIn("in-reply-to") || idIn("message-id")).slice(0, 900);
   if (!thread || (await operatingStopped(env))) return "nothing";
+  const { read } = await readInbound(env, { context: COPIED_READ_CONTEXT, from: partner, subject: input.subject, words: input.words, firmScope: input.firmScope, employeeId: null });
+  if (!read?.weOwe || read.asks.length === 0) return "nothing";
   const actor = { objectType: YES_NOTICE_OBJECT, objectId: thread, firmScope: "west-peek" };
-  const won = await claimEvent(env, `evt_claim_copied_ask_${thread}`, { eventType: COPIED_EVENT, actorType: "system", actorId: "inbound_email", ...actor, payload: { to: partner } });
+  const won = await claimEvent(env, `evt_claim_copied_ask_${partner.toLowerCase()}_${thread}`, { eventType: COPIED_EVENT, actorType: "system", actorId: "inbound_email", ...actor, payload: { to: partner } });
   if (!won) return "nothing";
   const out = await sendOrPreview(env, {
     kind: "request_unplaced",

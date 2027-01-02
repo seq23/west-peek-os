@@ -15,7 +15,26 @@ import { sendUnderstoodReplies, type SeatRead } from "../src/worker/services/par
 import { firstRead } from "./helpers/aiShapes";
 import { heldForOwner } from "./helpers/ownerPage";
 
-vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteStandIn")).withSiteRead(await orig()));
+/*
+ * A STAND-IN for the one inbound read, for a copied note only: `down` is no model answering. It reads these invented
+ * fixtures as a careful model would, and only when it is told the system was only copied.
+ */
+const copiedRead = vi.hoisted(() => ({ down: false, calls: 0 }));
+vi.mock("../src/worker/ai/runAi", async (orig) => {
+  const site = (await import("./helpers/siteStandIn")).withSiteRead(await orig());
+  return {
+    ...site,
+    runAi: (async (env, input) => {
+      const prompt = (input as { inputs?: string[] }).inputs?.join("\n") ?? "";
+      if (!prompt.includes("only copied. Count in asks and we_owe ONLY work")) return site.runAi(env, input);
+      copiedRead.calls += 1;
+      if (copiedRead.down) return { run: { id: "run_copied_down", status: "FAILED", output_text: null, failure_reason: "no model in this test" } } as never;
+      const asks = [...prompt.matchAll(/Please build[^\n]*|make it blue|Porter, please[^\n]*|please send[^\n]*/g)].map((m) => m[0]);
+      const output = { sender_kind: "person", asks, redirect_to: null, redirect_kind: "none", inbox_unread: false, wants_stop: false, declines: false, we_owe: asks.length ? "do what they ask" : "none", summary: "a copied note", nothing_owed: asks.length ? "owed" : "no_ask", intent: "none", answer: "not_an_answer", items: [], all_items: "none", deadline: null };
+      return { run: { id: "run_copied_read", status: "COMPLETED", output_text: JSON.stringify(output), failure_reason: null } } as never;
+    }) as typeof site.runAi,
+  };
+});
 
 /*
  * A PARTNER ANSWERS THE OTHER ON A JOB'S THREAD, WITH THE SYSTEM ONLY COPIED (31 Dec 2026). The thread began as the
@@ -43,6 +62,7 @@ afterEach(async () => {
 beforeEach(async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db);
+  Object.assign(copiedRead, { down: false, calls: 0 });
   const kept = new Map<string, unknown>();
   (env as unknown as { WP_OS_DOCUMENTS: unknown }).WP_OS_DOCUMENTS = { put: async (k: string, v: unknown) => (kept.set(k, v), { key: k }), get: async () => null };
   await env.WP_OS_DB.prepare(
@@ -379,6 +399,46 @@ describe("a copied email lands nothing unless its sender was sent the preview", 
     await mail(SEQUOIA, SCOOTER, OS, "And make it blue.", { subject: "Re: Spring dinner", "in-reply-to": "<first@mail.gmail.com>", references: "<first@mail.gmail.com>" });
     expect(toldOnce()).toEqual([SEQUOIA]);
     expect((await cards()).length).toBe(1);
+  });
+
+  const noted = async () => (await all<{ title: string }>("SELECT title FROM notification")).map((d) => d.title);
+
+  it("a plain update or a hello to somebody else gets no line, and is still filed", async () => {
+    await env.WP_OS_DB.prepare("DELETE FROM email_thread").run();
+    vi.mocked(sendOrPreview).mockClear();
+    await mail(SEQUOIA, SCOOTER, OS, "Here is where the sample event site stands. Nothing is needed from anyone.", { subject: "Sample event site" });
+    await mail(SEQUOIA, "guest@example.com", OS, "Great to meet you, see you Friday.", { subject: "Friday" });
+    expect(copiedRead.calls).toBe(2);
+    expect(toldOnce()).toEqual([]);
+    expect(await noted()).toContain("A copied email was filed as a note, with no job to put it on");
+  });
+
+  it("with no model answering, nothing is sent and the note is still filed", async () => {
+    await env.WP_OS_DB.prepare("DELETE FROM email_thread").run();
+    vi.mocked(sendOrPreview).mockClear();
+    copiedRead.down = true;
+    await mail(SEQUOIA, SCOOTER, OS, "Please build a signup page for the spring dinner.", { subject: "Spring dinner" });
+    expect(copiedRead.calls).toBeGreaterThan(0);
+    expect(toldOnce()).toEqual([]);
+    expect(await noted()).toContain("A copied email was filed as a note, with no job to put it on");
+  });
+
+  it("two partners on one thread are each told: one partner's line never uses up the other's", async () => {
+    await env.WP_OS_DB.prepare("DELETE FROM email_thread").run();
+    vi.mocked(sendOrPreview).mockClear();
+    const first = "<shared@mail.gmail.com>";
+    await mail(SEQUOIA, SCOOTER, OS, "Please build a signup page for the spring dinner.", { subject: "Spring dinner", "message-id": first });
+    await mail(SCOOTER, SEQUOIA, OS, "Porter, please build the RSVP page today.", { subject: "Re: Spring dinner", "in-reply-to": first, references: first });
+    expect(toldOnce()).toEqual([SEQUOIA, SCOOTER]);
+  });
+
+  it("mail written to the info mailbox is written to us: never told it only copied os@", async () => {
+    env = { ...env, WP_OS_INFO_MAILBOX: "front@westpeek.ventures" } as Env;
+    await env.WP_OS_DB.prepare("DELETE FROM email_thread").run();
+    vi.mocked(sendOrPreview).mockClear();
+    await mail(SCOOTER, "front@westpeek.ventures", OS, "Wren, please send the sample list today.", { subject: "Sample list" });
+    expect(toldOnce()).toEqual([]);
+    expect(copiedRead.calls).toBe(0);
   });
 
   it("nobody else is told: a machine, an outsider, mail written to os@, or a copy that joins a job", async () => {

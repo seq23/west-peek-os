@@ -13,12 +13,18 @@ import { chiefFirstRead, type SeatRead } from "./partnerUnderstood";
  * and kept in `ask_reading`. A reading that cannot be had is `ok: false`: the job WAITS for the chief. It is never
  * "no privacy", and no word list ever answers in its place.
  */
-export type CardReading = ({ ok: true } & AskReading) | { ok: false; reason: string };
+/** `carried`: the privacy sentence came only from a job merged into this one, whose Drive folder this job's build does not fetch. */
+export type CardReading = ({ ok: true; carried?: true } & AskReading) | { ok: false; reason: string };
 
 const OUTPUT = structuredOutput("ask_reading", z.object({
   privacy: z.string().nullable(),
   live: z.enum(LIVE_READINGS),
 }));
+
+/** The reading stored with an email's first read; null when it cannot be opened or holds none. */
+const stored = (brief: string): AskReading | null => {
+  try { return readingOf((JSON.parse(brief) as { reading?: unknown }).reading as { privacy?: unknown; live?: unknown } | undefined); } catch { return null; }
+};
 
 const hashOf = async (text: string): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].slice(0, 12).map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -47,39 +53,64 @@ export async function cardReading(
     const readings: AskReading[] = [];
     let missing = rows.length === 0;
     for (const r of rows) {
-      let reading: AskReading | null = null;
-      try { reading = readingOf((JSON.parse(r.brief_json) as { reading?: unknown }).reading as { privacy?: unknown; live?: unknown } | undefined); } catch { reading = null; }
+      const reading = stored(r.brief_json);
       if (reading) readings.push(reading);
       else missing = true;
     }
-    // A job merged into this one brings its privacy sentence with it, never its live word (#984 review).
-    const merged = (await env.WP_OS_DB.prepare(
-      // One literal starting with SELECT, so the SQL schema scan checks all of it.
-      `SELECT brief_json FROM partner_understood WHERE brief_json IS NOT NULL AND work_card_id IN (
-         WITH RECURSIVE m(id) AS (SELECT id FROM work_card WHERE merged_into_card_id = ?1 UNION SELECT w.id FROM work_card w JOIN m ON w.merged_into_card_id = m.id)
-         SELECT id FROM m) ORDER BY rowid`,
-    ).bind(card.id).all<{ brief_json: string }>()).results;
-    for (const r of merged) {
-      let privacy: string | null = null;
-      try { privacy = readingOf((JSON.parse(r.brief_json) as { reading?: unknown }).reading as { privacy?: unknown; live?: unknown } | undefined)?.privacy ?? null; } catch { privacy = null; }
-      if (privacy) readings.push({ privacy, live: "unstated" });
-    }
-    const words = texts.map((t) => (t ?? "").trim()).filter(Boolean).join("\n\n");
-    if (missing && words) {
+    /** The chief reads words that have no stored reading, once, kept under the card they are on. A string = why the job waits. */
+    const chiefReads = async (cardId: string, texts: ReadonlyArray<string | null | undefined>): Promise<AskReading | string | null> => {
+      const words = texts.map((t) => (t ?? "").trim()).filter(Boolean).join("\n\n");
+      if (!words) return null;
       const hash = await hashOf(words);
-      const kept = await env.WP_OS_DB.prepare("SELECT privacy, live FROM ask_reading WHERE work_card_id = ?1 AND text_hash = ?2").bind(card.id, hash).first<{ privacy: string | null; live: AskReading["live"] }>();
-      if (kept) readings.push({ privacy: kept.privacy, live: kept.live });
-      else {
-        const out = await read(env, { prompt: askReadingPrompt(words), firmScope: card.firm_scope, employeeId: card.owner_id ?? null, purpose: "the chief's reading of a partner's request: privacy and live", output: OUTPUT, from: rows[0]?.partner_email ?? null });
-        const parsed = out.ok ? readStructured(OUTPUT, out.text) : null;
-        const reading = parsed ? readingOf(parsed) : null;
-        if (!reading) return { ok: false, reason: `waiting for the chief to read the request (${(out.ok ? "the answer had no reading" : out.detail).slice(0, 160)})` };
-        await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO ask_reading (work_card_id, text_hash, privacy, live, reader) VALUES (?1, ?2, ?3, ?4, ?5)")
-          .bind(card.id, hash, reading.privacy, reading.live, out.reader ?? null).run();
-        readings.push(reading);
-      }
+      const kept = await env.WP_OS_DB.prepare("SELECT privacy, live FROM ask_reading WHERE work_card_id = ?1 AND text_hash = ?2").bind(cardId, hash).first<{ privacy: string | null; live: AskReading["live"] }>();
+      if (kept) return { privacy: kept.privacy, live: kept.live };
+      const out = await read(env, { prompt: askReadingPrompt(words), firmScope: card.firm_scope, employeeId: card.owner_id ?? null, purpose: "the chief's reading of a partner's request: privacy and live", output: OUTPUT });
+      const parsed = out.ok ? readStructured(OUTPUT, out.text) : null;
+      const reading = parsed ? readingOf(parsed) : null;
+      if (!reading) return `waiting for the chief to read the request (${(out.ok ? "the answer had no reading" : out.detail).slice(0, 160)})`;
+      await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO ask_reading (work_card_id, text_hash, privacy, live, reader) VALUES (?1, ?2, ?3, ?4, ?5)")
+        .bind(cardId, hash, reading.privacy, reading.live, out.reader ?? null).run();
+      return reading;
+    };
+    if (missing) {
+      const own = await chiefReads(card.id, texts);
+      if (typeof own === "string") return { ok: false, reason: own };
+      if (own) readings.push(own);
     }
-    return { ok: true, ...mergeReadings(readings) };
+    // The job's own sentence first: it names the file this job's build fetched.
+    const merged = mergeReadings(readings);
+    if (merged.privacy) return { ok: true, ...merged };
+
+    // A JOB MERGED INTO THIS ONE brings its privacy sentence with it, never its live word (#984 review). Its reading is on
+    // its email (partner_understood) or, for typed words, in ask_reading; with neither, the chief reads that job now.
+    const folded = (await env.WP_OS_DB.prepare(
+      // One literal starting with SELECT, so the SQL schema scan checks all of it.
+      `SELECT w.id, w.title, COALESCE(p.request_text, p.ask, w.description) AS words, p.answers_json,
+         (p.drive_folder_id IS NOT NULL AND p.drive_folder_id IS (SELECT drive_folder_id FROM web_property_change WHERE work_card_id = ?1)) AS same_folder
+       FROM work_card w LEFT JOIN web_property_change p ON p.work_card_id = w.id
+       WHERE w.id IN (
+         WITH RECURSIVE m(id) AS (SELECT id FROM work_card WHERE merged_into_card_id = ?1 UNION SELECT w2.id FROM work_card w2 JOIN m ON w2.merged_into_card_id = m.id)
+         SELECT id FROM m) ORDER BY w.rowid`,
+    ).bind(card.id).all<{ id: string; title: string; words: string | null; answers_json: string | null; same_folder: number }>()).results;
+    let privacy: string | null = null;
+    let sameFolder = false;
+    for (const f of folded) {
+      const mail = (await env.WP_OS_DB.prepare("SELECT brief_json FROM partner_understood WHERE work_card_id = ?1 AND brief_json IS NOT NULL ORDER BY rowid").bind(f.id).all<{ brief_json: string }>()).results.map((r) => stored(r.brief_json));
+      const typed = (await env.WP_OS_DB.prepare("SELECT privacy, live FROM ask_reading WHERE work_card_id = ?1 ORDER BY rowid").bind(f.id).all<{ privacy: string | null; live: AskReading["live"] }>()).results;
+      const theirs: Array<AskReading | null> = [...mail, ...typed];
+      // No reading at all, or an email reading nobody can open with nothing kept beside it: that is not "no privacy".
+      if (!theirs.length || (mail.includes(null) && !typed.length)) {
+        const got = await chiefReads(f.id, [f.title, f.words, f.answers_json]);
+        if (typeof got === "string") return { ok: false, reason: got };
+        theirs.push(got);
+      }
+      const said = theirs.find((r) => r?.privacy)?.privacy;
+      if (!said) continue;
+      privacy ??= said;
+      sameFolder ||= Boolean(f.same_folder);
+    }
+    if (!privacy) return { ok: true, ...merged };
+    return { ok: true, privacy, live: merged.live, ...(sameFolder ? {} : { carried: true as const }) };
   } catch (err) {
     return { ok: false, reason: `waiting for the chief to read the request (${(err instanceof Error ? err.message : String(err)).slice(0, 160)})` };
   }
