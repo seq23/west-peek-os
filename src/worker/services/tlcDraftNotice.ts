@@ -308,7 +308,7 @@ async function sendCatchUpNotice(env: Env, now: Date, firmScope: string): Promis
 
 export type Redrafter = (env: Env, actor: Actor, input: { subject: string; body: string; note: string; brand: string }) => Promise<{ ok: boolean; subject: string; body: string; detail: string }>;
 
-const defaultRedraft: Redrafter = async (env, actor, input) => {
+export const defaultRedraft: Redrafter = async (env, actor, input) => {
   const prompt = [
     "You are Wynn, who writes The Learning Club's partnership emails for Sequoia Taylor of West Peek Ventures. Rewrite this email to a brand following her note exactly.",
     "Keep it short, warm and plain. Keep any facts already in it; add no new facts, numbers, prices or claims. No attachments, no price unless her note asks.",
@@ -325,7 +325,8 @@ const defaultRedraft: Redrafter = async (env, actor, input) => {
     actor,
     inputs: [prompt],
     sensitivity: "PUBLIC" as never,
-    budgetContext: { requiresSearch: false, expectedOutputTokens: 900 },
+    // A redraft is only ever asked for in a partner's own note, which is their mail.
+    budgetContext: { requiresSearch: false, expectedOutputTokens: 900, partnerMail: true },
     routing: { category: "INTELLIGENCE" },
   } as never);
   if (run.status !== "COMPLETED" || !run.output_text) return { ok: false, subject: "", body: "", detail: run.failure_reason ?? `run ${run.status}` };

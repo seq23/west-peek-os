@@ -196,7 +196,7 @@ export function rulesBlock(rules: readonly WynnRule[]): string[] {
   ];
 }
 
-const defaultDrafter: ReplyDrafter = async (env, actor, i) => {
+export const defaultDrafter: ReplyDrafter = async (env, actor, i) => {
   const prompt = [
     ...PROMPT_RULES,
     "",
@@ -229,7 +229,7 @@ const defaultDrafter: ReplyDrafter = async (env, actor, i) => {
       ? `Return ONLY JSON: {"body":"","changes":[{"who":"${(i.notes ?? []).map((n) => n.who).join('" or "') || "Sequoia"}","note":"their words, short","done":"what you changed for it, in a few words"}]}. At least one line in changes for each person's note; a note you could not follow still gets a line saying why.`
       : 'Return ONLY JSON: {"body":""}',
   ].filter((l) => l !== "").join("\n");
-  const out = await tlcRevisionWriter(env, actor, prompt);
+  const out = await tlcRevisionWriter(env, actor, prompt, Boolean(i.note));
   if (!out.ok) return { ok: false, body: "", detail: "the revision model did not complete" };
   // jsonIn reads a body the model wrote with real line breaks inside the string (Scooter, 6 Nov 2026, TLR-XALAD7):
   // strict JSON.parse threw the answer away and a plain template went back as the "redraft".
@@ -361,7 +361,9 @@ export async function researchBrand(
     "No prices, fees or partnership levels. Invent nothing; every point must come from a source you list.",
   ].join("\n");
   const { defaultSearch } = await import("./learningClub");
-  const found = await (deps.researcher ?? defaultSearch)(env, wynnActor(deal.firm_scope), prompt).catch((err) => ({ ok: false, text: "", detail: String(err) }));
+  // She asked for this search in her own note: that is her mail, so the paid search may answer it.
+  const search = deps.researcher ?? ((e: Env, a: Actor, p: string) => defaultSearch(e, a, p, true));
+  const found = await search(env, wynnActor(deal.firm_scope), prompt).catch((err) => ({ ok: false, text: "", detail: String(err) }));
   if (!found.ok) return { ok: false, detail: found.detail };
   const { jsonIn } = await import("./learningClub");
   const r = readResearch(jsonIn(found.text));

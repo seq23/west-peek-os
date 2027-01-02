@@ -1744,7 +1744,7 @@ export interface TlcRunResult {
   detail: string;
 }
 
-export const defaultSearch: TlcSearch = async (env, actor, prompt) => {
+export const defaultSearch = async (env: Env, actor: Actor, prompt: string, partnerNote?: boolean): ReturnType<TlcSearch> => {
   const { run } = await runAi(env, {
     purpose: "The Learning Club: live research",
     actor,
@@ -1752,7 +1752,7 @@ export const defaultSearch: TlcSearch = async (env, actor, prompt) => {
     // Public web research about public topics, brands and venues. No sponsor deal term goes in.
     sensitivity: "PUBLIC" as never,
     // TLC work is brand-facing in her name: important (owner, 26 Oct 2026) — Claude seat, then Codex, never a free lane.
-    budgetContext: { requiresSearch: true, expectedOutputTokens: 3500, preferredModel: SEARCH_MODEL, providerKey: "openrouter", important: true },
+    budgetContext: { requiresSearch: true, expectedOutputTokens: 3500, preferredModel: SEARCH_MODEL, providerKey: "openrouter", important: true, ...(partnerNote ? { partnerMail: true } : {}) },
     routing: { category: "INTELLIGENCE" },
   });
   if (run.status !== "COMPLETED" || !run.output_text) return { ok: false, text: "", detail: run.failure_reason ?? `run ${run.status}` };
