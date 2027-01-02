@@ -23,7 +23,7 @@ beforeAll(async () => {
   key = String((made as { job_key?: unknown }).job_key);
 });
 afterAll(async () => disposeTestDb(t));
-beforeEach(async () => { await run("UPDATE work_card SET state = 'CANCELLED'"); });
+beforeEach(async () => { await run("UPDATE work_card SET state = 'CANCELLED', held_at = NULL, held_by = NULL, held_reason = NULL"); });
 
 async function check(day: string): Promise<{ id: string; summary: string }> {
   const out = await runJob(env, { type: "HUMAN", firmUserId: "fu_sequoia_taylor", roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] }, key, { trigger: "MANUAL", now: new Date(day) });
@@ -64,7 +64,7 @@ describe("a chief's own repeating check", () => {
     expect(JSON.parse(parked!).earlier_asks).toMatchObject([{ words: "Venue answer", status: "IN_PROGRESS" }]);
     // A run already at work is left alone.
     expect((await check(DAY(3))).id).toBe(first.id);
-    await run("UPDATE subscription_seat_run SET status = 'SUCCEEDED' WHERE work_card_id = ?1", first.id);
+    await run("UPDATE subscription_seat_run SET status = 'REPORTED' WHERE work_card_id = ?1", first.id);
 
     await run("UPDATE work_card SET state = 'DONE' WHERE id = ?1", first.id);
     expect((await check(DAY(4))).id).not.toBe(first.id);
@@ -88,11 +88,11 @@ describe("a chief's own repeating check", () => {
     const asked = await copy(DAY(1), "BLOCKED", JSON.stringify({ asks: [{ words: "Which city", status: "QUESTION", why: "", options: ["Austin", "Dallas"] }] }));
     await run("UPDATE partner_session SET asked_json = '[\"Which city\"]' WHERE work_card_id = ?1", asked);
     const held = await copy(DAY(1), "IN_PROGRESS");
-    await run("UPDATE work_card SET held_at = ?2, held_by = 'fu_sequoia_taylor', held_reason = 'waiting on a date' WHERE id = ?1", held, DAY(1));
     const running = await copy(DAY(1), "IN_PROGRESS");
     await run(`INSERT INTO subscription_seat_run (id, seat, purpose, prompt, model_access, work_card_id, status)
       VALUES ('ssr_own', 'claude_code', 'x', 'x', 'PUBLIC_MODEL_APPROVED', ?1, 'QUEUED')`, running);
     const newest = await copy(DAY(2), "IN_PROGRESS");
+    await run("UPDATE work_card SET lease_until = NULL, held_at = ?2, held_by = 'fu_sequoia_taylor', held_reason = 'waiting on a date' WHERE id = ?1", held, DAY(1));
     expect((await check(DAY(3))).id).toBe(newest);
     expect([await state(asked), await state(held), await state(running)]).toEqual(["BLOCKED", "IN_PROGRESS", "IN_PROGRESS"]);
     await run("UPDATE work_card SET state = 'CANCELLED' WHERE id IN (?1, ?2)", newest, running);
