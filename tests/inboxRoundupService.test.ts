@@ -342,6 +342,14 @@ describe("his answer", () => {
     const stored = await t.db.prepare("SELECT e.payload_json AS p FROM chief_action_approval a JOIN external_effect_request e ON e.id = json_extract(a.action_json, '$.effect') WHERE a.status = 'PENDING' ORDER BY a.expires_at DESC LIMIT 1").first<string>("p");
     expect(stored, "what her yes sends").toContain(words);
     expect(out).toEqual([]);
+    // Her own tap, all the way: those words leave, once.
+    const { decideNewMail } = await import("../src/worker/services/chiefNewMail");
+    const links = (await t.db.prepare("SELECT id, action_json FROM chief_action_approval WHERE status = 'PENDING' ORDER BY expires_at").all<{ id: string; action_json: string }>()).results!;
+    expect(await decideNewMail(env, links[0]!.action_json, true), "the old link").toBe("stale");
+    await t.db.prepare("UPDATE chief_action_approval SET status = 'APPROVED' WHERE id = ?1").bind(links.at(-1)!.id).run();
+    expect(await decideNewMail(env, links.at(-1)!.action_json, true)).toBe("sent");
+    expect(out).toHaveLength(1);
+    expect(out[0]!.raw).toContain(words);
   });
 
   it("her link still works: nobody is told it ran out, and it stays waiting for her", async () => {
@@ -701,8 +709,8 @@ describe("the TEST to Sequoia", () => {
   beforeEach(async () => { await t.db.prepare("DELETE FROM inbox_roundup").run(); });
 
   /** One TEST from her side address, shown to her at ten. */
-  const shownTest = async (more: Partial<Record<string, unknown>> = {}) => {
-    waiting(person(1), person(2, { from: "Me <p2@side.test>", subject: "TEST hello" }));
+  const shownTest = async (more: Partial<Record<string, unknown>> = {}, ...also: Fake[]) => {
+    waiting(person(1), person(2, { from: "Me <p2@side.test>", subject: "TEST hello" }), ...also);
     model.offers["p2@side.test"] = offer(2, more);
     expect((await ask(owner, ["p2@side.test"])).status).toBe(200);
     await t.db.prepare("UPDATE inbox_roundup SET next_at = ?1, central_day = 'TEST-2027-01-04-1' WHERE send_to IS NOT NULL").bind(at(MON, "10:00").toISOString()).run();
@@ -758,8 +766,8 @@ describe("the TEST to Sequoia", () => {
   });
 
   it("a real email is never hidden by a TEST from the same address, nor by our answer to that TEST", async () => {
-    box.push(person(2, { id: "real", thread: "t-real", from: "Me <p2@side.test>", subject: "Our seed round", at: at(MON, "05:00").getTime() }));
-    await shownTest();
+    const real = person(2, { id: "real", thread: "t-real", from: "Me <p2@side.test>", subject: "Our seed round", at: at(MON, "05:00").getTime() });
+    await shownTest({}, real);
     model.his = his([[1, "approve"]], { answer: "yes" });
     await answers("yes", MON, "10:20", { from: owner });
     box.push(person(2, { id: "ours", thread: "t-test", from: front, to: "p2@side.test", subject: "Re: TEST hello", sent: true, at: at(MON, "10:20").getTime() }));

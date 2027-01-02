@@ -166,26 +166,32 @@ export async function fileRoundupReply(env: Env, m: { key: string; chief: string
   const thread = info ? await infoThread(env, m.messageId) : null;
   if (!info || !thread) return { sent: false, code: "MESSAGE_TO_ANSWER_NOT_FOUND" };
   if (await hasAskedToStop(env, m.to)) return { sent: false, code: "RECIPIENT_ASKED_TO_STOP" };
-  const id = `ccr_${m.key}`, effect = `eer_${m.key}`, approver = m.approver.toLowerCase();
-  const needs = m.both ? PARTNERS.map((p) => p.email.toLowerCase()) : [approver];
+  const id = `ccr_${m.key}`, first = `eer_${m.key}`, approver = m.approver.toLowerCase();
+  const needs = JSON.stringify(m.both ? PARTNERS.map((p) => p.email.toLowerCase()) : [approver]), words = await wordsKey(m.words);
+  const payload = JSON.stringify({ subject: m.subject, text: m.text, mailbox: "info", ...thread });
   await env.WP_OS_DB.batch([
     env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_correspondence(id,chief_id,work_card_id,recipient,effect_id,needs_yes,words_key)
       SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE (SELECT COUNT(*) FROM chief_correspondence WHERE chief_id=?2 AND created_at>=strftime('%Y-%m-%dT00:00:00.000Z','now')) < ?8`)
-      .bind(id, m.chief, m.card, m.to, effect, JSON.stringify(needs), await wordsKey(m.words), CORRESPONDENCE_DAILY_LIMIT),
+      .bind(id, m.chief, m.card, m.to, first, needs, words, CORRESPONDENCE_DAILY_LIMIT),
     env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO external_effect_request(id,effect_type,destination,payload_json,requested_by_type,requested_by_id,work_card_id,outside_job)
       SELECT ?1,'email.send',?2,?3,'AI',?4,?5,'info_inbox' WHERE EXISTS(SELECT 1 FROM chief_correspondence WHERE id=?6)`)
-      .bind(effect, m.to, JSON.stringify({ subject: m.subject, text: m.text, mailbox: "info", ...thread }), m.chief, m.card, id),
-    env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_action_approval (id, chief_id, kind, action_hash, action_json, what, token_hash, expires_at, status, decided_at, approver_email)
-      VALUES (?1, ?2, 'send', ?1, ?3, ?4, ?1, ?5, 'APPROVED', ?5, ?6)`)
-      .bind(`cap_${m.key}`, m.chief, JSON.stringify({ correspondence: id, effect, for: approver }), `Said yes by email to the round-up's reply to ${m.to}`.slice(0, 300), new Date().toISOString(), approver),
+      .bind(first, m.to, payload, m.chief, m.card, id),
   ]);
-  const find = () => env.WP_OS_DB.prepare("SELECT * FROM chief_correspondence WHERE id=?1").bind(id).first<Row>();
-  const row = await find();
+  const find = () => env.WP_OS_DB.prepare("SELECT c.*, e.payload_json FROM chief_correspondence c JOIN external_effect_request e ON e.id = c.effect_id WHERE c.id=?1").bind(id).first<Row & { payload_json: string }>();
+  let row = await find();
   if (!row) return { sent: false, code: "CORRESPONDENCE_DAILY_LIMIT" };
+  // His words changed since this letter was stored: it is replaced, and a yes or a link to the old words dies with it.
+  const kept = JSON.parse(row.payload_json) as { subject: string; text: string };
+  if (row.state === "PREPARED" && (kept.subject !== m.subject || kept.text !== m.text)) {
+    if (!(await replaceDraft(env, row, m.chief, m.card, payload, { auto: false, needs, words }))) return { sent: false, code: "SEND_NOT_STARTED" };
+    row = (await find())!;
+  }
+  const effect = row.effect_id;
+  await env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_action_approval (id, chief_id, kind, action_hash, action_json, what, token_hash, expires_at, status, decided_at, approver_email)
+      VALUES (?1, ?2, 'send', ?1, ?3, ?4, ?1, ?5, 'APPROVED', ?5, ?6)`)
+    .bind(`cap_${effect}`, m.chief, JSON.stringify({ correspondence: id, effect, for: approver }), `Said yes by email to the round-up's reply to ${m.to}`.slice(0, 300), new Date().toISOString(), approver).run();
   if (!(await hasEveryYes(env, row))) {
-    // The partner is shown the letter that is stored, because that is the one a yes sends.
-    const kept = JSON.parse((await env.WP_OS_DB.prepare("SELECT payload_json FROM external_effect_request WHERE id = ?1").bind(effect).first<string>("payload_json"))!) as { subject: string; text: string };
-    const asked = await askPartners(env, row, { from: info, subject: kept.subject, text: kept.text }, approver);
+    const asked = await askPartners(env, row, { from: info, subject: m.subject, text: m.text }, approver);
     return asked.ok ? { sent: false, waiting: true } : { sent: false, code: asked.code };
   }
   // A card already on the row is a send that was refused before anything left: the same card goes again.
