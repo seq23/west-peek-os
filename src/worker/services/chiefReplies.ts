@@ -301,6 +301,10 @@ export async function sendReply(env: Env, id: string) {
       await releaseOutsideOnce(env, id);
       return fail(SPONSOR_LANE_ONLY, `Not sent: ${WHY_SPONSOR_ONLY}.`);
     }
+    if (out && "code" in out) {
+      await releaseOutsideOnce(env, id);
+      return fail(out.code, out.why);
+    }
     if (out === null) {
       await releaseOutsideOnce(env, id);
       return fail("DELIVERY_REFUSED");

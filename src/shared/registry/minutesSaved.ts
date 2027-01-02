@@ -11,6 +11,7 @@ export interface MinutesEstimate { minutes: number; why: string }
 
 export const MINUTES_SAVED: Readonly<Record<string, MinutesEstimate>> = Object.freeze({
   wren_daily_wake: { minutes: 15, why: "Sequoia's daily read of what moved, what needs her and what Wren did" },
+  injection_canary: { minutes: 10, why: "sending a trick email by hand and checking nothing acted on it" },
   wren_weekly_learn: { minutes: 15, why: "a weekly look back at what worked, done by hand" },
   meeting_brief: { minutes: 20, why: "reading up on the people and the thread before each meeting" },
   deck_reading: { minutes: 15, why: "a first read and notes on each deck that arrived" },

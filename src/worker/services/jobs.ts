@@ -719,6 +719,12 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
     return { status: "SUCCEEDED", summary: notes.lines.join("\n"), artifacts, work: { owed: notes.due, done: notes.emailed } };
   }
 
+  if (job.job_key === "injection_canary") {
+    const { runInjectionCanary } = await import("./injectionCanary");
+    const out = await runInjectionCanary(env, now);
+    return { status: out.passed ? "SUCCEEDED" : "FAILED", summary: out.summary, artifacts, work: { owed: 1, done: out.passed ? 1 : 0 } };
+  }
+
   if (job.job_key === "wren_weekly_learn") {
     const { readWeeklyLearn, describeWeeklyLearn } = await import("./weeklyLearn");
     const lines = describeWeeklyLearn(await readWeeklyLearn(env, now, job.firm_scope));
