@@ -92,7 +92,7 @@ describe("the lines are checked for land's shape and written into the body", () 
 });
 
 describe("LAND writes the lines first, and never lands on a stop no turn can clear", () => {
-  const base = () => ({ job: { pr: { number: 41 } }, names: { worktree: "/tmp" }, jobDir: mkdtempSync(path.join(tmpdir(), "landlines-")), packageDir: "/nope", attachments: [], ctx: {}, progress: () => {}, land: "/bin/land" });
+  const base = () => ({ job: { pr: { number: 41 }, reading: { privacy: null } }, names: { worktree: "/tmp" }, jobDir: mkdtempSync(path.join(tmpdir(), "landlines-")), packageDir: "/nope", attachments: [], ctx: {}, progress: () => {}, land: "/bin/land" });
 
   it("wc_59ef2d40: four missing lines → one turn writes them → land --check passes", async () => {
     const checks = [{ code: 1, out: CHECK_41 }, { code: 0, out: "" }];
@@ -163,7 +163,7 @@ describe("a private job's cut items never go on the public PR", () => {
     const checks = [{ code: 1, out: CHECK_41 }, { code: 0, out: "" }];
     const out = await landLinesFirst(
       { job: { pr: { number: 41 }, ...job }, names: { worktree: "/tmp" }, jobDir, packageDir: "/nope", attachments: [], ctx: {}, progress: () => {}, land: "/bin/land" },
-      { check: async () => checks.shift()!, turn: async () => ({ status: "ok", land_lines: { ...lines(), not_built: [CUT] } }), write: (l: { not_built: string[] }) => (written.push(l.not_built), { ok: true, line: "w" }) },
+      { check: async () => checks.shift()!, turn: async () => ({ status: "ok", land_lines: { ...lines(), not_built: [CUT] } }), write: (l: { not_built: string[] }) => (written.push(l.not_built), { ok: true, line: "w" }), mayPublish: async () => ({ ok: true }) },
     );
     expect(out.ok).toBe(true);
     return { onPr: written[0], report: landProof({ live_proof: PROOF }, jobDir) };
@@ -211,6 +211,7 @@ describe("a missing fresh review is arranged, and only an honest PASS lands", ()
     const posted: string[] = [];
     let turns = 0;
     const deps = {
+      mayPublish: async () => ({ ok: true }),
       view: async () => ({ head: heads.length > 1 ? heads.shift()! : (heads[0] ?? HEAD), comments: o.comments ?? [] }),
       turn: async () => ((turns += 1), { text: said }),
       postPass: async (line: string) => (o.refuses ? { ok: false, out: "REFUSED, nothing posted" } : (posted.push(line), { ok: true })),
@@ -373,7 +374,7 @@ describe("the landing's review through the real programs' doors", () => {
     vi.stubEnv("PATH", `${bin}:/usr/bin:/bin`);
     vi.stubEnv("WP_CLAUDE_CODE_OAUTH_TOKEN", "fixture");
     const out = await landLinesFirst({
-      job: { phase: "LAND", card_kind: "WEB_PROPERTY_CHANGE", model: "opus", request: "a sample request", pr: { number: 41, url: "https://github.com/seq23/sample-site/pull/41" }, ...o.job },
+      job: { phase: "LAND", card_kind: "WEB_PROPERTY_CHANGE", model: "opus", request: "a sample request", reading: { privacy: null }, pr: { number: 41, url: "https://github.com/seq23/sample-site/pull/41" }, ...o.job },
       names: { worktree: home }, jobDir, packageDir: path.join(home, "none"), attachments: [], ctx: { land: { run_id: "run_sample" } }, progress: () => {}, land: path.join(bin, "land"),
     });
     return { out, prompt: said("prompt"), passed: said("passed"), commented: said("commented"), git: said("git"), args: said("claude-args"), diff: existsSync(path.join(jobDir, "diff-LAND-review-41.patch")), jobDir };

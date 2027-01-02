@@ -77,7 +77,7 @@ import { routeFor, runInOrder } from "../lib/model-roles.mjs";
 import { runAgyWorker } from "../chiefs/agy-lane.mjs";
 import { HELPER_DENY } from "../chiefs/helper.mjs";
 import { renderSections, selfReviewProblem, withSelfReviewFixed, writeSelfReview } from "../lib/pr-self-review.mjs";
-import { PRIVATE_HELD, asAdded, holdBack, noPushEnv, pushChecked } from "../lib/push-checked.mjs";
+import { CHECK_NOT_RUN, HELD_STUCK, PRIVATE_HELD, asAdded, holdBack, holdLeftOver, noPushEnv, pushChecked } from "../lib/push-checked.mjs";
 import { REVIEW_MS, freshReview, freshReviewPrompt, onlyNeedsFreshReview, reviewClaudeArgs } from "../lib/pr-fresh-review.mjs";
 import { landLinesNote, parseLandCheck, reviewNeededLine, sortCodes, writeLandLines } from "../lib/pr-land-lines.mjs";
 
@@ -744,7 +744,8 @@ export { claudeChildEnv };
  * sandbox (a script it writes could still shell out) — it closes the obvious door, nothing more.
  */
 // THE MODEL COMMITS AND NEVER PUSHES (2 Jan 2027): a push from inside its turn would publish before the privacy check.
-const MODEL_DENIED_TOOLS = ["Bash(*vault.mjs*)", "Bash(security:*)", "Bash(*west-peek-os/vault*)", "Bash(git push:*)", "Bash(gh pr create:*)"];
+// Nor does it write words to GitHub, which the check would never read: what it writes goes in the result file, and the script publishes it.
+const MODEL_DENIED_TOOLS = ["Bash(*vault.mjs*)", "Bash(security:*)", "Bash(*west-peek-os/vault*)", "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh pr edit:*)", "Bash(gh pr comment:*)", "Bash(gh pr review:*)", "Bash(gh issue:*)", "Bash(gh gist:*)", "Bash(gh release:*)", "Bash(gh api:*)", "Bash(gh repo edit:*)", "Bash(gh repo create:*)"];
 let modelGitDir = null;
 /** `noPushEnv`'s folder for this process: the git config every model turn reads, outside every worktree. */
 const modelOptions = (options) => ({ ...options, env: noPushEnv(options.env, (modelGitDir ??= mkdtempSync(path.join(tmpdir(), "porter-git-")))) });
@@ -1336,7 +1337,9 @@ export async function shipBuildTurn(claude, { phase, resultPath, worktree, branc
     if (pushed.tag !== PRIVATE_HELD) return fail(pushed.reason);
     const held = await holdBack(worktree, branch, pushed.head);
     const where = process.env.GITHUB_ACTIONS === "true" ? "the GitHub runner that built it does not keep it" : `on the Mac${held ? `, under ${held}` : ""}`;
-    return fail(`${pushed.reason}. What you can do: reply "changes:" and ask for it without that document's words, figures and names, or send a copy that can be read, or reply "drop it". The held work stays ${where}`);
+    // First, so no cut of a long reason drops it (the partner's line starts at the held tag, after this).
+    const stuck = held ? "" : `${HELD_STUCK} the held work could not be moved off the branch. `;
+    return fail(`${stuck}${pushed.reason}. What you can do: reply "changes:" and ask for it without that document's words, figures and names, or send a copy that can be read, or reply "drop it". The held work stays ${where}`);
   }
   const view = run("gh", ["pr", "view", branch, "--json", "url,number,state"], { cwd: worktree });
   let pr = null;
@@ -1405,6 +1408,20 @@ function costFrom(claudeJsonOut) {
   } catch {
     return null;
   }
+}
+
+/** Where the job's branch stands on GitHub, when what is here is only ahead of it; else where it stands here. */
+export async function publishedHeadOf(worktree, branches) {
+  for (const branch of branches.filter(Boolean)) {
+    const ref = `refs/remotes/origin/${branch}`;
+    try {
+      await sh("git", ["-C", worktree, "merge-base", "--is-ancestor", ref, "HEAD"]);
+      return (await sh("git", ["-C", worktree, "rev-parse", ref])).stdout.trim();
+    } catch {
+      /* not on GitHub under that name, or it moved on without this worktree */
+    }
+  }
+  return headOf(worktree);
 }
 
 /** Fetch one attached file from the Worker with the Mac's own Access token. Returns the byte count. */
@@ -1583,8 +1600,8 @@ async function openBranchPr(names, progress, title, body, check) {
   // THE PARTNER'S (#752, wc_540eb071): a key that cannot write says so by name.
   const pushed = await pushChecked({ cwd: names.worktree, branch: names.branch, check, extraText: [title, body] });
   if (!pushed.ok) {
-    if (pushed.tag === PRIVATE_HELD) await holdBack(names.worktree, names.branch, pushed.head);
-    throw new Error(pushed.reason);
+    const stuck = pushed.tag === PRIVATE_HELD && !(await holdBack(names.worktree, names.branch, pushed.head));
+    throw new Error(`${stuck ? `${HELD_STUCK} the held work could not be moved off the branch. ` : ""}${pushed.reason}`);
   }
   await sh("gh", ["pr", "create", "--base", "main", "--head", names.branch, "--title", title, "--body", body], { cwd: names.worktree });
   progress(`opened a PR for ${names.branch}`);
@@ -1636,10 +1653,19 @@ export async function privateProofFor(job, driveDir, worktree, ctx, jobDir, prog
   // The chief's reading of his words decides it (15 Dec 2026); a job with none is unknown, never "not private".
   if (sentence === undefined) return privateProof({ reading: undefined, paths: [], docs: [], diff: null });
   if (sentence === null) return { ok: true, checked: 0, line: null };
+  // A DRIVE OUTAGE IS "COULD NOT CHECK", NEVER A PRIVACY STOP (2 Jan 2027, #1004 review): a folder nobody could list
+  // or fetch from must not read as "no file is the private one". The card keeps its three attempts.
+  const couldNot = (why) => ({ ok: false, unknown: true, checked: 0, line: null, reason: `Google Drive could not be read, so the private-document check could not run: ${String(why).slice(0, 400)}` });
+  const folder = job.drive?.folder_id;
+  const manifest = path.join(driveDir, "DRIVE_MANIFEST.json");
   let paths = [];
   try {
-    paths = (JSON.parse(readFileSync(path.join(driveDir, "DRIVE_MANIFEST.json"), "utf8")).files ?? []).map((f) => String(f?.path ?? "")).filter(Boolean);
-  } catch {
+    if (folder && !existsSync(manifest)) await sh("node", [PULL_SCRIPT, "--map", folder, driveDir], { env: ctx.env, signal: ctx.signal });
+    const { files } = JSON.parse(readFileSync(manifest, "utf8"));
+    if (folder && !Array.isArray(files)) return couldNot("the folder listing holds no file list");
+    paths = (files ?? []).map((f) => String(f?.path ?? "")).filter(Boolean);
+  } catch (err) {
+    if (folder) return couldNot(err?.stderr || (err instanceof Error ? err.message : err));
     paths = [];
   }
   // EMAILED FILES are checked as Drive files are: by name, then by text. Those a merge brought over are marked.
@@ -1651,7 +1677,10 @@ export async function privateProofFor(job, driveDir, worktree, ctx, jobDir, prog
   }
   const named = privateDocsIn([...paths, ...emailed.keys()], sentence);
   const missing = named.filter((p) => !emailed.has(p) && !existsSync(path.join(driveDir, p)));
-  if (missing.length) await fetchDriveAssets(driveDir, missing, ctx, jobDir, progress);
+  if (missing.length) {
+    const got = await fetchDriveAssets(driveDir, missing, ctx, jobDir, progress);
+    if (!got.ok) return couldNot(got.reason);
+  }
   const docs = [];
   for (const p of named) docs.push({ path: p, text: await wordsOfFile(emailed.get(p)?.file ?? path.join(driveDir, p)) });
   let diff = null;
@@ -2164,7 +2193,12 @@ export async function landLinesFirst({ job, names, jobDir, packageDir, attachmen
   const said = await turn(landLinesNote(first.out, linesPath), linesPath);
   if (!said || typeof said !== "object") return { ok: false, reason: "NAMED STOP [LAND_LINES_MISSING] the builder's pre-land turn wrote no readable result, so the lines land asked for were not written and nothing landed" };
   if (said.status === "failed") return { ok: false, reason: `NAMED STOP [PRE_LAND_CHECK] before the deploy: ${String(said.reason ?? "the builder found the preview not ready").slice(0, 800)}` };
-  const wrote = write(linesForPublicPr(said.land_lines, { job, jobDir, packageDir }), sorted.builder);
+  const lines = linesForPublicPr(said.land_lines, { job, jobDir, packageDir });
+  // A MODEL WROTE THESE AND THE PR IS PUBLIC (2 Jan 2027, #1004 review): they pass the check a push passes, or stay off it.
+  const mayPublish = deps.mayPublish ?? publicWords({ job, names, jobDir, packageDir, ctx, progress });
+  const clear = await mayPublish(Object.values(lines ?? {}).flat().map(String).join("\n"));
+  if (!clear.ok) return { ok: false, reason: `${clear.unknown ? CHECK_NOT_RUN : "NAMED STOP [PRIVATE_NOTES_HELD]"} PR #${job.pr.number} is pushed and open; its description lines were not written and nothing landed: ${clear.reason}`.slice(0, 1500) };
+  const wrote = write(lines, sorted.builder);
   if (!wrote.ok) return { ok: false, reason: `NAMED STOP [${wrote.tag}] ${wrote.why}`.slice(0, 1200) };
   progress(wrote.line);
   if (said.pre_land) progress(`before the deploy: ${String(said.pre_land).slice(0, 400)}`);
@@ -2175,6 +2209,10 @@ export async function landLinesFirst({ job, names, jobDir, packageDir, attachmen
   if (left.builder.length) return { ok: false, reason: `NAMED STOP [LAND_LINES_REFUSED] land --check still refuses after the lines were written (${left.builder.map((c) => c.code).join(", ")}): ${left.builder[0].why.slice(0, 500)}` };
   return settle(left, again.out);
 }
+
+/** Words a model wrote, read as a push's files are, before they go anywhere public. */
+const publicWords = ({ job, names, jobDir, packageDir, ctx, progress }) => (text) =>
+  privateProofFor(job, path.join(packageDir, "drive"), names.worktree, ctx, jobDir, progress, { diff: asAdded("pull request text", text), blobs: new Map() });
 
 /** The landing's fresh review, wired to GitHub and the model: its own turn, on the review row, told nothing by the builder. */
 async function reviewForLanding({ job, names, jobDir, packageDir, ctx, progress, reviewer }) {
@@ -2220,6 +2258,7 @@ async function reviewForLanding({ job, names, jobDir, packageDir, ctx, progress,
     },
     postPass: (line) => tried(path.join(homedir(), "bin", "pass-line"), [String(url).replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/.*$/, "$1"), String(number), line]),
     postFail: (body) => tried("gh", ["pr", "comment", url, "--body", body]),
+    mayPublish: publicWords({ job, names, jobDir, packageDir, ctx, progress }),
   });
 }
 
@@ -2393,6 +2432,8 @@ async function runPhase(job, ctx) {
   if (existsSync(resultPath)) rmSync(resultPath);
 
   await ensureWorktree(repoPath, names, phase, progress);
+  // A held round whose branch could not be moved then is moved now, so it does not stop this one too.
+  if (phase === "BUILD") await holdLeftOver(names.worktree, names.branch);
 
   // THE RUNBOOK IS THE AUTHORITY FOR THE TARGET REPO. Absent → GENERATED from the repo's own
   // package.json and wrangler config and committed on the job's branch (0253) — never a block.
@@ -2460,7 +2501,8 @@ async function runPhase(job, ctx) {
   // so a BUILD on a machine that never ran the PLAN still has it.
   const planText = job.plan?.text ?? null;
   // 28 Sep 2026: where the branch stands before the model's turn — a CHANGES rebuild must move it.
-  const headBefore = phase === "BUILD" ? await headOf(names.worktree) : null;
+  // 2 Jan 2027 (#1004 review): as GitHub has it, so work a stopped round committed and never pushed counts for its retry.
+  const headBefore = phase === "BUILD" ? await publishedHeadOf(names.worktree, [names.branch, names.stagedFrom]) : null;
   const outDir = path.join(jobDir, "out");
   mkdirSync(outDir, { recursive: true });
   const runsDone = [];
@@ -2561,7 +2603,7 @@ async function runPhase(job, ctx) {
     // #357: NO PASSAGE OF A PRIVATE DOCUMENT IN THE PR. The script reads the document and the diff itself; a
     // failure here stops before any check is watched or any preview link is read, so nothing is emailed.
     const privacy = await privateProofFor(job, path.join(packageDir, "drive"), names.worktree, ctx, jobDir, progress);
-    if (!privacy.ok) return { phase, status: "failed", reason: privacy.reason };
+    if (!privacy.ok) return { phase, status: "failed", reason: `${privacy.unknown ? CHECK_NOT_RUN : "NAMED STOP [PRIVATE_ON_PR]"} The site change is pushed and up at ${pr.url}; it was not sent on, because ${privacy.reason}`.slice(0, 1500) };
     // 23 Nov 2026: THE PR CARRIES ITS SELF-REVIEW AND MUTATION PROOF, written here from the result, every lane, every
     // round. Without them the build stops by name before any check is watched or any preview is emailed.
     // 28 Nov 2026: refused sections get ONE turn to be written again (`withSelfReviewFixed`); the gate below is unchanged.
@@ -2581,7 +2623,7 @@ async function runPhase(job, ctx) {
     // The self-review and mutation proof go into the public PR body, so they are read the same way first.
     if (!selfReviewProblem(result)) {
       const said = await privacyCheck({ diff: asAdded("pull request text", renderSections(result)), blobs: new Map() });
-      if (!said.ok) return { phase, status: "failed", reason: `${PRIVATE_HELD} The PR's self-review was not written: ${said.reason}`.slice(0, 1500), ...carried };
+      if (!said.ok) return { phase, status: "failed", reason: `${said.unknown ? CHECK_NOT_RUN : "NAMED STOP [PRIVATE_NOTES_HELD]"} The site change is pushed and up at ${pr.url}; its notes were not written: ${said.reason}`.slice(0, 1500), ...carried };
     }
     const selfReview = writeSelfReview({ cwd: names.worktree, number: pr.number, result, run: (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", ...opts }) });
     if (!selfReview.ok) return { phase, status: "failed", reason: `[${selfReview.tag}] ${selfReview.why}`.slice(0, 1500), ...carried };
@@ -2624,7 +2666,7 @@ async function runPhase(job, ctx) {
       // 15 Nov 2026: what the pages this change adds or edits still SHOW as not done, read from their text (never a class name).
       visible_placeholders: (await placeholdersOfChange(names.worktree, changedFiles)).slice(0, 50),
       ...carried,
-      reason: checks.state === "GREEN" ? undefined : checks.state === "CONFLICT" ? `${pr.url} conflicts with main, so GitHub runs no checks on it: merge origin/main into the branch, keep main's landed changes, and push` : `checks are ${checks.state} on ${pr.url}`,
+      reason: checks.state === "GREEN" ? undefined : checks.state === "CONFLICT" ? `${pr.url} conflicts with main, so GitHub runs no checks on it: merge origin/main into the branch, keep main's landed changes, and commit` : `checks are ${checks.state} on ${pr.url}`,
       notes: `${result.notes ?? ""}${cost !== null ? ` (cost $${cost.toFixed(2)})` : ""}`.trim(),
     };
     return settleFirstRun({ packageDir, repo: job.target_repo, kept: { key: firstRunKey(job), head: headAfter, preview_url: previewUrl, report, carried }, ran: firstRun });

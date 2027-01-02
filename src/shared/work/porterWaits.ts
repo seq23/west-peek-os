@@ -185,7 +185,7 @@ export const PORTER_WAITS: Record<PorterWaitKind, (f: PorterWaitFill) => PorterW
   }),
   PRIVATE_HELD: (f) => ({
     waiting: "a word from you",
-    why: `the privacy check stopped the work before it was published, and nothing was pushed: ${(f.why ?? "a private document was in what would have been published").slice(0, 450)}`,
+    why: `the privacy check stopped the work before it was published, and nothing was pushed from this round: ${(f.why ?? "a private document was in what would have been published").slice(0, 450)}`,
     clear: `reply ${q("changes:")} and ask for it without that document's words, figures and names, send a copy that can be read, or reply ${q("drop it")}`,
   }),
   TRIED_AND_STOPPED: (f) => ({
@@ -199,11 +199,13 @@ export const PORTER_WAIT_KINDS = Object.keys(PORTER_WAITS) as PorterWaitKind[];
 
 /** The Mac's held-back stop, by its tag (`PRIVATE_HELD` in scripts/lib/push-checked.mjs; tests/privacyBeforePush.test.ts holds them equal). */
 export const PRIVATE_HELD_STOP = "NAMED STOP [PRIVATE_HELD]";
+/** Held work the Mac could not move off its branch (`HELD_STUCK`, same file): the chief of staff is told. */
+export const HELD_STUCK_STOP = "NAMED STOP [HELD_WORK_STUCK]";
 
 /** What the check said, without the Mac's tag and its own advice: the wait says how to clear it. */
 export function privateHeldWhy(reason: string): string {
   const said = reason.slice(reason.indexOf(PRIVATE_HELD_STOP) + PRIVATE_HELD_STOP.length).split(". What you can do:")[0] ?? "";
-  return said.replace("Nothing was pushed:", "").trim();
+  return said.replace(/^\s*Nothing was pushed[^:]*:/, "").trim();
 }
 
 /** The three parts, filled. */
