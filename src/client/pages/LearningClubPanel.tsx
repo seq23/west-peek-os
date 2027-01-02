@@ -1134,7 +1134,7 @@ function ReplyCard({ reply, canDecide, onChanged }: { reply: TlcV2Reply; canDeci
     setMsg(null);
     const res = await api<{ detail?: string; error?: string }>(`/api/tlc/v2/replies/${reply.id}/decide`, {
       method: "POST",
-      body: decision === "notes" ? { decision, note } : { decision },
+      body: decision === "notes" ? { decision, note } : decision === "approve" ? { decision, seen: reply.body } : { decision },
     });
     setBusy(null);
     if (res.status === 200) {

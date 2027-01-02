@@ -5,6 +5,7 @@ import type { RouteContext } from "../router";
 import { runAi } from "../ai/runAi";
 import type { EmailAttachment } from "../effects/emailTransport";
 import { pdfPageCount, renderHtmlPdf, type PdfRenderer } from "../effects/htmlPdf";
+import type { ChangeLine } from "../../shared/tlc/wynnDraftEmail";
 import { BRAND_MUST_STAFF, MONEY_WORDS } from "../../shared/tlc/brandReply";
 import { brandDisplayName } from "../../shared/tlc/learningClub";
 import {
@@ -31,8 +32,13 @@ export interface SamplesRow {
 }
 export type { SamplesWords } from "../../shared/tlc/samples";
 /** What a row's input_json holds: the brand's full words, or (rows from before 30 Oct 2026) three phrases. */
-type StoredWords = SamplesWords | LegacySamplesWords;
-export type SamplesWriter = (env: Env, actor: Actor, prompt: string) => Promise<{ ok: boolean; text: string }>;
+/**
+ * `plain` is set on the fallback: true when no model could answer (written again when one can), false once a model has
+ * had its go. Rows stored before the mark carry neither (see showsPlainWords).
+ */
+type StoredWords = (SamplesWords | LegacySamplesWords) & { plain?: boolean };
+/** `partnerNote`: this rewrite answers a partner's own note, which is their mail (owner, 1 Jan 2027). */
+export type SamplesWriter = (env: Env, actor: Actor, prompt: string, partnerNote?: boolean) => Promise<{ ok: boolean; text: string }>;
 export interface SamplesDeps { renderPdf?: PdfRenderer; writer?: SamplesWriter }
 
 /** The private preview page. Under /api/tlc-pitch, the one path Cloudflare Access lets through without a login. */
@@ -46,11 +52,12 @@ const newToken = (): string => [...crypto.getRandomValues(new Uint8Array(16))].m
  * approval by itself if an LP or deal-term marker is in the words.
  */
 export const TLC_REVISION_BUDGET = { requiresSearch: false, expectedOutputTokens: 4000, judgement: true, publicModelApproved: true } as const;
-export const tlcRevisionWriter: SamplesWriter = async (env, actor, prompt) => {
+export const tlcRevisionWriter: SamplesWriter = async (env, actor, prompt, partnerNote) => {
   const { run } = await runAi(env, {
     purpose: "The Learning Club: revise the brand email or samples",
     actor, inputs: [prompt], sensitivity: "INTERNAL",
-    budgetContext: { ...TLC_REVISION_BUDGET, judgement: true },
+    // Learning Club work never uses the API, except on her own note: that is partner mail and may wait for no seat.
+    budgetContext: { ...TLC_REVISION_BUDGET, judgement: true, ...(partnerNote ? { partnerMail: true } : {}) },
     routing: { category: "INTELLIGENCE" },
   });
   return { ok: run.status === "COMPLETED" && Boolean(run.output_text), text: run.output_text ?? "" };
@@ -115,7 +122,7 @@ export async function reviseSamples(env: Env, deal: TlcDealRow, ev: TlcEventRow,
       "Current document (HTML, for context only):", await samplesHtml(env, deal, ev, row),
       "Current overrides:", row.overrides_json ?? "{}",
       "Owner's change note, word for word:", note,
-    ].join("\n"));
+    ].join("\n"), true);
     if (!out.ok) throw new Error("the samples revision model did not complete");
     const patch = samplesOverridesSchema.parse(JSON.parse(out.text.replace(/^```(?:json)?\s*|\s*```$/g, "").trim()));
     const overrides = samplesOverridesSchema.parse({ ...JSON.parse(row.overrides_json ?? "{}"), ...patch });
@@ -210,7 +217,7 @@ export function samplesWordsPrompt(brand: string, topic: string, research: strin
 }
 
 /** Wynn writes the brand's words from what we know of it; the plain fallback stands in when he cannot. */
-async function writeWords(env: Env, deal: TlcDealRow, ev: TlcEventRow, theirText: string, research: string | null, deps: SamplesDeps): Promise<SamplesWords> {
+async function writeWords(env: Env, deal: TlcDealRow, ev: TlcEventRow, theirText: string, research: string | null, deps: SamplesDeps): Promise<StoredWords> {
   const brand = brandDisplayName(deal.brand);
   const prompt = samplesWordsPrompt(brand, ev.topic ?? "", research, theirText);
   const writer: SamplesWriter = deps.writer ?? (async (e, actor, p) => {
@@ -233,7 +240,7 @@ async function writeWords(env: Env, deal: TlcDealRow, ev: TlcEventRow, theirText
       if (w.success && wordsProblems(w.data).length === 0) return w.data;
     } catch { /* the fallback stands in */ }
   }
-  return fallbackWords(brand, ev.topic ?? "");
+  return { ...fallbackWords(brand, ev.topic ?? ""), plain: !out.ok };
 }
 
 /** Plan a deal's samples ahead of time with the words given (her own, for a brand we expect to say yes). Sends nothing. */
@@ -348,7 +355,75 @@ export async function renderPlannedSamples(env: Env, firmScope = "west-peek", de
     const out = await buildSamples(env, deal, ev, {}, deps);
     done.push(`${brandDisplayName(deal.brand)}: ${out.ok ? "ready" : out.detail}`);
   }
-  return done;
+  return [...done, ...await rewritePlainWords(env, firmScope, deps)];
+}
+
+/**
+ * Whether a row still waits for words: marked so, or stored before the mark and its page reads exactly as the plain
+ * fallback for this brand and topic. Both sides go through completeWords so the field order is the same.
+ */
+function showsPlainWords(inputJson: string, brand: string, topic: string): boolean {
+  const stored = JSON.parse(inputJson) as StoredWords;
+  if (stored.plain !== undefined) return stored.plain;
+  return JSON.stringify(completeWords(stored, brand, topic)) === JSON.stringify(completeWords(fallbackWords(brand, topic), brand, topic));
+}
+
+/*
+ * A REPLY THAT HOLDS THE WORDS AS THEY ARE: sent or going, approved and waiting to go again (FAILED), one partner's yes
+ * recorded (inputs_json), moved to both partners by a yes (round), or shaped by a note. Approvals live in those, never
+ * in approved_by_json, which nothing fills.
+ */
+const WORDS_ARE_HELD = `EXISTS (SELECT 1 FROM tlc_brand_reply r WHERE r.samples_id = tlc_samples.id
+  AND (r.state IN ('SENDING','SENT','FAILED') OR r.inputs_json IS NOT NULL OR r.round = 'PARTNERS' OR r.change_note IS NOT NULL))`;
+
+/**
+ * FALLBACK WORDS ARE WRITTEN AGAIN ONCE A SEAT RETURNS (owner, 1 Jan 2027: TLC work "can wait"). Only a page nobody
+ * has worked on or said yes to: WORDS_ARE_HELD is asked again inside the write, so a yes given while the model writes
+ * wins. The page and its drafts change in one batch; each draft gets the next version and says what changed, so a yes
+ * to the older email approves nothing. Returns a line for each brand whose words could not be written again.
+ */
+async function rewritePlainWords(env: Env, firmScope: string, deps: SamplesDeps): Promise<string[]> {
+  const rows = (await env.WP_OS_DB.prepare(
+    `SELECT * FROM tlc_samples WHERE firm_scope = ?1 AND state IN ('PLANNED','READY') AND COALESCE(json_extract(input_json, '$.plain'), 1) = 1
+       AND pdf_r2_key IS NULL AND overrides_json IS NULL AND NOT ${WORDS_ARE_HELD}`,
+  ).bind(firmScope).all<SamplesRow>()).results ?? [];
+  const failed: string[] = [];
+  for (const row of rows) {
+    let brand = row.deal_id;
+    try {
+      const deal = await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(row.deal_id).first<TlcDealRow>();
+      const ev = deal ? await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<TlcEventRow>() : null;
+      if (!deal || !ev) continue;
+      brand = brandDisplayName(deal.brand);
+      if (!showsPlainWords(row.input_json, brand, ev.topic ?? "")) continue;
+      const reply = await env.WP_OS_DB.prepare("SELECT their_text FROM tlc_brand_reply WHERE samples_id = ?1 ORDER BY received_at DESC LIMIT 1").bind(row.id).first<{ their_text: string }>();
+      const words = await writeWords(env, deal, ev, reply?.their_text ?? "", null, deps);
+      if (words.plain === true) break; // still no model: the next pass tries again
+      const input = words.plain === false ? null : await samplesInputOf(env, deal, ev, words, null);
+      if (!input || samplesProblems(renderSamplesPdf(input), input.mix, JSON.parse(row.approved_prices_json ?? "[]") as string[]).length) {
+        // A model answered and its words broke the words' or the page's rules: the plain ones stand and it is not asked again.
+        await env.WP_OS_DB.prepare("UPDATE tlc_samples SET input_json = json_set(input_json, '$.plain', json('false')) WHERE id = ?1").bind(row.id).run();
+        continue;
+      }
+      const old = completeWords(JSON.parse(row.input_json), brand, ev.topic ?? "").segmentTitle;
+      const segment = (words as SamplesWords).segmentTitle;
+      const next = JSON.stringify(words);
+      const changes: ChangeLine[] = [{ who: null, note: null, done: `Wrote the sample page words for ${brand} again, so the 3 sample pages are new.${old === segment ? "" : ` The segment is now "${segment}" (it was "${old}").`}` }];
+      const [page] = await env.WP_OS_DB.batch([
+        env.WP_OS_DB.prepare(`UPDATE tlc_samples SET input_json = ?2 WHERE id = ?1 AND input_json = ?3 AND state IN ('PLANNED','READY') AND pdf_r2_key IS NULL AND overrides_json IS NULL AND NOT ${WORDS_ARE_HELD}`)
+          .bind(row.id, next, row.input_json),
+        // Only when the page took the new words, in the same transaction.
+        env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET previous_draft = draft_body, draft_body = replace(draft_body, ?2, ?3), version = version + 1, changes_json = ?4, state = 'DRAFTED', notice_ref = NULL
+           WHERE samples_id = ?1 AND state IN ('DRAFTED','NOTIFIED') AND EXISTS (SELECT 1 FROM tlc_samples s WHERE s.id = ?1 AND s.input_json = ?5)`)
+          .bind(row.id, old, segment, JSON.stringify(changes), next),
+      ]);
+      if ((page?.meta?.changes ?? 0) === 0) continue;
+      await noteRevision(env, row.id, "Words written for the brand, in place of the plain ones");
+    } catch (err) {
+      failed.push(`${brand}: the sample words could not be written again (${(err instanceof Error ? err.message : String(err)).slice(0, 160)}); the next pass tries again`);
+    }
+  }
+  return failed;
 }
 
 /**

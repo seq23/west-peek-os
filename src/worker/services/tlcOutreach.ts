@@ -919,7 +919,7 @@ function partnerIdOf(ctx: RouteContext): string | null {
 }
 
 const replyDecisionSchema = z.discriminatedUnion("decision", [
-  z.object({ decision: z.literal("approve") }),
+  z.object({ decision: z.literal("approve"), seen: z.string() }),
   z.object({ decision: z.literal("skip") }),
   z.object({ decision: z.literal("notes"), note: z.string().trim().min(1).max(4000) }),
 ]);

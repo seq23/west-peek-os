@@ -56,7 +56,7 @@ read the brain. New business facts go to the brain through Boss OS, never into t
 - Model order: ONE file, `src/shared/ai/modelOrder.json` (the kinds of work, the LP row, the chiefs' order), read by
   `src/shared/ai/seatOrder.ts` and `scripts/lib/model-roles.mjs`; `docs/AI_GOVERNANCE.md` explains it. Every kind
   starts on West Peek's own lanes (code builds on the Claude plan seat). Codex and Antigravity are her own backup
-  accounts, used right after West Peek's own Claude (seat, then its API key while it has credit; for repo work before the API) until she flips her backup switch off (owner, 18 Dec 2026). Learning Club work never uses the API (owner, 1 Jan 2027); Codex is never the default — she hands work
+  accounts, used right after West Peek's own Claude (seat, then its API key while it has credit; for repo work before the API) until she flips her backup switch off (owner, 18 Dec 2026). Learning Club work never uses the API, paid OpenRouter search included (owner, 1 Jan 2027). Reading mail that came in, and a partner's own note, still may. Codex is never the default — she hands work
   to it herself (17 Dec 2026).
 - Fail closed for authority, privacy, egress, external effects. Degrade gracefully for AI convenience features.
 - Secrets are kept in the encrypted vault at `~/.west-peek-os/vault/` on the Mac (`scripts/vault/`), the one place

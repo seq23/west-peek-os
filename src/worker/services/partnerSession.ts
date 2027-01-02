@@ -972,6 +972,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   // Set when a run that got part way on GitHub found no model: what is left is parked away from GitHub.
   let partWayBar: string | undefined;
   let ourWaits = Number(earlier.our_waits ?? 0);
+  let givenBack = false; // this run's turn has already been handed back
   if (read.report?.status === "ok") {
     report = read.report;
     // THE RESULT FILE IS THE NEWEST WORD on each ask it names; an ask already DONE (saved this run or finished by an
@@ -1017,6 +1018,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     // Usage ran out under a run that had already saved progress: that is a wait, not one of its turns.
     if ((failed?.model_unavailable || failed?.waits_seconds) && !onlyOurWaits(asks) && ourWaits < OUR_WAIT_MAX) {
       ourWaits += 1;
+      givenBack = true;
       await env.WP_OS_DB.prepare("UPDATE partner_session SET run_count = MAX(0,run_count-1) WHERE work_card_id = ?1 AND current_run_id = ?2")
         .bind(card.id, run.id).run();
     }
@@ -1097,7 +1099,9 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   // THE LAST RUN A SESSION MAY HAVE (review of #636, note 1): nothing will continue an ask still in progress, so it is
   // NOT_DONE, saying why, before anything below can finish the card. Written with the report: if that write fails the
   // sweep stops here and the card is not done.
-  const cutShort = row.run_count >= MAX_SESSION_RUNS && report.asks.some((a) => a.status === "IN_PROGRESS");
+  // A run handed back above is not one of its turns: a job cut off by usage on its last run is held, never cut short.
+  const runsUsed = row.run_count - (givenBack ? 1 : 0);
+  const cutShort = runsUsed >= MAX_SESSION_RUNS && report.asks.some((a) => a.status === "IN_PROGRESS");
   if (cutShort) {
     const why = SESSION_RUN_LIMIT_REASON;
     const stopped = report.asks.filter((a) => a.status === "IN_PROGRESS").map((a) => a.words);
@@ -1167,7 +1171,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
       .bind(card.id, run.id, going.length ? 1 : 0).run();
   }
   // THE CLEAR WORK KEEPS RUNNING while he answers: an IN_PROGRESS ask is parked again now, never held for the reply.
-  if (going.length && row.run_count < MAX_SESSION_RUNS) {
+  if (going.length && runsUsed < MAX_SESSION_RUNS) {
     const fresh = (await readSession(env, card.id))!;
     const parked = await parkSession(env, card, fresh, "continuing the asks still in progress", now);
     if (parked.parked) return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + 6 * 60_000).toISOString(), detail: "Queued to continue the open requests." };
@@ -1175,7 +1179,8 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   if (wait && !going.length) {
     const preview = await followPreviewWait(env, card, row, report, now, run.id);
     if (preview) return preview;
-    const refund = ours ? giveBack : Date.parse(wait.until) - now.getTime() >= WAIT_REFUND_MIN_MS;
+    // One hold gives back one run.
+    const refund = !givenBack && (ours ? giveBack : Date.parse(wait.until) - now.getTime() >= WAIT_REFUND_MIN_MS);
     return holdSessionWait(env, card.id, wait, refund ? run.id : undefined);
   }
   if (wait) return { finished: false, blocked: false, progressed: true, held: true, detail: "Waiting to queue the runnable requests." };

@@ -38,8 +38,8 @@ const PDF = { renderPdf: async () => ({ pdfBase64: btoa("%PDF-1.4 sheet"), reaso
 const toBrand = () => sends.filter((s) => s.via === "gmail");
 const toUs = () => sends.filter((s) => s.via === "resend");
 // Her reply quotes nothing: the ref rides back in the subject alone (owner, 7 Nov 2026: "that code is still important").
-const answer = (from: string, body: string, ref: string, a = auth(from), d: Partial<{ drafter: ReplyDrafter }> = {}) =>
-  applyBrandReplyApproval(env, { fromHeader: `Partner <${from}>`, authenticationResults: a, subject: `Re: Some Co Partner one-pager · v1 · ready for your OK · ${ref}`, body }, { now: AT, drafter, samples: PDF, ...d });
+const answer = (from: string, body: string, ref: string, a = auth(from), d: Partial<{ drafter: ReplyDrafter }> = {}, v = 1) =>
+  applyBrandReplyApproval(env, { fromHeader: `Partner <${from}>`, authenticationResults: a, subject: `Re: Some Co Partner one-pager · v${v} · ready for your OK · ${ref}`, body }, { now: AT, drafter, samples: PDF, ...d });
 const row = (id: string) => env.WP_OS_DB.prepare("SELECT state, notice_ref, round, inputs_json, draft_body, change_note, page_token FROM tlc_brand_reply WHERE deal_id = ?1 ORDER BY received_at DESC").bind(id).first<{ state: string; notice_ref: string; round: string | null; inputs_json: string | null; draft_body: string; change_note: string | null; page_token: string | null }>();
 const approversOf = async (ref: string) => JSON.parse((await env.WP_OS_DB.prepare("SELECT approvers_json FROM tlc_brand_reply_notice WHERE ref = ?1").bind(ref).first<{ approvers_json: string }>())!.approvers_json) as string[];
 
@@ -319,12 +319,15 @@ describe("THE GUARD (owner, 7 Nov 2026): pricing goes to the brand only on both 
     // An older code issued on this conversation (as Pinecone's TLR-DPA7BZ was) routes to the same draft.
     const id = (await env.WP_OS_DB.prepare("SELECT id FROM tlc_brand_reply WHERE deal_id = 'tld_codes'").first<{ id: string }>())!.id;
     await env.WP_OS_DB.prepare("INSERT INTO tlc_brand_reply_notice (ref, reply_ids_json, day, firm_scope, sent_at, sent_to, forced, approvers_json) VALUES ('TLR-ALIAS1', ?1, '2026-11-07', 'west-peek', '2026-11-07T14:00:00Z', 'x', 0, '[]')").bind(JSON.stringify([id])).run();
-    expect((await answer(SCOOTER, "approved", "TLR-ALIAS1")).detail).toContain("Scooter approved; waiting on Sequoia");
+    // A yes to the older email (v1) approves nothing; the v2 yes counts, whichever of the codes it quotes.
+    expect((await answer(SCOOTER, "approved", "TLR-ALIAS1")).detail).toContain("your approval answered v1, and the draft is v2 now, so nothing was sent");
+    expect((await row("tld_codes"))!.inputs_json).toBeNull();
+    expect((await answer(SCOOTER, "approved", "TLR-ALIAS1", auth(SCOOTER), {}, 2)).detail).toContain("Scooter approved; waiting on Sequoia");
     // Negative proof: a code no conversation issued changes nothing.
     expect((await answer(SEQUOIA, "approved", "TLR-NOSUCH")).handled).toBe(false);
     expect(toBrand()).toHaveLength(0);
     sends.length = 0;
-    expect((await answer(SEQUOIA, "approved", first)).detail).toContain("sent from");
+    expect((await answer(SEQUOIA, "approved", first, auth(SEQUOIA), {}, 2)).detail).toContain("sent from");
     expect(toBrand()).toHaveLength(1);
   });
   it("the door strips Scooter's copy from any Wynn email that is not the pricing round", async () => {
