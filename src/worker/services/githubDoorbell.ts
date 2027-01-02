@@ -3,12 +3,11 @@
  * (services/runnerKick.ts), and tell the developer once when the lane cannot answer: the start was refused, or a run
  * was started and nothing on GitHub has been heard since. The card stays queued either way; nothing is dropped.
  */
+import { GITHUB_DEVICE } from "../../shared/work/agentWake";
 import type { Env } from "../env";
 import { QUEUED_SESSION, ringForSession } from "./runnerKick";
 import { emailDeveloperStuck, type SweepCard } from "./workSweep";
 
-/** The claimer's name on the runner (.github/workflows/local-jobs-runner.yml). */
-export const GITHUB_DEVICE = "gh-runner-jobs";
 /** A started run that has said nothing after this long is a silent lane (a runner installs and claims in a few minutes). */
 export const SILENT_AFTER_SECONDS = 20 * 60;
 
