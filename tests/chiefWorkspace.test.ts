@@ -156,10 +156,10 @@ it("lets Scooter connect Walker with no typed yes and keeps each chief's Google 
     ok: true,
     accounts: [personal],
     coverage: { [personal]: ["read", "draft", "calendar", "sort", "filters", "drive"] },
-    switches: { auto_send: false, watch: false, reminders_off: true },
+    switches: { auto_send: false, watch: false, reminders_off: true, fast_pickup_off: false, looks_off: false },
   });
   expect(await (await tool(wren, "list_accounts")).json()).toEqual({
-    ok: true, accounts: [], coverage: {}, switches: { auto_send: false, watch: false, reminders_off: false },
+    ok: true, accounts: [], coverage: {}, switches: { auto_send: false, watch: false, reminders_off: false, fast_pickup_off: false, looks_off: false },
   });
   expect(await (await tool(wren, "gmail", { account: personal, path: "messages" })).json()).toMatchObject({ code: "GOOGLE_ACCOUNT_OFF" });
 });
@@ -394,7 +394,7 @@ it("leaves a failed revocation off and offers retry until Google accepts it", as
 it("lets only the matching partner read or change inbox settings and stop reminders without changing Google access", async () => {
   const wren = settingsUrl("aie_wren");
   const walker = settingsUrl("aie_walker");
-  const defaults = { auto_send: false, watch: false, reminders_off: false };
+  const defaults = { auto_send: false, watch: false, reminders_off: false, fast_pickup_off: false, looks_off: false };
   const change = { key: "reminders_off", enabled: true };
   const own = await request(wren, owner.email);
   expect(own.headers.get("cache-control")).toBe("no-store");

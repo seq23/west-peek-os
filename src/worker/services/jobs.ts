@@ -1385,6 +1385,8 @@ export async function runDueJobs(
   // MAIL HELD IN HER PAUSE IS WORKED FIRST after a resume (review of #618, F2).
   const { replayHeldMail } = await import("./chiefControls");
   const held = await replayHeldMail(env, undefined, now).catch((err: unknown) => [{ job_key: "held_mail_replay", status: "ERROR", summary: err instanceof Error ? err.message : String(err) }]);
+  // A failure here never stops the tick: the check's old stamp is what raises it (services/agentWake.ts).
+  await import("./agentWake").then((m) => m.sweepAgentWake(env, now)).catch((err: unknown) => console.error("agent wake check failed", err));
   const limit = opts.limit ?? 1;
   if (limit === 0) return [...held, ...await runDueJobsAll(env, now)];
   const dueFirst = (

@@ -7,6 +7,7 @@ import { computeNextRun, occurrenceKey, runDueJobs, runJob, type ScheduledJobRow
 import { chiefOfStaffFor } from "../src/shared/work/chiefOfStaff";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { seatId } from "../src/shared/intake/emailTriggers";
+import { setChiefSwitch } from "../src/worker/services/chiefReplies";
 
 /**
  * P19 — Governed orchestration + scheduled AI employees (GAP-21, GAP-22).
@@ -78,6 +79,8 @@ async function standDown(employeeId: string): Promise<void> {
 beforeAll(async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db);
+  // The four-hour look files its own session from the same tick; it has its own tests (tests/agentWake.test.ts).
+  for (const chief of ["aie_wren", "aie_walker"]) await setChiefSwitch(env, chief, "looks_off", true, "test");
 });
 
 afterAll(async () => {
