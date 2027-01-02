@@ -10,6 +10,8 @@
 import { z } from "zod/v4";
 
 export const ROUNDUP_HOUR = 8;
+/** The mail is gathered and the replies written in the hour before. */
+export const PREPARE_HOUR = 7;
 /** Not ready by then: the items wait for the next working day. */
 export const ROUNDUP_LAST_HOUR = 11;
 export const MAX_OFFERS = 5;
@@ -23,7 +25,7 @@ export const MAX_SHOWINGS = 2;
 export const OFFER_KINDS = ["founder", "invitation", "introduction", "supplier", "question"] as const;
 const LEFT_KINDS = ["sales", "lp_or_brokerage", "tlc_or_rooms", "notice", "asked_to_stop", "no_reply_needed"] as const;
 
-const SHAPE = z.object({
+export const OFFER_SHAPE = z.object({
   kind: z.enum([...OFFER_KINDS, ...LEFT_KINDS]),
   who: z.string().describe("their name and what they are, 12 words at most"),
   wants: z.string().describe("what they did or ask, starting with a past or present tense verb, 14 words at most"),
@@ -73,7 +75,7 @@ export function parseOffer(raw: string): Offer | "left" | null {
   if (!m) return null;
   let json: unknown;
   try { json = JSON.parse(m[0]); } catch { return null; }
-  const checked = SHAPE.safeParse(json);
+  const checked = OFFER_SHAPE.safeParse(json);
   if (!checked.success) return null;
   const o = checked.data;
   const kind = OFFER_KINDS.find((k) => k === o.kind);
@@ -98,7 +100,7 @@ export interface Shown { n: number; to: string; subject: string; text: string; w
 const sentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
 
 /** The day's email. `from` is the firm inbox: every reply leaves from it. */
-export function roundupEmail(input: { shown: readonly Shown[]; more: number; leftAlone: number; from: string; unreadSince: string | null }): { subject: string; text: string } {
+export function roundupEmail(input: { shown: readonly Shown[]; more: number; leftAlone: number; from: string }): { subject: string; text: string } {
   const { shown } = input;
   const n = shown.length;
   const single = n === 1;
@@ -124,8 +126,9 @@ export function roundupEmail(input: { shown: readonly Shown[]; more: number; lef
       "",
       ...(input.more ? [`${input.more} more tomorrow.`] : []),
       ...(input.leftAlone ? [`Left alone: ${input.leftAlone} ${input.leftAlone === 1 ? "email that needs" : "emails that need"} no answer.`] : []),
-      ...(input.unreadSince ? [`I have not been able to read info@ since ${input.unreadSince}, so there may be more.`] : []),
       "Reply \"stop\" to end this round-up.",
+      "",
+      "Wren",
     ].join("\n"),
   };
 }
@@ -134,6 +137,8 @@ export function unreadNote(since: string): { subject: string; text: string } {
   return { subject: "I could not read info@ this morning", text: [
     `Scooter, I have not been able to read info@ since ${since}. So this is not "nothing today": I do not know.`,
     "It is being fixed and you have nothing to do. Whatever came in will be in the next round-up.",
+    "",
+    "Wren",
   ].join("\n") };
 }
 
@@ -149,7 +154,7 @@ export function answerContext(shown: ReadonlyArray<Pick<Shown, "n" | "who" | "wo
   ].join("\n");
 }
 
-/** What he said about each number, from the one reader every reply goes through. Silence on a number leaves it alone. */
+/** What he said about each number he spoke about, from the one reader every reply goes through. A number he left out is not here. */
 export type Said = "send" | "decline" | "change" | "first" | "leave" | "ask";
 export function saidPer(numbers: readonly number[], read: { items: ReadonlyArray<{ n: number; action: "approve" | "skip" | "change" | "unsure"; note: string | null }>; allItems: "approve" | "skip" | null; answer: string }): Map<number, { said: Said; note: string | null }> {
   const out = new Map<number, { said: Said; note: string | null }>();
@@ -160,15 +165,21 @@ export function saidPer(numbers: readonly number[], read: { items: ReadonlyArray
     const action = item?.action ?? whole;
     const note = item?.note ?? null;
     const changed: Said = !note ? "ask" : /^no thanks\.?$/i.test(note.trim()) ? "decline" : /^first:/i.test(note.trim()) ? "first" : "change";
-    out.set(n, { note: note?.replace(/^first:\s*/i, "") ?? null,
+    if (action) out.set(n, { note: note?.replace(/^first:\s*/i, "") ?? null,
       said: action === "approve" ? "send" : action === "change" ? changed : action === "unsure" ? "ask" : "leave" });
   }
   return out;
 }
 
-export interface Done { n: number; who: string; did: string }
+export interface Done { n: number; did: string }
 /** One confirmation for the whole reply. It asks for something only when a number was unclear. */
 export function confirmation(subject: string, done: readonly Done[], question: string | null): { subject: string; text: string } {
   const re = `Re: ${subject.replace(/^ACTION REQUIRED:\s*/, "")}`;
-  return { subject: question ? `ACTION REQUIRED: ${re}` : re, text: [...done.map((d) => `${d.n}. ${d.did}`), ...(question ? ["", question] : [])].join("\n") };
+  return { subject: question ? `ACTION REQUIRED: ${re}` : re, text: [...done.map((d) => `${d.n}. ${d.did}`), ...(question ? ["", question] : []), "", "Wren"].join("\n") };
+}
+
+/** A reply rewritten the way he asked, shown once more word for word. He says yes to it on its own thread. */
+export function rewritePrompt(mail: Waiting, was: string, change: string): string {
+  return [offerPrompt(mail), "", "You already wrote the reply below, and the partner asked for a change. Make exactly that change and keep the rest. The",
+    "rules above still hold.", "", "THE REPLY YOU WROTE:", was, "", "THE PARTNER'S CHANGE:", change].join("\n");
 }

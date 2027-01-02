@@ -94,6 +94,7 @@ import { handleEmergencyKey } from "./services/emergencyKey";
 import { handleChiefTool } from "./services/chiefTools";
 import { runMailBundle } from "./services/chiefMailBundle";
 import { runLookAheads } from "./services/chiefLookAhead";
+import { runInboxRoundup } from "./services/inboxRoundup";
 import { handleChiefSignInDone, handleChiefSites, handlePendingChiefSignIns } from "./services/chiefSites";
 import { handleDecideChiefApproval, handleOpenChiefApproval } from "./services/chiefApprovals";
 import { handleChiefMessages } from "./services/partnerSession";
@@ -1773,5 +1774,6 @@ export default {
     // Each on its own branch (26 Dec 2026): neither waits for a job or a daily session to finish.
     ctx.waitUntil(runMailBundle(env, new Date()).catch((err) => console.error("mail bundle tick failed", err)));
     ctx.waitUntil(runLookAheads(env, new Date()));
+    ctx.waitUntil(runInboxRoundup(env, new Date()).catch((err) => console.error("inbox round-up tick failed", err)));
   },
 } satisfies ExportedHandler<Env>;

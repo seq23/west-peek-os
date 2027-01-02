@@ -30,14 +30,14 @@ describe("what becomes an offer", () => {
 
 describe("the email", () => {
   it("shows who, what, the one action and every word that would leave, and says what silence does", () => {
-    const { subject, text } = roundupEmail({ shown: [shown(1), shown(2, { money: true, again: true })], more: 2, leftAlone: 1, from: "info@firm.test", unreadSince: null });
+    const { subject, text } = roundupEmail({ shown: [shown(1), shown(2, { money: true, again: true })], more: 2, leftAlone: 1, from: "info@firm.test" });
     expect(subject).toBe("ACTION REQUIRED: 2 replies ready for info@");
     for (const words of ["A) NOT LIVE UNTIL YOU REPLY", "B) YOUR TO-DO", "1. Person 1, Acme, asked a question.", "2. Person 2, Acme (wrote again)", "needs Sequoia's yes too", "I will not ask again", "To: p2@acme.test", "Subject: Re: Hello 1", "   Hi 1.", DECLINE_WORDS, "2 more tomorrow.", "Left alone: 1 email that needs no answer.", "Reply \"stop\""]) expect(text).toContain(words);
     expect(text.indexOf("2. Person 2")).toBeLessThan(text.indexOf("THE EXACT EMAILS"));
     expect(text.match(/needs Sequoia's yes/g)).toHaveLength(1);
   });
   it("one offer asks for one word", () => {
-    const { subject, text } = roundupEmail({ shown: [shown(1)], more: 0, leftAlone: 0, from: "info@firm.test", unreadSince: null });
+    const { subject, text } = roundupEmail({ shown: [shown(1)], more: 0, leftAlone: 0, from: "info@firm.test" });
     expect(subject).toBe("ACTION REQUIRED: 1 reply ready for info@");
     expect(text).toContain("one person wrote to info@ and is waiting");
     expect(text).toContain("Reply \"yes\" and it goes.");
@@ -52,8 +52,8 @@ describe("the email", () => {
 describe("what his reply means", () => {
   it("only what he says yes to is sent; what he skips, and what he never mentions, is left alone", () => {
     expect(said([1, 2, 3], read([[1, "approve", null], [3, "approve", null], [2, "change", "NO THANKS"]]))).toEqual([[1, "send"], [2, "decline"], [3, "send"]]);
-    expect(said([1, 2, 3], read([[1, "approve", null]]))).toEqual([[1, "send"], [2, "leave"], [3, "leave"]]);
-    expect(said([1, 2], read([[2, "skip", null]]))).toEqual([[1, "leave"], [2, "leave"]]);
+    expect(said([1, 2, 3], read([[1, "approve", null]]))).toEqual([[1, "send"]]);
+    expect(said([1, 2], read([[2, "skip", null]]))).toEqual([[2, "leave"]]);
   });
   it("all good means all, except the one he changed", () => {
     expect(said([1, 2], read([], "approve"))).toEqual([[1, "send"], [2, "send"]]);
@@ -63,7 +63,7 @@ describe("what his reply means", () => {
     expect(said([1], read([], null, "yes"))).toEqual([[1, "send"]]);
     expect(said([1, 2], read([], null, "yes"))).toEqual([[1, "send"], [2, "send"]]);
     expect(said([1, 2], read([], null, "no"))).toEqual([[1, "leave"], [2, "leave"]]);
-    for (const answer of ["unsure", "not_an_answer"]) expect(said([1, 2], read([], null, answer)), answer).toEqual([[1, "leave"], [2, "leave"]]);
+    for (const answer of ["unsure", "not_an_answer"]) expect(said([1, 2], read([], null, answer)), answer).toEqual([]);
   });
   it("unsure is asked about, a change with no words is asked about, and work to do first is its own answer", () => {
     expect(said([1, 2, 3], read([[1, "unsure", null], [2, "change", null], [3, "change", "FIRST: find out who he is"]]))).toEqual([[1, "ask"], [2, "ask"], [3, "first"]]);
@@ -71,7 +71,7 @@ describe("what his reply means", () => {
     expect(answerContext([shown(1)])).toContain("NO THANKS");
   });
   it("one confirmation, which asks for something only when a number was unclear", () => {
-    expect(confirmation("ACTION REQUIRED: 2 replies ready for info@", [{ n: 1, who: "a", did: "Sent to Maya at 8:12 am." }], null)).toEqual({ subject: "Re: 2 replies ready for info@", text: "1. Sent to Maya at 8:12 am." });
+    expect(confirmation("ACTION REQUIRED: 2 replies ready for info@", [{ n: 1, did: "Sent to Maya at 8:12 am." }], null)).toEqual({ subject: "Re: 2 replies ready for info@", text: "1. Sent to Maya at 8:12 am.\n\nWren" });
     expect(confirmation("ACTION REQUIRED: x", [], "For 2, send it or leave it?").subject).toBe("ACTION REQUIRED: Re: x");
   });
 });

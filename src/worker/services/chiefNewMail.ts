@@ -75,9 +75,9 @@ export async function chiefGateCovers(env: Env, effectId: string): Promise<boole
 }
 
 /** One email to each partner whose yes is needed, each with its own approve link. */
-export async function askPartners(env: Env, row: NewMailRow, mail: { from: string; subject: string; text: string }) {
+export async function askPartners(env: Env, row: NewMailRow, mail: { from: string; subject: string; text: string }, alreadySaid: string | null = null) {
   const names = needed(row);
-  for (const approver of names) {
+  for (const approver of names.filter((email) => email !== alreadySaid)) {
     // `for` keeps the two requests apart: identical actions are one request.
     const asked = await requestChiefApproval(env, { chief: row.chief_id, cardId: null, kind: "send", approver,
       what: `New email from ${mail.from} to ${row.recipient}: ${mail.subject}${names.length > 1 ? " (needs both partners)" : ""}`,
