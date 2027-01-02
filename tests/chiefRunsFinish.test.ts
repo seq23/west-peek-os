@@ -889,3 +889,28 @@ it("save_ask keeps what a wait is for and which card it watches", async () => {
   expect(saved.body.ok).toBe(true);
   expect(((await sessionRow(id)).report.asks![0] as { wait?: unknown }).wait).toMatchObject({ card_id: "wc_repair", on: "our_work" });
 });
+
+const setRuns = (id: string, n: number) => env.WP_OS_DB.prepare("UPDATE partner_session SET run_count = ?2 WHERE work_card_id = ?1").bind(id, n).run();
+const usageCut = { phase: "SESSION", status: "failed", reason: "Usage ran out.", model_unavailable: true, waits_seconds: 1800 };
+
+it("usage running out on the last run a session may have holds the job and resumes it, never blocks it", async () => {
+  const { id, runId } = await wrenTurn("Write the long note");
+  await setRuns(id, MAX_SESSION_RUNS);
+  expect((await saveAsk(runId, { words: "Write the long note", status: "IN_PROGRESS" })).body.ok).toBe(true);
+  await macReports(runId, usageCut);
+  expect(await sweep(id)).toMatchObject({ held: true, blocked: false });
+  expect((await sessionRow(id)).report.asks![0]).toMatchObject({ status: "IN_PROGRESS" });
+  expect((await sessionRow(id)).current_run_id).not.toBe(runId);
+  expect(await runCount(id)).toBe(MAX_SESSION_RUNS);
+  expect((await sweepCard(id)).state).toBe("IN_PROGRESS");
+});
+
+it("one hold gives back one run: usage cut on a run whose saved ask is waiting", async () => {
+  const { id, runId } = await wrenTurn("Ask the vendor");
+  await setRuns(id, 4);
+  expect((await saveAsk(runId, { words: "Ask the vendor", status: "WAITING", why: "no answer yet",
+    wait: { who: "the vendor", until: new Date(Date.now() + 2 * 3600_000).toISOString() } })).body.ok).toBe(true);
+  await macReports(runId, usageCut);
+  expect(await sweep(id)).toMatchObject({ held: true, blocked: false });
+  expect(await runCount(id)).toBe(3);
+});

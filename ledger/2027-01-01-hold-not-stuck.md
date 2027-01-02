@@ -9,8 +9,8 @@ A session's run was given back only for a wait of an hour or more. A card waitin
 usage after saving its ask, spent all six runs on short waits, stopped part way, and the block emailed STUCK.
 
 ## Built
-- A saved wait can name what it waits on (`on: our_work | usage`, or the repair's `card_id`). When every unfinished ask
-  waits that way, the session holds at least an hour and keeps its run, at most 72 times in a row; after that the normal
+- A saved wait can name what it waits on (`on: our_work | usage`). When every unfinished ask
+  waits that way, the session holds at least an hour and keeps its run, at most 72 times in all for one job; after that the normal
   stuck rules apply, so it cannot loop (`services/partnerSession.ts`).
 - Repo work (`HARD_INTERNAL`): Claude seat, Codex, agy, then West Peek's API. With her backup switch off it is the seat
   and then the API, as before; the switch is unchanged.

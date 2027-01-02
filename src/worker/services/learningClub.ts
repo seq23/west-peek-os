@@ -575,7 +575,7 @@ export async function runDripPass(env: Env, now: Date, firmScope = "west-peek"):
   await recomposeGuestCounts(env, firmScope);
   // Samples planned ahead of time are rendered, so the PDF is ready the moment the brand says yes (sends nothing).
   const { renderPlannedSamples } = await import("./tlcSamples");
-  await renderPlannedSamples(env, firmScope).catch(() => []);
+  const samples = await renderPlannedSamples(env, firmScope).catch((err) => [`the sample pages were not rendered this pass: ${err instanceof Error ? err.message : String(err)}`]);
   // WYNN'S TEN A WEEK (owner, 26 Oct 2026): up to 10 new brands per open club from Parker's list, nearest club
   // first, none for a club that reached its goal. They join the drip here and are drafted on this same pass.
   const { promoteProspects } = await import("./tlcVolume");
@@ -594,6 +594,7 @@ export async function runDripPass(env: Env, now: Date, firmScope = "west-peek"):
     roundup.startsWith("not Monday") || roundup.includes("already went") ? "" : roundup,
     "drafts queued in #/learning-club (email-reply digests retired)",
     repaired.startsWith("no draft") ? "" : repaired,
+    ...samples.filter((line) => !line.endsWith(": ready")),
   ].filter(Boolean).join("; ");
   return { batch, drip, prospects, notice: said };
 }
@@ -1744,7 +1745,7 @@ export interface TlcRunResult {
   detail: string;
 }
 
-export const defaultSearch: TlcSearch = async (env, actor, prompt) => {
+export const defaultSearch = async (env: Env, actor: Actor, prompt: string, partnerNote?: boolean): ReturnType<TlcSearch> => {
   const { run } = await runAi(env, {
     purpose: "The Learning Club: live research",
     actor,
@@ -1752,7 +1753,7 @@ export const defaultSearch: TlcSearch = async (env, actor, prompt) => {
     // Public web research about public topics, brands and venues. No sponsor deal term goes in.
     sensitivity: "PUBLIC" as never,
     // TLC work is brand-facing in her name: important (owner, 26 Oct 2026) — Claude seat, then Codex, never a free lane.
-    budgetContext: { requiresSearch: true, expectedOutputTokens: 3500, preferredModel: SEARCH_MODEL, providerKey: "openrouter", important: true },
+    budgetContext: { requiresSearch: true, expectedOutputTokens: 3500, preferredModel: SEARCH_MODEL, providerKey: "openrouter", important: true, ...(partnerNote ? { partnerMail: true } : {}) },
     routing: { category: "INTELLIGENCE" },
   });
   if (run.status !== "COMPLETED" || !run.output_text) return { ok: false, text: "", detail: run.failure_reason ?? `run ${run.status}` };

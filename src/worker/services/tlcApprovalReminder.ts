@@ -72,16 +72,16 @@ interface Due {
 /** A: round-1 replies and B: round-2 pricing drafts still waiting for an answer. */
 async function brandReplyItems(env: Env, firmScope: string, now: Date): Promise<Due[]> {
   const rows = (await env.WP_OS_DB.prepare(
-    `SELECT r.id, r.kind, r.draft_body, r.round, r.inputs_json, r.approved_by_json, r.received_at, r.notice_ref, d.brand, d.contact_name,
+    `SELECT r.id, r.kind, r.draft_body, r.round, r.inputs_json, r.received_at, r.notice_ref, d.brand, d.contact_name,
             n.sent_at AS notice_sent_at, n.approvers_json
        FROM tlc_brand_reply r JOIN tlc_deal d ON d.id = r.deal_id JOIN tlc_brand_reply_notice n ON n.ref = r.notice_ref
       WHERE r.firm_scope = ?1 AND r.state = 'NOTIFIED' AND NOT (TRIM(IFNULL(r.draft_body, '')) = '' AND (IFNULL(r.held_reason, '') = ?2 OR r.draft_card_id IS NOT NULL))`,
-  ).bind(firmScope, WAITING_FOR_WREN).all<{ id: string; kind: string | null; draft_body: string; round: string | null; inputs_json: string | null; approved_by_json: string | null; received_at: string; notice_ref: string; brand: string; contact_name: string | null; notice_sent_at: string; approvers_json: string | null }>()).results ?? [];
+  ).bind(firmScope, WAITING_FOR_WREN).all<{ id: string; kind: string | null; draft_body: string; round: string | null; inputs_json: string | null; received_at: string; notice_ref: string; brand: string; contact_name: string | null; notice_sent_at: string; approvers_json: string | null }>()).results ?? [];
   const out: Due[] = [];
   for (const r of rows) {
     const needed = idList(r.approvers_json).length ? idList(r.approvers_json) : [TLC_OWNER.firmUserId];
     const inputs = inputsOf(r.inputs_json);
-    const approvedIds = needed.filter((id) => inputs[id]?.approved || idList(r.approved_by_json).includes(id));
+    const approvedIds = needed.filter((id) => inputs[id]?.approved);
     // Whoever has not answered this email yet. (A partner who sent notes has answered: Wynn waits on the other.)
     const waiting = needed.filter((id) => !inputs[id] && !approvedIds.includes(id));
     if (waiting.length === 0) continue;
