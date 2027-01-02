@@ -19,6 +19,10 @@ export const WAKE = {
   ringAgainSeconds: 5 * 60,
   /** A start GitHub accepted but no runner followed is sent again this long after. */
   ringUnstartedSeconds: 10 * 60,
+  /** And no more than this many times; the silent-lane alarm (githubDoorbell.ts) has emailed by then. */
+  ringUnstartedTries: 3,
+  /** The check stops pulling the work sweep forward once it has run this often in an hour (12 are its own schedule). */
+  sweepRunsPerHour: 30,
   /** A chief who has finished no turn for this long gets one short look. */
   lookAfterSeconds: 4 * 60 * 60,
   looksPerDay: 6,

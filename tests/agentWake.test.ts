@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
-import { claimRun, parkRun, reportRun } from "../src/worker/ai/subscriptionSeats";
+import { JOB_SILENCE_MS, claimRun, parkRun, progressRun, reapSeatRuns, reportRun } from "../src/worker/ai/subscriptionSeats";
 import { sweepAgentWake } from "../src/worker/services/agentWake";
 import { macIsAway, ringForSession } from "../src/worker/services/runnerKick";
 import { GITHUB_DEVICE } from "../src/worker/services/githubDoorbell";
@@ -136,6 +136,24 @@ describe("the two-minute handoff", () => {
     expect(github).toHaveBeenCalledTimes(3);
   });
 
+  it("stops sending after three repeat starts, however long nothing comes", async () => {
+    const id = await queued(await card());
+    for (const s of [121, 722, 1322, 1922]) expect(await ring(id, s)).toBe("rung");
+    for (const s of [2522, 3722, 86400]) expect(await ring(id, s)).toBe("not now");
+    expect(github).toHaveBeenCalledTimes(4);
+  });
+
+  it("refuses a late GitHub failure for a run the Mac has since taken, so it is not run twice", async () => {
+    const id = await queued(await card());
+    await macSeenAt(110);
+    expect(await claim("github", 121)).not.toBeNull();
+    await reapSeatRuns(env, at(121 + JOB_SILENCE_MS / 1000 + 60));
+    expect(await claim("mac", 800)).not.toBeNull();
+    expect((await progressRun(env, { runId: id, deviceId: GITHUB_DEVICE }, at(860))).accepted).toBe(false);
+    expect((await reportRun(env, { runId: id, deviceId: GITHUB_DEVICE, error: "the runner failed" }, at(920))).accepted).toBe(false);
+    expect(await first("SELECT status, claimed_by FROM subscription_seat_run WHERE id = ?1", id)).toEqual({ status: "CLAIMED", claimed_by: MAC });
+  });
+
   it("does not send again once a GitHub runner has been heard", async () => {
     const id = await queued(await card());
     await ring(id, 121);
@@ -181,6 +199,86 @@ describe("the free minute check", () => {
     expect((await sweepAgentWake(env, at(0))).woken).toBe(20);
     expect((await sweepAgentWake(env, at(60))).woken).toBe(5);
   });
+
+  const sweepJob = async () => (await first<{ id: string }>("SELECT id FROM scheduled_job WHERE job_key = 'employee_work_sweep'"))!.id;
+  const sweepRuns = async (n: number, seconds: number, status = "SUCCEEDED") => {
+    const job = await sweepJob();
+    for (let i = 0; i < n; i++)
+      await run(
+        "INSERT INTO job_run (id, job_id, firm_scope, idempotency_key, status, trigger_kind, requested_by, started_at) VALUES (?1, ?2, 'west-peek', ?1, ?3, 'SCHEDULED', 'test', ?4)",
+        `jr_wake_${++seq}`, job, status, iso(seconds),
+      );
+  };
+  const sweepDue = async () => (await first<{ next_run_at: string }>("SELECT next_run_at FROM scheduled_job WHERE job_key = 'employee_work_sweep'"))!.next_run_at;
+
+  it("wakes once for an ask that keeps stopping, not every minute", async () => {
+    const id = await card();
+    let woken = 0;
+    for (let i = 0; i < 30; i++) {
+      await run("UPDATE work_card SET work_attempts = ?2, updated_at = ?3 WHERE id = ?1", id, i % 3, iso(60 * i));
+      woken += (await sweepAgentWake(env, at(60 * i))).woken;
+    }
+    expect(woken).toBe(1);
+  });
+
+  it("never wakes the sweep for its own failed run, so a failing sweep keeps its five minutes", async () => {
+    await sweepRuns(1, -30, "FAILED");
+    expect((await sweepAgentWake(env, at(0))).woken).toBe(0);
+    expect(await sweepDue()).toBe(iso(3600));
+  });
+
+  it("stops pulling the sweep forward once it has run thirty times in the hour", async () => {
+    await sweepRuns(WAKE.sweepRunsPerHour - 1, -600);
+    await card({ state: "BLOCKED", owner: "aie_porter", kind: "TASK", blockedAt: iso(-30) });
+    await sweepAgentWake(env, at(0));
+    expect(await sweepDue()).toBe(iso(-300));
+    await run("UPDATE scheduled_job SET next_run_at = ?1 WHERE job_key = 'employee_work_sweep'", iso(3600));
+    await sweepRuns(1, -30);
+    await card({ state: "BLOCKED", owner: "aie_porter", kind: "TASK", blockedAt: iso(30) });
+    await sweepAgentWake(env, at(60));
+    expect(await sweepDue()).toBe(iso(3600));
+  });
+
+  it("moves no other job's clock, so the minute check never runs the hourly lanes", async () => {
+    await run("UPDATE scheduled_job SET status = 'ACTIVE', next_run_at = ?1 WHERE schedule_kind <> 'ON_REQUEST'", iso(3600));
+    const others = async () => (await t.db.prepare("SELECT job_key, next_run_at FROM scheduled_job WHERE job_key <> 'employee_work_sweep' ORDER BY 1").all()).results;
+    const before = await others();
+    expect(before.length).toBeGreaterThan(5);
+    await card({ state: "BLOCKED", owner: "aie_porter", kind: "TASK", blockedAt: iso(-30) });
+    expect((await sweepAgentWake(env, at(0))).woken).toBe(1);
+    expect(await others()).toEqual(before);
+  });
+
+  it("reads open work only, not thousands of closed rows, on an idle minute", async () => {
+    await setChiefSwitch(env, "aie_wren", "looks_off", false, "test");
+    const old = "2026-11-01T00:00:00.000Z";
+    const many = (sql: string) => run(`WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 2000) ${sql}`);
+    await many(`INSERT INTO work_card (id, firm_scope, title, state, owner_type, owner_id, created_by, created_at, updated_at)
+      SELECT 'old_' || i, 'west-peek', 'x', 'DONE', 'AI', 'aie_wren', 'test', '${old}', '${old}' FROM s`);
+    await many(`INSERT INTO job_run (id, job_id, firm_scope, idempotency_key, status, trigger_kind, requested_by, started_at)
+      SELECT 'jr_old_' || i, '${await sweepJob()}', 'west-peek', 'old' || i, 'FAILED', 'SCHEDULED', 'test', '${old}' FROM s`);
+    await many(`INSERT INTO event_record (id, firm_scope, event_type, actor_type, actor_id, object_type, object_id, payload_json, created_at)
+      SELECT 'ev_old_' || i, 'west-peek', 'agent.look', 'system', 'x', 'ai_employee', 'aie_wren', '{"at":"${old}"}', '${old}' FROM s`);
+    await many(`INSERT INTO subscription_seat_run (id, seat, status, purpose, prompt, model_access, run_kind, max_seconds, ai_employee_id, reported_at, created_at)
+      SELECT 'sr_old_' || i, 'claude_code', 'REPORTED', 'p', 'x', 'PUBLIC_MODEL_APPROVED', 'LOCAL_JOB', 100, 'aie_wren', '${old}', '${old}' FROM s`);
+    await sweepAgentWake(env, at(0));
+    let rows = 0;
+    const counted = (statement: any): any => ({
+      bind: (...values: unknown[]) => counted(statement.bind(...values)),
+      run: async () => { const out = await statement.run(); rows += out.meta.rows_read; return out; },
+      all: async () => { const out = await statement.all(); rows += out.meta.rows_read; return out; },
+      first: async (column?: string) => {
+        const out = await statement.all();
+        rows += out.meta.rows_read;
+        const row = out.results[0] ?? null;
+        return column && row ? row[column] : row;
+      },
+    });
+    const db = new Proxy(t.db as any, { get: (d, k) => (k === "prepare" ? (sql: string) => counted(d.prepare(sql)) : typeof d[k] === "function" ? d[k].bind(d) : d[k]) });
+    expect((await sweepAgentWake(makeTestEnv(db), at(60))).failed).toEqual([]);
+    expect(rows).toBeGreaterThan(0);
+    expect(rows).toBeLessThan(400);
+  }, 120_000);
 
   it("says what it could not read, never nothing waiting, and leaves its stamp old", async () => {
     await sweepAgentWake(env, at(0));

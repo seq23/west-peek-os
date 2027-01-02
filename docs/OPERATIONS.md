@@ -422,10 +422,17 @@ Every number is in `WAKE` (`src/shared/work/agentWake.ts`).
 
 - **The free check** (`services/agentWake.ts`, every cron minute, no model): an unclaimed or blocked card, or a
   failed job, pulls the work sweep forward once per state of that item. A queued session GitHub has not been told
-  about is rung from the same tick. A read that fails is reported, and the check's own stamp is left old.
+  about is rung from the same tick. A read that fails is reported, and the check's own stamp is left old. It moves no
+  other job's clock, never wakes the sweep for the sweep's own failed run, and stops pulling once the sweep has run
+  30 times in an hour (12 are its own schedule).
+- **What it costs**: it reads open rows through the indexes of migration 0400. With 5,000 closed rows in each table
+  it read 24 rows on an idle tick (35 when it files looks), about 35,000 a day and 1 million a month, and writes one
+  stamp a minute (1,440 a day). D1 on Workers Paid includes 25 billion rows read and 50 million written a month, so $0
+  (https://developers.cloudflare.com/d1/platform/pricing/, read 1 Jan 2027).
 - **Handoff** (`services/runnerKick.ts`): an urgent ask the Mac has not started in 2 minutes goes to GitHub, routine
   work in 10; a Mac silent for 2 minutes counts as away. A start GitHub accepts and never runs is sent again every
-  10 minutes until a runner is heard. Cloudflare as a third place would plug in above `startForSession`.
+  10 minutes until a runner is heard, three times at most; the silent-lane alarm has emailed the developer at 20
+  minutes, and the run stays queued for the Mac. Cloudflare as a third place would plug in above `startForSession`.
 - **The look**: Wren or Walker with no finished turn for 4 hours, day or night, gets one short turn from a digest of
   ids and titles (at most 6 a day each, never two waiting, claimed last, not retried within the hour). It ends DONE
   or CANCELLED: no retry, no block, no email to a partner.

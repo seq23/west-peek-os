@@ -3,7 +3,8 @@
  * picked, and asks no model and sends no email.
  *
  * THE CHECK: a claimable card, a blocked card nobody was told of, or a failed job run nobody was told of pulls the
- * five-minute work sweep forward, so it is worked and rung now. Once per item state (the event id is the claim);
+ * five-minute work sweep forward, so it is worked and rung now. Once per item state (the event id is the claim), never
+ * for the sweep's own failed run, and no further once the sweep has run WAKE.sweepRunsPerHour times in an hour;
  * after that the sweep's own lease and retry wait apply. Queued chief sessions are handed to GitHub by
  * services/runnerKick.ts.
  *
@@ -30,12 +31,14 @@ async function waitingItems(env: Env, now: Date): Promise<Item[]> {
   const runId = `('evt_wake_run_' || r.id)`;
   const reads = await Promise.all([
     env.WP_OS_DB.prepare(`SELECT ${cardId} AS wake_id, 'work_card' AS object_type, id AS object_id, firm_scope, created_at AS since
-        FROM work_card WHERE ${where} AND ${NOT_WOKEN(cardId)} ORDER BY created_at DESC LIMIT 20`).bind(...binds).all<Item>(),
+        FROM work_card INDEXED BY idx_wake_card_claimable
+        WHERE ${where} AND ${NOT_WOKEN(cardId)} ORDER BY created_at DESC LIMIT 20`).bind(...binds).all<Item>(),
     env.WP_OS_DB.prepare(`SELECT ${blockedId} AS wake_id, 'work_card' AS object_type, c.id AS object_id, c.firm_scope, c.blocked_at AS since
         FROM work_card c WHERE ${UNRUNG_BLOCKED_SQL} AND ${NOT_WOKEN(blockedId)} ORDER BY c.blocked_at DESC LIMIT 20`)
       .bind(dayAgo).all<Item>(),
     env.WP_OS_DB.prepare(`SELECT ${runId} AS wake_id, 'job_run' AS object_type, r.id AS object_id, r.firm_scope, r.started_at AS since
-        FROM job_run r JOIN scheduled_job j ON j.id = r.job_id WHERE ${UNRUNG_RUNS_SQL} AND ${NOT_WOKEN(runId)}
+        FROM job_run r JOIN scheduled_job j ON j.id = r.job_id
+        WHERE ${UNRUNG_RUNS_SQL} AND j.job_key <> 'employee_work_sweep' AND ${NOT_WOKEN(runId)}
         ORDER BY r.started_at DESC LIMIT 20`).bind(dayAgo).all<Item>(),
   ]);
   return reads.flatMap((read) => read.results ?? []);
@@ -54,8 +57,10 @@ async function wakeForItems(env: Env, now: Date): Promise<number> {
     if (mine) woken++;
   }
   if (woken > 0) {
-    await env.WP_OS_DB.prepare("UPDATE scheduled_job SET next_run_at = ?1 WHERE job_key = 'employee_work_sweep' AND status = 'ACTIVE' AND next_run_at > ?1")
-      .bind(ago(now, 5 * 60)).run();
+    // AT MOST sweepRunsPerHour: past it the sweep keeps its own five minutes, so a stream of stops cannot run it every minute.
+    await env.WP_OS_DB.prepare(`UPDATE scheduled_job SET next_run_at = ?1 WHERE job_key = 'employee_work_sweep' AND status = 'ACTIVE' AND next_run_at > ?1
+        AND (SELECT COUNT(*) FROM job_run r WHERE r.job_id = scheduled_job.id AND r.started_at > ?2) < ?3`)
+      .bind(ago(now, 5 * 60), ago(now, 3600), WAKE.sweepRunsPerHour).run();
   }
   return woken;
 }

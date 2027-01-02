@@ -147,11 +147,12 @@ async function startForSession(env: Env, fetchImpl: Fetch): Promise<"started" | 
 /**
  * GITHUB TOOK THE CALL AND NOTHING CAME (1 Jan 2027). The run is still queued and no GitHub runner has checked in or
  * reported since the ring: send one more start. `github_rung_at` is left as it was, so the silent-lane alarm
- * (githubDoorbell.ts) keeps its own clock. One start per ten-minute slot, claimed as an event row.
+ * (githubDoorbell.ts) keeps its own clock. One start per ten-minute slot, claimed as an event row, and at most
+ * WAKE.ringUnstartedTries of them.
  */
 async function ringAgainIfNothingStarted(env: Env, runId: string, rungAt: string, fast: boolean, now: Date, fetchImpl: Fetch): Promise<RingResult> {
   const slot = Math.floor((now.getTime() - Date.parse(rungAt)) / (WAKE.ringUnstartedSeconds * 1000));
-  if (!fast || !(slot >= 1)) return "not now";
+  if (!fast || !(slot >= 1 && slot <= WAKE.ringUnstartedTries)) return "not now";
   const heard = await env.WP_OS_DB.prepare(
     `SELECT 1 AS heard FROM subscription_seat_device WHERE device_id = 'gh-runner-jobs' AND last_seen_at > ?1
      UNION ALL SELECT 1 FROM subscription_seat_run WHERE claimed_by = 'gh-runner-jobs' AND COALESCE(progressed_at, claimed_at) > ?1 LIMIT 1`,

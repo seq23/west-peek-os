@@ -3,7 +3,9 @@
 Built: the numbers in `src/shared/work/agentWake.ts`; the minute check and the look in
 `src/worker/services/agentWake.ts`; the two-minute handoff and the repeat of a start GitHub never ran in
 `services/runnerKick.ts` and `shared/work/localJobs.ts`; the "is not being woken" chief health condition;
-migration 0400 (`agent_wake_setting`: the two switches and the check's last good pass). How it behaves:
+migration 0400 (`agent_wake_setting`: the two switches and the check's last good pass, and four read indexes).
+Bounds: three repeat starts, 30 sweep runs an hour, no wake for the sweep's own failure; 24 rows read on an idle
+tick with 5,000 closed rows per table, about 35,000 a day, $0 inside D1's included reads and writes. How it behaves:
 `docs/OPERATIONS.md`, "When an agent is woken".
 
 PROVEN: `tests/agentWake.test.ts` (local test database and a stand-in `fetch`).
