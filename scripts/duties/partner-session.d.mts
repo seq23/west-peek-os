@@ -50,7 +50,10 @@ export function chiefTools(job: { alert_turn?: boolean } | null): readonly strin
 export function carriesSecret(text: string, env?: Record<string, string | undefined>): boolean;
 export function chiefToolCall(
   workspace: (tool: string, args: unknown, signal?: AbortSignal) => Promise<any>,
-  job: { card: { id: string }; employee?: { name: string }; model?: string; private_model_only?: boolean; backup_lanes_on?: boolean },
+  job: {
+    card: { id: string }; employee?: { name: string }; model?: string; private_model_only?: boolean; backup_lanes_on?: boolean;
+    request?: string; attachments?: unknown[]; drive_files?: { title: string; text?: string | null }[]; materials_readable?: boolean;
+  },
   env: Record<string, string | undefined> | undefined,
   signal: AbortSignal,
   prepare?: (...args: any[]) => Promise<any>,
@@ -75,3 +78,15 @@ export function helperAgy(
   runIt?: (turn: { prompt: string; model: string; cwd?: string; signal?: AbortSignal }, options: { env: Record<string, string | undefined>; readOnly: (string | null)[] }) => Promise<{ code: number; out: string; err: string; toolsMissing?: string }>,
   checkout?: string | null,
 ): (turn: { prompt: string; model: string; cwd?: string; signal?: AbortSignal }) => Promise<{ code: number; out: string; err: string; toolsMissing?: string }>;
+/** The site build's privacy check on a chief's draft, over the files this turn holds. */
+export function chiefDraftPrivacy(
+  turn: {
+    job: { request?: string; attachments?: unknown[]; drive_files?: { title: string; text?: string | null }[]; materials_readable?: boolean };
+    reading: { privacy?: string | null } | null;
+    staged: { filename: string; localPath: string }[];
+    env: Record<string, string | undefined> | undefined;
+    signal: AbortSignal;
+  },
+  source: import("../lib/push-checked.mjs").Outgoing,
+  worktree: string,
+): Promise<{ ok: boolean; unknown?: boolean; reason?: string }>;

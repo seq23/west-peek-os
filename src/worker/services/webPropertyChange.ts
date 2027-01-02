@@ -1285,8 +1285,8 @@ export async function parkPhase(
             intent: row.refresh_intent,
             changes: row.refresh_intent === "CHANGES" ? (row.rebuilt_for ?? list(row.answers_json).at(-1) ?? null) : null,
             since: row.preview_emailed_at ?? null,
-            // 2 Jan 2027: where the Mac measures a CHANGES rebuild from (`rebuildHead`).
-            ...(row.refresh_intent === "CHANGES" ? { shown_head: await shownPreviewHead(env, card.id) } : {}),
+            // 2 Jan 2027: where the Mac measures a CHANGES rebuild from, and when his words arrived (`rebuildHead`).
+            ...(row.refresh_intent === "CHANGES" ? { shown_head: await shownPreviewHead(env, card.id), asked_at: row.refresh_requested_at ?? null } : {}),
             // 14 Nov 2026: the developer's rebuild while the partner holds a preview is STAGED on its own branch and
             // preview (the Mac's `stagedBranchFor`), so the link he holds never shows a half-built change.
             ...(row.refresh_intent === "CHANGES" && (await rebuildWords(env, card.id, row).then((w) => w.developer && w.partnerHoldsPreview, () => false)) ? { stage: true } : {}),

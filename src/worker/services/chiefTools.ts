@@ -38,6 +38,7 @@ import { passStuckCard } from "./workSweep";
 import { turnIsDataOnly } from "./alertMarks";
 import { scanDailyMail } from "./chiefDailyMail";
 import { saveSessionAsk } from "./partnerSession";
+import { cardReading } from "./askReading";
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { FACT_BRAINS, liveDataAdd, rememberFact } from "./chiefWrites";
 import { FIRM_ACCOUNT_REF, chiefAccountGate, chiefAccountList, chiefGoogleAccess, firmSortToken } from "./chiefAccounts";
@@ -266,6 +267,24 @@ export function chiefMayChange(chief: string, source: string): boolean {
 }
 
 /** The turn's source; a session the other chief opened with hand_to_chief (its chief.handoff event) is HANDOFF. */
+/**
+ * WHAT HE ASKED TO KEEP PRIVATE, as the chief reads the words on this turn's card. `privacy: null` is a reading that
+ * found no such ask; a null answer is no reading at all, which is never "nothing private".
+ */
+async function draftReading(env: Env, runId: string): Promise<{ privacy: string | null; carried?: true } | null> {
+  const card = await env.WP_OS_DB.prepare(
+    `SELECT c.id, c.firm_scope, c.owner_id, s.request_text, s.corrections_json, s.answers_json
+       FROM subscription_seat_run r JOIN work_card c ON c.id = r.work_card_id JOIN partner_session s ON s.work_card_id = c.id WHERE r.id = ?1`,
+  ).bind(runId).first<{ id: string; firm_scope: string; owner_id: string | null; request_text: string; corrections_json: string | null; answers_json: string | null }>()
+    .catch(() => null);
+  if (!card) return null;
+  const said = (json: string | null): string[] => {
+    try { return (JSON.parse(json ?? "[]") as unknown[]).map(String); } catch { return [String(json)]; }
+  };
+  const reading = await cardReading(env, card, [card.request_text, ...said(card.corrections_json), ...said(card.answers_json)], undefined, { typedToo: true });
+  return reading.ok ? { privacy: reading.privacy, ...(reading.carried ? { carried: true as const } : {}) } : null;
+}
+
 async function turnSource(env: Env, input: Lease) {
   const row = await env.WP_OS_DB.prepare(`SELECT s.source, EXISTS (SELECT 1 FROM event_record ev WHERE ev.event_type IN ('chief.handoff','chief.sponsor_draft')
       AND ev.object_type = 'work_card' AND ev.object_id = r.work_card_id) AS handoff
@@ -831,7 +850,9 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
         if (!spent.meta.changes) return refused("NOT_APPROVED", 403);
         return reply({ ok: true, chief: "wren", registry_ok: true });
       }
-      return reply({ ok: true, chief: chief.replace(/^aie_/, "") });
+      // A draft leaves for a public fork, so the Mac's privacy check needs what the partner asked to keep private:
+      // the chief's reading of the words on this turn's card. No reading is sent as none, and the Mac then sends nothing.
+      return reply({ ok: true, chief: chief.replace(/^aie_/, ""), ...(draft?.title !== undefined ? { reading: await draftReading(ctx.env, input.run_id) } : {}) });
     }
     if (input.tool === "daily_brief") {
       // On demand only: a partner's own email or page message asks for it. A scheduled wake or another chief's hand-off never does.

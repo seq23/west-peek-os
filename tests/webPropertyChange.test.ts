@@ -1484,7 +1484,7 @@ describe("the developer may direct any job with a work instruction, and with not
     // A round that was never shown to him moves the row's head, never what the next rebuild is measured from.
     await env.WP_OS_DB.prepare("UPDATE web_property_change SET head_sha = ?2 WHERE work_card_id = ?1").bind(id, "9999999fffffff").run();
     await tickFor(id);
-    expect((await rebuildOf(id))?.rebuild).toMatchObject({ intent: "CHANGES", shown_head: SHOWN });
+    expect((await rebuildOf(id))?.rebuild).toMatchObject({ intent: "CHANGES", shown_head: SHOWN, asked_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
   });
 
   it("an email that never left is not a preview he holds; a note kept back because his link shows it is", async () => {

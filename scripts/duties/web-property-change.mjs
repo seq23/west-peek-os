@@ -1435,14 +1435,20 @@ export function shownHeadFor(job) {
  * WHERE A REBUILD IS MEASURED FROM (2 Jan 2027, #1005 review): the head of the last preview he holds. A round stopped
  * after its commits reached GitHub counts them on its retry, and commits left for other words never pass a run that
  * did nothing. Not in this branch's history, or already on main (the branch was restarted): as GitHub has the branch.
+ * A CHANGE COUNTS ONLY WHEN IT WAS COMMITTED SINCE HIS WORDS ARRIVED (#1006 review): what a stopped round left before
+ * he added more is not work on the new words.
  */
 export async function rebuildHead(worktree, job, branches) {
   const shown = job?.rebuild?.intent === "CHANGES" ? shownHeadFor(job) : null;
   const holds = (ref) => sh("git", ["-C", worktree, "merge-base", "--is-ancestor", shown, ref]).then(() => true, () => false);
-  if (shown && (await holds("HEAD")) && !(await holds("refs/remotes/origin/main"))) {
-    return (await sh("git", ["-C", worktree, "rev-parse", `${shown}^{commit}`])).stdout.trim();
-  }
-  return publishedHeadOf(worktree, branches);
+  const from = shown && (await holds("HEAD")) && !(await holds("refs/remotes/origin/main"))
+    ? (await sh("git", ["-C", worktree, "rev-parse", `${shown}^{commit}`])).stdout.trim()
+    : await publishedHeadOf(worktree, branches);
+  const asked = Math.floor(Date.parse(job?.rebuild?.asked_at ?? "") / 1000);
+  if (job?.rebuild?.intent !== "CHANGES" || !from || !Number.isFinite(asked)) return from;
+  const since = (await sh("git", ["-C", worktree, "log", "--first-parent", "--format=%H %ct", `${from}..HEAD`])).stdout;
+  const before = since.split("\n").map((line) => line.split(" ")).find(([sha, at]) => sha && Number(at) < asked);
+  return before ? before[0] : from;
 }
 
 /** Fetch one attached file from the Worker with the Mac's own Access token. Returns the byte count. */

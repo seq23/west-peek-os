@@ -10,7 +10,7 @@
  */
 
 import { execFile, spawn } from "node:child_process";
-import { closeSync, constants, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import path from "node:path";
@@ -32,7 +32,7 @@ import { createChiefWorker, SHORT_WAIT_MS } from "../chiefs/worker.mjs";
 import { createChiefLand } from "../chiefs/land.mjs";
 import { drainBriefings, settleBriefings } from "../chiefs/briefing.mjs";
 import { readBriefingContext } from "../chiefs/briefing-context.mjs";
-import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
+import { claudeSpentUsage, codexSpentUsage, privateProofFor } from "./web-property-change.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const PROMPT_FILE = path.join(REPO_ROOT, "scripts", "duties", "partner-session-prompt.md");
@@ -411,6 +411,39 @@ export function helperAgy(env, runIt = runAgyWorker, checkout = helperCheckout({
 }
 
 /** The broker's one door: GitHub drafts run here on the Mac after the Worker says the lease and turn allow a change. */
+/**
+ * THE BUILD'S PRIVACY CHECK, ON A CHIEF'S DRAFT (2 Jan 2027). The fork a draft goes to is public. This is
+ * `privateProofFor`, the one a site build runs, over the files this turn holds: the emailed ones as staged, and each
+ * Drive file's words under its title. `reading` is the chief's reading of the partner's words (the Worker answers it);
+ * none is unknown. A file this turn does not hold could be the private one, so that is unknown too.
+ */
+export async function chiefDraftPrivacy({ job, reading, staged, env, signal }, source, worktree) {
+  const asked = typeof reading?.privacy === "string" && reading.privacy.trim() !== "";
+  if (asked && (job.materials_readable === false || staged.length < (job.attachments ?? []).length || (job.drive_files ?? []).some((file) => !file.text))) {
+    return { ok: false, unknown: true, reason: "the partner asked for material to stay private and this turn does not hold all of its files, so nothing proves the draft left it out" };
+  }
+  const dir = mkdtempSync(path.join(tmpdir(), "wpos-chief-proof-"));
+  try {
+    const drive = path.join(dir, "drive");
+    const emailed = path.join(dir, "attachments");
+    mkdirSync(drive);
+    mkdirSync(emailed);
+    const safe = (name) => String(name ?? "").replace(/[\\/]/g, "_");
+    for (const file of staged) copyFileSync(file.localPath, path.join(emailed, safe(file.filename)));
+    const files = (job.drive_files ?? []).map((file, i, all) => {
+      const title = safe(file.title).slice(0, 120);
+      const twin = all.slice(0, i).some((other) => safe(other.title).slice(0, 120) === title);
+      const name = `${title}${twin ? ` ${i + 1}` : ""}.txt`;
+      writeFileSync(path.join(drive, name), String(file.text ?? ""));
+      return { path: name };
+    });
+    writeFileSync(path.join(drive, "DRIVE_MANIFEST.json"), JSON.stringify({ files }));
+    return await privateProofFor({ reading: reading ?? undefined, request: job.request, attachments: staged }, drive, worktree, { env, signal }, dir, () => {}, source);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft, approve = approveManagedWork, seat = { lane: "", saved: 0 }, browserDeps = undefined, workerDeps = {}) {
   let browser = null;
   let worker = null;
@@ -523,14 +556,20 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     const unlock = args?.limits_approval ? await workspace("github", { title: String(args.title ?? ""), patch: String(args.patch ?? ""),
       limits_approval: String(args.limits_approval) }, signal) : null;
     if (args?.limits_approval && !unlock?.registry_ok) return unlock?.ok === false ? unlock : { ok: false, code: "NOT_APPROVED" };
+    let reading = null;
     const config = { project: GITHUB_PROJECT, fork: env?.WP_OS_CHIEF_GITHUB_FORK, forkToken: env?.WP_OS_CHIEF_GITHUB_FORK_TOKEN,
       pullsToken: env?.WP_OS_CHIEF_GITHUB_PULLS_TOKEN, registryOk: unlock?.registry_ok === true };
     return prepare({ chief: allowed.chief, id: job.card.id }, args, config, {
       currentLease: async () => (await workspace("github", {}, signal))?.ok === true,
       reviewedBase: async (project) => project === GITHUB_PROJECT,
       // No secret from the Mac's environment, and no committed LP's name (the Worker reads the LP list; fails closed).
-      publicContent: async (title, patch) => !carriesSecret(`${title}\n${patch}`, env) &&
-        (await workspace("github", { title: String(title ?? ""), patch: String(patch ?? "") }, signal))?.ok === true,
+      publicContent: async (title, patch) => {
+        if (carriesSecret(`${title}\n${patch}`, env)) return false;
+        const said = await workspace("github", { title: String(title ?? ""), patch: String(patch ?? "") }, signal);
+        reading = said?.reading ?? null;
+        return said?.ok === true;
+      },
+      privacyCheck: (source, worktree) => chiefDraftPrivacy({ job, reading, staged: workerDeps.attachments?.() ?? [], env, signal }, source, worktree),
     });
   };
   call.drain = (log) => drainBriefings(briefings.splice(0), briefingDeps, log);

@@ -54,6 +54,16 @@ describe("the reading of a partner's email rides on its card", () => {
     expect(r).toEqual({ ok: true, privacy: null, live: "preview_only" });
   });
 
+  it("words typed on the board since his email are read too when the caller asks", async () => {
+    await deliver("Typed since the email", `Hi Porter. ${VOTE_ASK}`);
+    const read: SeatRead = async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: firstRead({ asks: ["Please add the voting page for the booth preview"], privacy: null, live: "preview_only" }) });
+    await sendUnderstoodReplies(env, new Date(), read);
+    const card = await cardOf("Typed since the email");
+    expect(await cardReading(env, card, [VOTE_ASK, PLAN_ASK], noModel)).toMatchObject({ ok: true, privacy: null });
+    const chief: SeatRead = async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: JSON.stringify({ privacy: PLAN_ASK, live: "unstated" }) });
+    expect(await cardReading(env, card, [VOTE_ASK, PLAN_ASK], chief, { typedToo: true })).toMatchObject({ ok: true, privacy: PLAN_ASK });
+  });
+
   it("the 13 Nov sentence still reads as privacy, quoted, and becomes the standing constraint", async () => {
     await deliver("Site build with plan", `Hi Porter. Please build the site from the folder. ${PLAN_ASK}`);
     const read: SeatRead = async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: firstRead({ asks: ["Please build the site from the folder."], privacy: PLAN_ASK, live: "unstated" }) });

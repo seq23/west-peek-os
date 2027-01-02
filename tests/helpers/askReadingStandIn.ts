@@ -30,5 +30,5 @@ export const standInRead: SeatRead = async (_env, input) => {
 
 /** Wraps `cardReading` so a caller that names no reader gets the stand-in; a test that passes its own reader keeps it. */
 export function withAskReading(actual: AskReadingModule): AskReadingModule {
-  return { ...actual, cardReading: ((env, card, texts, read) => actual.cardReading(env, card, texts, read ?? standInRead)) as AskReadingModule["cardReading"] };
+  return { ...actual, cardReading: ((env, card, texts, read, options) => actual.cardReading(env, card, texts, read ?? standInRead, options)) as AskReadingModule["cardReading"] };
 }

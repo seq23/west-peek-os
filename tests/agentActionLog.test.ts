@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { PARTNERS } from "../src/shared/registry/partners";
@@ -303,4 +304,26 @@ it("the Mac runs a browser or worker tool only after the Worker's check passes; 
     expect(await make(async (name) => { noId.push(name); return { ok: true }; })(tool, {})).toEqual({ ok: false, code: "ACTION_LOG_UNAVAILABLE" });
     expect(noId).toEqual(["local_action"]);
   }
+});
+
+// A draft goes to a public fork, so the Mac's privacy check is handed the chief's reading of the words on the card.
+it("a draft's reply carries the chief's reading of the card's words, those typed since the email included", async () => {
+  const runId = await session("aie_wren", owner.email);
+  const { card } = (await db.db.prepare("SELECT work_card_id AS card FROM subscription_seat_run WHERE id = ?1").bind(runId).first<{ card: string }>())!;
+  const words = await db.db.prepare("SELECT request_text, corrections_json, answers_json FROM partner_session WHERE work_card_id = ?1").bind(card)
+    .first<{ request_text: string; corrections_json: string | null; answers_json: string | null }>();
+  const said = [words!.request_text, ...JSON.parse(words!.corrections_json ?? "[]"), ...JSON.parse(words!.answers_json ?? "[]")].map((t) => String(t).trim()).filter(Boolean).join("\n\n");
+  const hash = createHash("sha256").update(said).digest("hex").slice(0, 24);
+  const kept = "Keep the orchard ledger to us two.";
+  // His email asked for nothing private; what he typed after it did.
+  await db.db.batch([
+    db.db.prepare("INSERT INTO inbound_message (id, message_id, r2_key, from_address, received_at) VALUES ('im_aal_read', '<aal-read@example.test>', 'fixture', ?1, ?2)").bind(owner.email, new Date().toISOString()),
+    db.db.prepare("INSERT INTO partner_understood (inbound_message_id, work_card_id, partner_email, state, brief_json) VALUES ('im_aal_read', ?1, ?2, 'SENT', ?3)")
+      .bind(card, owner.email, JSON.stringify({ reading: { privacy: null, live: "unstated" } })),
+    db.db.prepare("INSERT INTO ask_reading (work_card_id, text_hash, privacy, live, reader) VALUES (?1, ?2, ?3, 'unstated', 'CLAUDE')").bind(card, hash, kept),
+  ]);
+  const reply = await (await tool(runId, "github", { title: "Calendar fix", patch: "a patch" })).json();
+  expect(reply).toMatchObject({ ok: true, chief: "wren", reading: { privacy: kept } });
+  // Asking who may draft is not a draft: nothing is read for it.
+  expect(await (await tool(runId, "github", {})).json()).not.toHaveProperty("reading");
 });
