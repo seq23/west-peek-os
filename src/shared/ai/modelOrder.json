@@ -14,7 +14,7 @@
     "claude_api": { "credential": "claude-api-wp", "floor": "any", "company": "anthropic", "where": "both", "hook": "boss_os_cap_ledger" }
   },
   "kinds": {
-    "$comment": "1 HIGH_STAKES: money, customers, partners and outsiders, anything hard to undo (Wynn's TLC drafts, Wesley's LP updates, Pierce/Poppy memos); a result from another company's lane is checked by Claude before it goes out (second_opinion). 2 HARD_INTERNAL: code builds and fixes, plans, reviews (Porter's site builds); West Peek's Claude plan seat leads, and Codex is never the default (owner, 17 Dec 2026: \"i dont want codex to be the hard rule default. i will delegate to codex at my leisure\"); Codex and agy run only while her backup switch is on. 3 READING: first reads, sorting, briefs, research. 4 BULK_WRITING: public writing in bulk (Parker, Walker, Rooms/TLC content). LP: real LP data only (lpFence); its free lanes see masked text only, and are skipped when masking fails or the committed-LP list cannot be read.",
+    "$comment": "1 HIGH_STAKES: money, customers, partners and outsiders, anything hard to undo (Wynn's TLC drafts, Wesley's LP updates, Pierce/Poppy memos); a result from another company's lane is checked by Claude before it goes out (second_opinion). 2 HARD_INTERNAL: code builds and fixes, plans, reviews (Porter's site builds); West Peek's Claude plan seat leads, then Codex, then agy, and West Peek's Claude API is LAST (owner, 1 Jan 2027: \"repo work can be done on codex antigravity\"), and Codex is never the default (owner, 17 Dec 2026: \"i dont want codex to be the hard rule default. i will delegate to codex at my leisure\"); Codex and agy run only while her backup switch is on. 3 READING: first reads, sorting, briefs, research. 4 BULK_WRITING: public writing in bulk (Parker, Walker, Rooms/TLC content). LP: real LP data only (lpFence); its free lanes see masked text only, and are skipped when masking fails or the committed-LP list cannot be read.",
     "HIGH_STAKES": { "kind": 1, "second_opinion": true, "lanes": [
       { "lane": "claude_seat", "model": "sonnet" },
       { "lane": "claude_api", "model": "opus" },
@@ -22,12 +22,12 @@
       { "lane": "agy_gemini", "model": "gemini-4-neon-xhigh" },
       { "lane": "codex_seat" }
     ] },
-    "HARD_INTERNAL": { "kind": 2, "lanes": [
+    "HARD_INTERNAL": { "kind": 2, "backups_after": ["claude_seat"], "lanes": [
       { "lane": "claude_seat", "model": "sonnet" },
-      { "lane": "claude_api", "model": "sonnet" },
       { "lane": "codex_seat" },
       { "lane": "agy_claude", "model": "claude-sonnet-5-5-high" },
-      { "lane": "agy_gemini", "model": "gemini-4-neon-high" }
+      { "lane": "agy_gemini", "model": "gemini-4-neon-high" },
+      { "lane": "claude_api", "model": "sonnet" }
     ] },
     "READING": { "kind": 3, "lanes": [
       { "lane": "gemini_free" },
@@ -63,11 +63,18 @@
     ] }
   },
   "backup": {
-    "$comment": "HER OWN ACCOUNTS (codex_seat, agy_claude, agy_gemini). Her switch on the AI controls page (10 Dec 2026) is kept. Her ruling of 18 Dec 2026 (\"i dont care if westpeek OS uses my antigravity and codex if its claude is out\") makes the default ON until she flips the switch herself: a switch never flipped (backup_lanes_changed_at empty) reads as on, a switch she turned off stays off, and a failed read is off. They sit right after West Peek's own Claude (seat, then its API key while it has credit), Codex first, then agy. Read by seatOrder.ts#lanesFor and model-roles.mjs#lanesWithBackup.",
+    "$comment": "HER OWN ACCOUNTS (codex_seat, agy_claude, agy_gemini). Her switch on the AI controls page (10 Dec 2026) is kept. Her ruling of 18 Dec 2026 (\"i dont care if westpeek OS uses my antigravity and codex if its claude is out\") makes the default ON until she flips the switch herself: a switch never flipped (backup_lanes_changed_at empty) reads as on, a switch she turned off stays off, and a failed read is off. They sit right after West Peek's own Claude as each kind writes it, Codex first, then agy: after the seat and the API where a kind lists the API before them, after the seat and AHEAD of the API where a kind says `backups_after` names the seat alone (HARD_INTERNAL, 1 Jan 2027). With the switch off, repo work has the seat and then the API only. Read by seatOrder.ts#lanesFor and model-roles.mjs#lanesWithBackup.",
     "lanes": ["codex_seat", "agy_claude", "agy_gemini"],
     "seats": ["codex"],
     "after": ["claude_seat", "claude_api"],
     "default": "on_until_flipped"
+  },
+  "no_paid_api": {
+    "$comment": "THE LEARNING CLUB NEVER SPENDS WEST PEEK'S CLAUDE API CREDIT (owner, 1 Jan 2027: \"TLC work isnt important os yes it can wait api id prefer for important things like emails from scooter or me\"). A call is TLC work when its own purpose starts with one of `purposes`, or Wynn makes it (`employees`), or, for a Mac job, its card kind starts with one of `card_kinds`. That work keeps its other lanes (seat, her backups, free lanes where its kind has them); with none free it waits for the seat and resumes by itself. Reading or answering an email from a partner is not TLC work for this rule, whatever it is about. The credit is kept for partner mail, its first read, LP and money work. Read by seatOrder.ts#paidApiBarred and model-roles.mjs#chiefSeats; nothing else holds this list.",
+    "lanes": ["claude_api"],
+    "purposes": ["The Learning Club"],
+    "employees": ["aie_wynn"],
+    "card_kinds": ["TLC_"]
   },
   "default_kind": "HIGH_STAKES",
   "chief_session": {

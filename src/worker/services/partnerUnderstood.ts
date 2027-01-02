@@ -121,7 +121,7 @@ async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sens
       inputs: [input.prompt],
       ...(input.output ? { output: input.output } : {}),
       sensitivity: ask.sensitivity as never,
-      budgetContext: { judgement: true, neverPaid: true, expectedOutputTokens: input.expectedOutputTokens ?? 700, ...ask.budgetContext, ...(input.confidential === true ? { confidential: true } : {}) },
+      budgetContext: { judgement: true, neverPaid: true, expectedOutputTokens: input.expectedOutputTokens ?? 700, ...(partnerByEmail(addressOf(input.from ?? "")) ? { partnerMail: true } : {}), ...ask.budgetContext, ...(input.confidential === true ? { confidential: true } : {}) },
       routing: { category: "OPERATIONS" },
     });
     // The lane that answered, read back from the run row (a chain that moved on rewrote it there).
