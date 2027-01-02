@@ -230,9 +230,7 @@ it("sends no approved reply to a person who asked to stop after it was drafted",
 it("holds a reply no model could read, or one the check failed, whatever the switch says", async () => {
   await approveOneOfKind();
   read.verdict = null;
-  expect(await chiefReply(env, wren, "unread", reply)).toMatchObject({ sent: false, why: [expect.stringContaining("could not read it, so Sequoia says yes")] });
-  // It sits in her mailbox, so a check that did not answer never shows it to Scooter.
-  expect(notices.map((n) => n.to)).not.toContainEqual([scooter.email]);
+  expect(await chiefReply(env, wren, "unread", reply)).toMatchObject({ sent: false, why: [expect.stringContaining("could not read")] });
   read.verdict = { ...CLEAN, legal_ok: false, why: "it promises a return" };
   expect(await chiefReply(env, wren, "failed", reply)).toMatchObject({ sent: false, why: [expect.stringContaining("promises a return")] });
   expect(sends).toHaveLength(0);

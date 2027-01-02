@@ -162,12 +162,12 @@ const KIND_WORDS: Record<GateKind, string> = { sponsor_follow_up: "sponsor follo
   information_answer: "answer to a question", introduction: "introduction", event_logistics: "event logistics reply", thank_you: "thank-you", other: "reply of its own kind" };
 
 /** Why this reply needs a tap, or none. Pure: the caller supplies what it read. */
-export function whyTap(input: { autoSend: boolean; watch?: boolean; aboutLpOrBrokerage: boolean; lpNamed: boolean; lpListReadable: boolean; words: string; gate: Pick<OutboundGate, "read" | "passed" | "kind" | "both" | "lpOrBrokerage" | "why">; kindApproved: boolean; hersAlone?: boolean }) {
+export function whyTap(input: { autoSend: boolean; watch?: boolean; aboutLpOrBrokerage: boolean; lpNamed: boolean; lpListReadable: boolean; words: string; gate: Pick<OutboundGate, "read" | "passed" | "kind" | "both" | "lpOrBrokerage" | "why">; kindApproved: boolean }) {
   const why: string[] = [];
   const lpOrBrokerage = input.aboutLpOrBrokerage || input.lpNamed || !input.lpListReadable || input.gate.lpOrBrokerage || (LP_OR_BROKERAGE.test(input.words) || /@spry\.vc\b/i.test(input.words));
   if (lpOrBrokerage) why.push("it is about an LP or a brokerage, so it waits for Sequoia's yes");
   const { gate } = input;
-  if (!gate.read) why.push(`the outgoing check could not read it, so ${input.hersAlone ? "Sequoia says" : "both partners say"} yes`);
+  if (!gate.read) why.push("the outgoing check could not read it, so both partners say yes");
   else {
     if (!gate.passed) why.push(`the outgoing check held it: ${gate.why}`);
     if (gate.both) why.push("it is about money, a lock-in or the fund deck, so both partners say yes");
@@ -209,12 +209,10 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
   // Sequoia's own mailbox is never shown to him: a reply from it is written under her name or an assistant's.
   const asScooter = await needsScooter(env, { from: own, to, cc, text: args.body });
   if (asScooter && own === OWNER.email.toLowerCase()) return { ok: false, code: SCOOTER_HOLD, why: "It is signed as Scooter and would leave from Sequoia's mailbox. Sign it as Sequoia, or as yourself." } as const;
-  // A check that did not answer is no reason to show him her mailbox: her own yes settles that reply.
-  const hersAlone = !read.read && own === OWNER.email.toLowerCase();
-  const tap = whyTap({ autoSend, watch: opts.watch === true, aboutLpOrBrokerage: args.about_lp_or_brokerage, lpNamed, lpListReadable: lps.readable, words, gate: read, kindApproved: await kindApproved(env, chief, read.kind), hersAlone });
+  const tap = whyTap({ autoSend, watch: opts.watch === true, aboutLpOrBrokerage: args.about_lp_or_brokerage, lpNamed, lpListReadable: lps.readable, words, gate: read, kindApproved: await kindApproved(env, chief, read.kind) });
   if (asScooter) tap.why.push("it goes out as Scooter, so he says yes to it");
   // An LP or brokerage reply from his mailbox keeps her yes and needs his: two yeses, as for money.
-  const gate = { ...read, both: (read.both && !hersAlone) || (asScooter && tap.lpOrBrokerage) };
+  const gate = { ...read, both: read.both || (asScooter && tap.lpOrBrokerage) };
 
   let id = `crp_${crypto.randomUUID()}`;
   const forWhom = PARTNERS.find((p) => p.email.toLowerCase() === own)?.firstName ?? OWNER.firstName;
