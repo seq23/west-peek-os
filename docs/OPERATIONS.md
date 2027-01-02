@@ -496,7 +496,7 @@ permission for all these typs of things".
 Scooter leads info@. At 8 am Central on a working day he gets one email from Wren if somebody outside is waiting there, and
 none if nobody is. Each numbered item is a finished reply; he answers in his own words and only what he says yes to is sent.
 
-- **The TEST comes first.** `POST /api/inbox-roundup/test {"from":["<her side address>"]}` (Sequoia only) sends her the same email, subject "TEST:", about mail
+- **The TEST comes first.** `POST /api/inbox-roundup/test {"from":["<her side address>"]}` (Sequoia only) sends her the same email, subject "ACTION REQUIRED: TEST:", about mail
   from those addresses whose subject starts TEST. Nothing goes to Scooter until one TEST has gone all the way to a sent reply, and his never includes those addresses.
 - **Gathered live from Gmail** (`waitingOnInfo`), never from stored rows, so a reply somebody sent by hand counts. 7 am:
   gather, then one tool-less model read for each person. 8 am: the email. Two people in one thread are two entries. Not ready by 11: the day is FAILED,

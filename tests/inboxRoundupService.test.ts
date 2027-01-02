@@ -582,7 +582,7 @@ describe("the TEST to Sequoia", () => {
     for (const m of ["10:00", "10:01", "10:02", "10:03", "10:12"]) await tick(MON, m);
     const r = roundups();
     expect(r.map((m) => m.to)).toEqual([[owner.email]]);
-    expect(r[0]!.subject).toMatch(/^TEST: /);
+    expect(r[0]!.subject).toBe("ACTION REQUIRED: TEST: 1 reply ready for info@");
     expect(r[0]!.text).not.toContain("Person 1");
     expect(out).toEqual([]);
     model.his = his([[1, "approve"]], { answer: "yes" });

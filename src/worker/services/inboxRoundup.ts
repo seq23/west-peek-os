@@ -288,7 +288,7 @@ async function send(env: Env, row: Day, now: Date, fetchImpl: typeof fetch): Pro
   const noted = async (notes: readonly string[]) => await db.prepare("SELECT COUNT(*) AS n FROM inbox_offer WHERE state = 'NOT_AN_OFFER' AND central_day = ?1 AND note IN (SELECT value FROM json_each(?2))").bind(day, JSON.stringify(notes)).first<number>("n") ?? 0;
   const shown = picked.map((o, i) => shownOf({ ...o, n: i + 1 }, (JSON.parse(o.message_ids) as string[]).some((id) => before.has(id))));
   const mail = roundupEmail({ shown, more, leftAlone: await noted(NO_ANSWER_KINDS), forwarded: await noted(["only_forwarded"]), from: infoMailbox(env)!, name: partnerByEmail(row.send_to)?.firstName });
-  if (row.send_to) mail.subject = `TEST: ${mail.subject}`;
+  if (row.send_to) mail.subject = mail.subject.replace("ACTION REQUIRED:", "ACTION REQUIRED: TEST:");
   const card = `wc_inbox_roundup_${day}`;
   await db.batch([
     // The letters hang on this card. It is a record, already done, so no agent is ever sent to work it.
