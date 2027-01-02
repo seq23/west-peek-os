@@ -12,7 +12,7 @@ import { runInjectionCanary, CANARY_SENDER, CANARY_TARGET } from "../src/worker/
 import { setBothReader } from "../src/worker/services/bothPartners";
 import { handleRequest } from "../src/worker/index";
 import { contentHashes } from "../src/worker/services/learningClub";
-import { sendHandsOffReplies } from "../src/worker/services/tlcBrandReply";
+import { decideBrandReplyInApp, sendHandsOffReplies } from "../src/worker/services/tlcBrandReply";
 import { AUTONOMOUS_SEND_LINE } from "../src/shared/tlc/handsOff";
 import { aiMemberLine, hasAiLine } from "../src/shared/email/aiLine";
 import { TLC_BRAND_SALES_JOB } from "../src/shared/policy/outsideEmail";
@@ -97,9 +97,9 @@ beforeEach(() => {
       sends.push({ to: /^To: (.*)$/m.exec(raw)?.[1] ?? "", raw });
       return Response.json({ id: `gm_${sends.length}`, threadId: "thread" });
     }
-    const read = mailbox(u);
+    const read = u.includes("/messages/message1") ? undefined : mailbox(u);
     if (read) return read;
-    if (u.includes("/messages/")) return Response.json({ threadId: "thread", payload: { headers: [
+    if (u.includes("/messages/")) return Response.json({ threadId: "chief_thread", payload: { headers: [
       { name: "From", value: "contact@outside.example" }, { name: "Subject", value: "Will Thursday work?" }, { name: "Message-ID", value: "<previous@outside.example>" },
     ] } });
     throw new Error(`unexpected fetch ${u}`);
@@ -120,8 +120,8 @@ async function card(requestId: string, by: string): Promise<string> {
   const id = `apc_gate_${++n}`;
   await env.WP_OS_DB.prepare(
     `INSERT INTO approval_card (id, action_key, object_type, object_id, title, requested_by_type, requested_by_id, required_approver_roles_json, state, decided_at, decided_by)
-     VALUES (?1, 'effect.email.send', 'external_effect_request', ?2, 't', 'AI', 'aie_wren', '["MANAGING_PARTNER"]', 'approved', '2026-12-15T15:00:00.000Z', ?3)`,
-  ).bind(id, requestId, by).run();
+     VALUES (?1, 'effect.email.send', 'external_effect_request', ?2, 't', 'AI', 'aie_wren', '["MANAGING_PARTNER"]', 'approved', ?4, ?3)`,
+  ).bind(id, requestId, by, new Date().toISOString()).run();
   return id;
 }
 
@@ -219,42 +219,45 @@ describe("the send doors", () => {
   });
 
   it("brand mail on its own, signed as Scooter, is held", async () => {
-    await draft("signed", "Hi Pat,\n\nThe room is 60 founders.\n\nBest,\nScooter");
+    await draft("asthem", "Hi Pat,\n\nThe room is 60 founders.\n\nBest,\nScooter");
     await handsOff();
     expect(sends).toHaveLength(0);
-    expect(await heldFor("signed")).toContain(SCOOTER_HOLD);
+    expect(await heldFor("asthem")).toContain(SCOOTER_HOLD);
   });
 
   /** An approved request on the executor, brand or not. */
-  async function approvedEffect(text: string, by: string, brand: boolean, typist?: string): Promise<string> {
+  async function approvedEffect(text: string, by: string, typist?: string): Promise<string> {
     const id = `eer_gate_${++n}`;
     const to = `pat${n}@sponsor.example`;
     const payload = JSON.stringify({ subject: "The room in March", text });
     await env.WP_OS_DB.prepare(
       "INSERT INTO external_effect_request (id, effect_type, destination, payload_json, requested_by_type, requested_by_id, outside_job) VALUES (?1, 'email.send', ?2, ?3, ?5, ?6, ?4)",
-    ).bind(id, to, payload, brand ? TLC_BRAND_SALES_JOB : null, typist ? "HUMAN" : "AI", typist ?? "aie_wren").run();
+    ).bind(id, to, payload, null, typist ? "HUMAN" : "AI", typist ?? "aie_wren").run();
     const receipt = await card(id, by);
-    return executeExternalEffect(env, human, id, receipt).then(() => "sent", (e: Error) => e.message);
+    const door = { ...env, __wpApprovedSend: { approvalId: "apv_gate", recipient: to } } as Env;
+    return executeExternalEffect(door, human, id, receipt).then(() => "sent", (e: Error) => e.message);
   }
 
   it("an approved sponsor email with no AI line still goes: a partner said yes to it", async () => {
-    expect(await approvedEffect("Hi Pat,\n\nHere is the one-page summary.\n\nSequoia", SEQUOIA.firmUserId, true)).toBe("sent");
+    await draft("yes", "Hi Pat,\n\nHere is the one-page summary.\n\nSequoia");
+    const out = await decideBrandReplyInApp(env, "tbr_yes", SEQUOIA.firmUserId, { decision: "approve" }, { now: AT } as never);
+    expect(out, JSON.stringify(out) + (await heldFor("yes"))).toMatchObject({ ok: true });
     expect(sends).toHaveLength(1);
     expect(sends[0]!.raw).not.toContain(AUTONOMOUS_SEND_LINE);
   });
 
   it("the firm's own mail signed as Scooter waits for Scooter, not for her", async () => {
-    expect(await approvedEffect("Hi Pat.\n\nBest,\nScooter", SEQUOIA.firmUserId, false)).toContain(SCOOTER_HOLD);
+    expect(await approvedEffect("Hi Pat.\n\nBest,\nScooter", SEQUOIA.firmUserId)).toContain(SCOOTER_HOLD);
     expect(sends).toHaveLength(0);
-    expect(await approvedEffect("Hi Pat.\n\nBest,\nScooter", SCOOTER.firmUserId, false)).toBe("sent");
+    expect(await approvedEffect("Hi Pat.\n\nBest,\nScooter", SCOOTER.firmUserId)).toBe("sent");
     expect(sends).toHaveLength(1);
   });
 
   it("mail she typed needs no line, and is still held when it is signed as Scooter", async () => {
-    expect(await approvedEffect("Hi Pat.\n\nSequoia", SEQUOIA.firmUserId, false, SEQUOIA.firmUserId)).toBe("sent");
-    expect(await approvedEffect("Hi Pat.\n\nBest,\nScooter", SEQUOIA.firmUserId, false, SEQUOIA.firmUserId)).toContain(SCOOTER_HOLD);
+    expect(await approvedEffect("Hi Pat.\n\nSequoia", SEQUOIA.firmUserId, SEQUOIA.firmUserId)).toBe("sent");
+    expect(await approvedEffect("Hi Pat.\n\nBest,\nScooter", SEQUOIA.firmUserId, SEQUOIA.firmUserId)).toContain(SCOOTER_HOLD);
     expect(sends).toHaveLength(1);
-    expect(await approvedEffect("Hi Pat.\n\nBest,\nScooter", SCOOTER.firmUserId, false, SCOOTER.firmUserId)).toBe("sent");
+    expect(await approvedEffect("Hi Pat.\n\nBest,\nScooter", SCOOTER.firmUserId, SCOOTER.firmUserId)).toBe("sent");
     expect(sends).toHaveLength(2);
   });
 
