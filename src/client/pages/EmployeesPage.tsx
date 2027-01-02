@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, useApi, type MeResponse } from "../lib/api";
 import { PREVIEW_PARTNER } from "@shared/registry/partners";
+import { firmDepartmentOf } from "@shared/registry/departments";
+import { DepartmentAnswer, SeatAnswer } from "../components/WhoAnswers";
 import { personaFor } from "@shared/registry/aiEmployeePersonas";
 import { chiefSessionFor } from "@shared/work/chiefOfStaff";
 import type { PartnerSessionReport } from "@shared/work/localJobs";
@@ -331,9 +333,10 @@ function EmployeeDetailPanel({ id, me, onChanged }: { id: string; me: MeResponse
         {d.employee.name} — {d.employee.role} <span className={statusBadge(d.employee.status)}>{d.employee.status}</span>
       </h3>
       <p className="muted small">
-        {d.profile?.department ?? "unassigned department"} · prompt {d.employee.prompt_version}
+        {firmDepartmentOf(id)?.name ?? "unassigned department"} · prompt {d.employee.prompt_version}
         {d.profile?.manager_employee_id ? ` · reports to ${d.profile.manager_employee_id}` : ""}
       </p>
+      <SeatAnswer id={id} />
 
       {isMp && chiefSessionFor(id)?.principal.firmUserId === me.id && (
         <>
@@ -610,7 +613,7 @@ function RoomsPanel({ me }: { me: MeResponse }) {
 
   return (
     <section data-testid="rooms-panel">
-      <h3>Department rooms</h3>
+      <h3>Team rooms</h3>
       <p className="muted small">{rooms.data?.rule}</p>
       <ul className="card-list" data-testid="room-list">
         {(rooms.data?.rooms ?? []).map((r) => (
@@ -959,6 +962,7 @@ export function EmployeesPage({ me }: { me: MeResponse }) {
           {members.filter((m) => m.status === "ACTIVE").length} of {members.length} working
         </span>
       </div>
+      <DepartmentAnswer name={team} />
       <div className="module-grid" data-testid="lounge-grid">
         {members.map((e) => (
           <section
