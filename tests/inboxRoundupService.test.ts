@@ -295,6 +295,36 @@ describe("his answer", () => {
     expect(mail.at(-1)!.text).toContain("It waits for Sequoia");
   });
 
+  it("no thanks to one about money says no thanks, and once Sequoia agrees he is told that is what went", async () => {
+    waiting(person(1)); model.offers["p1@acme.test"] = offer(1, { money_or_lock_in: true });
+    await morning(MON);
+    model.his = his([[1, "change", "no thanks"]]);
+    await answers("no thanks", MON, "09:40");
+    expect(mail.at(-1)!.text).toContain("You said no thanks. It waits for Sequoia");
+    await t.db.prepare("UPDATE chief_correspondence SET state = 'SENT'").run();
+    await tick(MON, "10:30"); await tick(MON, "10:31");
+    expect(mail.at(-1)!.to).toEqual([scooter.email]);
+    expect(mail.at(-1)!.text).toContain("Sequoia agreed, and I told Person 1, Acme no thanks.");
+  });
+
+  it("Sequoia's link runs out: both are told once, nothing went, and his next yes asks again", async () => {
+    waiting(person(1)); model.offers["p1@acme.test"] = offer(1, { money_or_lock_in: true });
+    await morning(MON);
+    model.his = his([[1, "approve"]], { answer: "yes" });
+    await answers("yes", MON, "09:40");
+    const asks = () => mail.filter((m) => m.subject.includes("WILL SEND EXTERNAL EMAIL")).length;
+    expect(asks()).toBe(1);
+    await t.db.prepare("UPDATE chief_action_approval SET expires_at = '2027-01-01T00:00:00.000Z' WHERE status = 'PENDING'").run();
+    for (const m of ["10:30", "10:31", "11:30", "11:31"]) await tick(MON, m);
+    const his1 = mail.filter((m) => m.to[0] === scooter.email && m.text.includes("did not answer in three days, so nothing went to Person 1"));
+    expect(his1).toHaveLength(1);
+    expect(mail.filter((m) => m.to[0] === owner.email && m.subject.includes("your yes ran out"))).toHaveLength(1);
+    expect(out).toEqual([]);
+    await answers("yes", MON, "13:00");
+    expect(asks()).toBe(2);
+    expect(out).toEqual([]);
+  });
+
   it("both partners answer at once: one letter, and the second is told it is settled", async () => {
     waiting(person(1)); await morning(MON);
     model.his = his([[1, "approve"]], { answer: "yes" });
@@ -596,6 +626,52 @@ describe("nothing is lost and nothing is said twice", () => {
 describe("the TEST to Sequoia", () => {
   const ask = async (who: typeof scooter, from: unknown) => handleTestRoundup({ env, identity: { id: who.firmUserId, roles: ["MANAGING_PARTNER"] }, request: new Request("https://x.test", { method: "POST", body: JSON.stringify({ from }) }) } as never);
   beforeEach(async () => { await t.db.prepare("DELETE FROM inbox_roundup").run(); });
+
+  /** One TEST from her side address, shown to her at ten. */
+  const shownTest = async (more: Partial<Record<string, unknown>> = {}) => {
+    waiting(person(1), person(2, { from: "Me <p2@side.test>", subject: "TEST hello" }));
+    model.offers["p2@side.test"] = offer(2, more);
+    expect((await ask(owner, ["p2@side.test"])).status).toBe(200);
+    await t.db.prepare("UPDATE inbox_roundup SET next_at = ?1, central_day = 'TEST-2027-01-04-1' WHERE send_to IS NOT NULL").bind(at(MON, "10:00").toISOString()).run();
+    for (const m of ["10:00", "10:01", "10:02", "10:03", "10:12"]) await tick(MON, m);
+    expect(roundups()).toHaveLength(1);
+  };
+  const toScooter = () => mail.filter((m) => m.to.includes(scooter.email));
+
+  it("a TEST about money sends nothing and asks Scooter nothing, and does not count as the one that worked", async () => {
+    await shownTest({ money_or_lock_in: true });
+    model.his = his([[1, "approve"]], { answer: "yes" });
+    await answers("yes", MON, "10:20", { from: owner });
+    expect(out).toEqual([]);
+    expect(mail.at(-1)!.text).toContain("This was a TEST, so I sent nothing.");
+    await morning(TUE);
+    expect(toScooter()).toEqual([]);
+  });
+
+  it("a TEST where only a no thanks went out does not start Scooter's", async () => {
+    await shownTest();
+    model.his = his([[1, "change", "no thanks"]]);
+    await answers("no thanks", MON, "10:20", { from: owner });
+    expect(out).toHaveLength(1);
+    await morning(TUE);
+    expect(toScooter()).toEqual([]);
+  });
+
+  it("stop on a TEST leaves the real round-up on, and a named address is left out only for its TEST mail", async () => {
+    await shownTest();
+    model.his = his([[1, "approve"]], { answer: "yes" });
+    await answers("yes", MON, "10:20", { from: owner });
+    await answers("stop", MON, "10:25", { from: owner });
+    expect(mail.at(-1)!.text).toContain("This was a TEST, so nothing changed.");
+    box.push(person(2, { id: "again", thread: "t-again", from: "Me <p2@side.test>", subject: "Our seed round", at: at(MON, "15:00").getTime() }));
+    await morning(TUE);
+    expect(toScooter()).toHaveLength(1);
+    expect(toScooter()[0]!.text).toContain("Person 1");
+    expect(toScooter()[0]!.text, "her side address writing for real").toContain("To: p2@side.test");
+    box.push(person(2, { id: "late", thread: "t-late", from: "Me <p2@side.test>", subject: "Re: TEST hello", at: at(TUE, "15:00").getTime() }));
+    await morning(WED);
+    expect(toScooter().filter((m) => /ready for info@/.test(m.subject)), "a reply to the TEST is still a TEST").toHaveLength(1);
+  });
 
   it("nothing goes to Scooter until a TEST has sent, and the TEST touches only the address it names", async () => {
     waiting(person(1), person(2, { from: "Me <p2@side.test>", subject: "TEST hello" }), person(3, { subject: "TEST results from our pilot" }));
