@@ -191,6 +191,16 @@ describe("the emailed files of a merged job are read as Drive files are", () => 
     }
   });
 
+  it("a picture named after the private document stops the build, and one with a word of its own does not", async () => {
+    const added = { "hero.jpg": PHOTO };
+    const own = (name: string, doc = "Dinner budget.txt", reading = OWN) => proof({ [doc]: BUDGET }, [{ filename: doc }], CLEAN, { reading, drive: { [name]: PHOTO }, added });
+    const held = ["Dinner budget page 1.png", "dinner-budget.jpg", "Budget.PNG", "budget scan.heic", "Dinner budget.webp", "Dinner budget.pdf.png", "dinner_budget_p2.gif", "DinnerBudget2.png", "Dinner budget/page 1.png", "dinner budget final hero.jpg"];
+    for (const name of held) expect({ name, ok: (await own(name)).ok }).toEqual({ name, ok: false });
+    for (const name of ["dinner hero.jpg", "budget hero.jpg", "IMG_2041.jpg", "hero.jpg"]) expect({ name, ok: (await own(name)).ok }).toEqual({ name, ok: true });
+    // A picture no word of the sentence names is still matched to the document's own name.
+    expect((await own("venue-floor.png", "Private venue floor.txt", { privacy: "Keep the numbers to us.", live: "unstated" })).ok).toBe(false);
+  });
+
   it("the job's own files need one named document read, no more", async () => {
     const binary = Buffer.from("budget \u0000\u0001");
     expect(await proof({ "Dinner budget.txt": BUDGET, "budget scan.bin": binary }, [{ filename: "Dinner budget.txt" }, { filename: "budget scan.bin" }], CLEAN)).toMatchObject({ ok: true, checked: 1 });
