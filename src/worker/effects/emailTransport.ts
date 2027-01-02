@@ -251,6 +251,18 @@ export const APPROVED_SEND_ENV_KEY = "__wpApprovedSend";
 /** Set only by the developer-only sends (stuck alarm, developer notice, the one-click TEST send). It widens the lane to `DEVELOPER_ALARM_TO` (fixed in code) and nothing else. */
 export const DEVELOPER_ALARM_ENV_KEY = "__wpDeveloperAlarm";
 
+/**
+ * The outside grader's morning TEST (agents plan p0-grader): a chief's mail to the grader's own address, which nobody
+ * reads and which proves the chief can send. Set only by `sendGraderRing`. It widens the lane to exactly this one
+ * address, alone: no cc, no file.
+ */
+export const GRADER_RING_ENV_KEY = "__wpGraderRing";
+export const GRADER_RING_TO = "grader@sequoiataylor.com";
+
+function isGraderRing(env: unknown): boolean {
+  return !!env && typeof env === "object" && (env as Record<string, unknown>)[GRADER_RING_ENV_KEY] === true;
+}
+
 function isDeveloperAlarm(env: unknown): boolean {
   return !!env && typeof env === "object" && (env as Record<string, unknown>)[DEVELOPER_ALARM_ENV_KEY] === true;
 }
@@ -299,6 +311,8 @@ export function assertPreviewLane(env: unknown, payload: EmailPayload): void {
   if (outside.length === 0) return;
   // The developer's stuck alarm (her ruling, 14 Dec 2026) clears ONLY her two developer addresses, never anyone else.
   if (isDeveloperAlarm(env) && outside.every((a) => DEVELOPER_ALARM_TO.includes(a))) return;
+
+  if (isGraderRing(env) && recipients.length === 1 && recipients[0] === GRADER_RING_TO && !payload.attachments?.length) return;
 
   const approved = approvedSendOf(env);
   if (!approved) {

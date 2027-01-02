@@ -14,11 +14,17 @@ let day = 10;
 const ago = (hours: number) => new Date(now.getTime() - hours * HOUR).toISOString();
 const later = (hours: number) => new Date(now.getTime() + hours * HOUR);
 
-async function turn(chief: string, status: string, hoursAgo: number) {
+/** The report a partner session stores: a failed one is still REPORTED, with `failed` inside. */
+const REPORTS = {
+  ok: { phase: "SESSION", status: "ok", asks: [{ words: "TEST ask", status: "DONE", why: "TEST" }] },
+  failed: { phase: "SESSION", status: "failed", reason: "The session reached its turn limit.", asks: [] },
+  waiting: { phase: "SESSION", status: "failed", reason: "No seat could take the turn.", model_unavailable: true, waits_seconds: 3600, asks: [] },
+};
+async function turn(chief: string, status: string, hoursAgo: number, report: keyof typeof REPORTS = "ok", taskClass: string | null = "partner-session") {
   await env.WP_OS_DB.prepare(
-    `INSERT INTO subscription_seat_run (id, seat, ai_employee_id, task_class, firm_scope, status, created_at, reported_at, purpose, prompt)
-     VALUES (?1, 'claude', ?2, 'chief_session', 'west-peek', ?3, ?4, ?5, 'test turn', 'test turn')`,
-  ).bind(`run_h${++n}`, chief, status, ago(hoursAgo), status === "QUEUED" ? null : ago(hoursAgo)).run();
+    `INSERT INTO subscription_seat_run (id, seat, ai_employee_id, task_class, firm_scope, status, output_text, created_at, reported_at, purpose, prompt)
+     VALUES (?1, 'claude', ?2, ?3, 'west-peek', ?4, ?5, ?6, ?7, 'test turn', 'test turn')`,
+  ).bind(`run_h${++n}`, chief, taskClass, status, status === "REPORTED" ? JSON.stringify(REPORTS[report]) : null, ago(hoursAgo), status === "QUEUED" ? null : ago(hoursAgo)).run();
 }
 async function wake(hoursAgo: number, filed = true) {
   const id = `jr_h${++n}`;
@@ -104,6 +110,28 @@ describe("the hourly check on Wren and Walker", () => {
     await turn("aie_wren", "FAILED", 3);
     await turn("aie_wren", "FAILED", 4);
     expect((await sweepChiefHealth(env, now)).raised).toEqual(["Walker stuck"]);
+  });
+
+  it("pages for three sessions that failed but were reported, which the run's status alone would call fine", async () => {
+    for (const h of [1, 2, 3]) await turn("aie_walker", "REPORTED", h, "failed");
+    for (const h of [1, 2, 3]) await turn("aie_wren", "REPORTED", h, "waiting");
+    await sweepChiefHealth(env, now);
+    expect((await cards()).map((c) => c.title)).toEqual([expect.stringContaining("Walker")]);
+  });
+
+  it("passes over a used-up seat between failures, which is neither a success nor an end to the run", async () => {
+    for (const h of [1, 3, 4]) await turn("aie_walker", "REPORTED", h, "failed");
+    await turn("aie_walker", "REPORTED", 2, "waiting");
+    await sweepChiefHealth(env, now);
+    expect((await cards()).map((c) => c.title)).toEqual([expect.stringContaining("Walker")]);
+  });
+
+  it("an answer read carrying the chief's id does not answer a wake or break up a run of failures", async () => {
+    await wake(7);
+    for (const h of [3, 2, 1]) await turn("aie_walker", "FAILED", h);
+    await turn("aie_walker", "REPORTED", 0.5, "ok", null);
+    await sweepChiefHealth(env, now);
+    expect((await cards()).map((c) => c.title)).toEqual([expect.stringContaining("Walker"), expect.stringContaining("Walker")]);
   });
 
   it("pages for a chief taking far more turns than usual, not for a busy day", async () => {
