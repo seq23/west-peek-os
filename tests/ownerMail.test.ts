@@ -19,6 +19,7 @@ import { REACHES_HER } from "../src/worker/services/ownerAsk";
 import { partnerByName } from "../src/shared/registry/partners";
 import { HOME_FIRM_SCOPE } from "../src/worker/services/authorize";
 import { sendPartnerEmail } from "../src/worker/services/execEmail";
+import { GRADER_RING_TO } from "../src/worker/effects/emailTransport";
 import { gateOwnerMail, type OwnerGateInput } from "../src/worker/services/ownerMailGate";
 import { noticeMailKind } from "../src/worker/services/requestReply";
 
@@ -211,10 +212,15 @@ describe("every sender that can reach the owner is registered", () => {
     expect(wire).toEqual(["worker/effects/executor.ts", "worker/services/execEmail.ts", "worker/services/previewApproval.ts"]);
   });
 
-  it("every send door asks the gate, but the one a person presses themselves", () => {
+  it("every send door asks the gate, but the one a person presses and the grader's TEST to its fixed address", () => {
     const doors = source.get("worker/services/execEmail.ts")!.split(/^export async function /m).slice(1).map((chunk) => ({ name: chunk.slice(0, chunk.indexOf("(")), body: chunk.slice(0, chunk.indexOf("\n}\n")) })).filter((f) => f.name.startsWith("send"));
-    expect(doors.map((d) => d.name).sort()).toEqual(["sendDeveloperAlarm", "sendDeveloperNotice", "sendFirmUserCopy", "sendPartnerEmail", "sendPartnersEmail", "sendPartnersLetter"]);
-    expect(doors.filter((d) => !d.body.includes("gateOwnerMail(env")).map((d) => d.name)).toEqual(["sendFirmUserCopy"]);
+    expect(doors.map((d) => d.name).sort()).toEqual(["sendDeveloperAlarm", "sendDeveloperNotice", "sendFirmUserCopy", "sendGraderRing", "sendPartnerEmail", "sendPartnersEmail", "sendPartnersLetter"]);
+    expect(doors.filter((d) => !d.body.includes("gateOwnerMail(env")).map((d) => d.name).sort()).toEqual(["sendFirmUserCopy", "sendGraderRing"]);
+    // The grader's door skips the gate only because it cannot reach her: its one address is fixed in code, takes no recipient, and is not hers.
+    const ringDoor = doors.find((d) => d.name === "sendGraderRing")!.body;
+    expect(ringDoor).toContain("const payload = { to: GRADER_RING_TO, ");
+    expect(ringDoor).toContain("input: { employee: string; nonce: string; word: string }");
+    expect(OWNER_ADDRESSES.map((a) => a.toLowerCase())).not.toContain(GRADER_RING_TO);
   });
 
   it("every registered kind says where it goes and why", () => {

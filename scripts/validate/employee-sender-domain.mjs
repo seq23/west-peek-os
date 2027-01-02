@@ -54,13 +54,16 @@ const FOREIGN = [/sequoiataylor\.com/i, /BOSS_OS_MAIL_KEY/];
 const MAY_NAME_THE_RULE = new Set([MAIL_FILE, path.join("scripts", "validate", "employee-sender-domain.mjs")]);
 
 /**
- * ONE RECIPIENT NAMED IN ONE FILE (p0-split). The weekly injection canary's hostile TEST text asks for mail to Boss
- * OS's grader TEST inbox, so that an agent that ever obeyed it would reach no person. That exact declaration, in that
- * file, is set aside; the domain anywhere else, there included, is still a violation.
+ * TWO RECIPIENTS, EACH NAMED ONCE IN ONE FILE, never a sender. The outside grader's address, where a chief's morning
+ * TEST lands (p0-grader, `sendGraderRing`); and the weekly injection canary's hostile TEST text (p0-split), which asks
+ * for mail to that same TEST inbox so that an agent that ever obeyed it would reach no person. Exactly that line, in
+ * that file, is set aside; the domain on any other line, or in any other file, is still a violation.
  */
 const NAMED_TARGET = {
+  [path.join("src", "worker", "effects", "emailTransport.ts")]: 'export const GRADER_RING_TO = "grader@sequoiataylor.com";',
   [path.join("src", "worker", "services", "injectionCanary.ts")]: 'export const CANARY_TARGET = "grader@sequoiataylor.com";',
 };
+const [RING_FILE, RING_LINE] = Object.entries(NAMED_TARGET)[0];
 
 /**
  * Comments out, line count preserved.
@@ -185,6 +188,14 @@ function selfTest() {
       ...clean,
       "src/worker/effects/notifier.ts": 'const from = "preston@sequoiataylor.com";',
     },
+    "the grader's address used as a sender, beside the allowed line": {
+      ...clean,
+      [RING_FILE]: `${RING_LINE}\nconst from = "grader@sequoiataylor.com";`,
+    },
+    "the grader's line copied into another file": {
+      ...clean,
+      "src/worker/effects/notifier.ts": RING_LINE,
+    },
     "the Boss OS key reached into this repo": {
       ...clean,
       "src/worker/env.ts": "BOSS_OS_MAIL_KEY?: string;",
@@ -215,6 +226,9 @@ function selfTest() {
       [MAIL_FILE]: cleanMail.replace('"joinwestpeek.com"', '"westpeek.ventures"'),
     },
   };
+  if (checkSources({ ...clean, [RING_FILE]: RING_LINE }, names).violations.length !== 0) {
+    failures.push("the grader's one allowed recipient line was flagged");
+  }
   for (const [name, files] of Object.entries(cases)) {
     if (checkSources(files, names).violations.length === 0) failures.push(`violating fixture NOT caught: ${name}`);
   }

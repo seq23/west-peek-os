@@ -72,7 +72,9 @@ async function call<T = any>(path: string, method = "GET", body?: unknown): Prom
 let seq = 0;
 async function company(name?: string): Promise<string> {
   seq += 1;
-  const res = await call<{ id: string }>("/api/companies", "POST", { canonical_name: name ?? `Artifact Co ${seq} ${crypto.randomUUID().slice(0, 6)}` });
+  // Letters only: a digit run in a company's name counts as a figure in the record, so a random "999" would pass as cited.
+  const tag = crypto.randomUUID().slice(0, 6).replace(/\d/g, (d) => "ghijklmnop"[Number(d)]!);
+  const res = await call<{ id: string }>("/api/companies", "POST", { canonical_name: name ?? `Artifact Co ${seq} ${tag}` });
   expect(res.status).toBe(201);
   return res.body.id;
 }

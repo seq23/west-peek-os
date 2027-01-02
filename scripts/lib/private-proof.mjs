@@ -51,6 +51,9 @@ export function privateDocsIn(paths, sentence) {
   return (Array.isArray(paths) ? paths : []).filter((p) => nameWords(p).some((w) => w === "private" || w === "confidential" || named.has(w)));
 }
 
+/** A picture, by its file type. It has no words to compare, so it is never a document that came over with a merged job. */
+export const isPicture = (p) => /\.(?:jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?|svg|ico)$/i.test(String(p));
+
 /** A .docx body (word/document.xml) or any marked-up text, as plain text, one paragraph per line. */
 export function plainText(raw) {
   return String(raw ?? "")
@@ -161,19 +164,30 @@ export function passagesIn(docText, diff, publicTexts = []) {
 }
 
 /**
- * THE VERDICT. `docs` = [{ path, text | null }] for the files `privateDocsIn` named (text null = unreadable);
- * `publicTexts` = the partner's request and the package's other documents.
+ * THE VERDICT. `docs` = [{ path, text | null, inPr? }] for the files `privateDocsIn` named (text null = unreadable; inPr =
+ * where this PR adds those same bytes); `publicTexts` = the partner's request and the package's other documents;
+ * `cameOver` = the paths of the emailed files a merge brought over.
  */
-export function privateProof({ reading, paths, docs, diff, publicTexts = [] }) {
+export function privateProof({ reading, paths, docs, diff, publicTexts = [], cameOver = [] }) {
   const sentence = privateSentenceOf({ reading });
   // No reading is never "no privacy": the build waits for the chief's reading rather than pass on a guess.
   if (sentence === undefined) return { ok: false, checked: 0, reason: "the chief's reading of the partner's words is not on the job, so whether anything is private is unknown" };
   if (sentence === null) return { ok: true, checked: 0, line: null };
   const named = privateDocsIn(paths, sentence);
+  // A merged job's sentence about a document this build never fetched cannot block the kept job: the file is not here to
+  // copy. A merged job's emailed documents ARE here: then one of them has to be found and read.
+  const moved = cameOver.filter((p) => !isPicture(p));
+  if (named.length === 0 && reading.carried === true && moved.length === 0) return { ok: true, checked: 0, line: "private-document check: the privacy request came with a job merged into this one, and no file in this package is the one it names" };
   if (named.length === 0) return { ok: false, checked: 0, reason: "the partner asked for a document to stay private, but no file in the package could be identified as that document (none is named private or confidential, and none carries a word of the partner's sentence), so nothing proves it stayed out of the PR" };
-  const readable = (Array.isArray(docs) ? docs : []).filter((d) => named.includes(d.path) && typeof d.text === "string" && words(d.text).length >= PASSAGE_WORDS);
-  if (readable.length === 0) return { ok: false, checked: 0, reason: `the private document (${named.join(", ")}) could not be read, so nothing proves it stayed out of the PR` };
+  const got = (Array.isArray(docs) ? docs : []).filter((d) => named.includes(d.path) && typeof d.text === "string");
+  // A document that came over and cannot be read stops the build: nothing says what is in it. The job's own files need one
+  // named document read and no more, because a site's photo often shares a word with the sentence.
+  const unread = named.filter((p) => moved.includes(p) && !got.some((d) => d.path === p));
+  const readable = got.filter((d) => words(d.text).length >= PASSAGE_WORDS);
+  if (unread.length || readable.length === 0) return { ok: false, checked: 0, reason: `the private document (${(unread.length ? unread : named).join(", ")}) could not be read, so nothing proves it stayed out of the PR` };
   if (typeof diff !== "string") return { ok: false, checked: 0, reason: "the PR's diff could not be read, so nothing proves the private document stayed out of it" };
+  const shown = (Array.isArray(docs) ? docs : []).filter((d) => named.includes(d.path) && isPicture(d.path) && d.inPr);
+  if (shown.length) return { ok: false, checked: readable.length, files: shown.map((d) => d.inPr), reason: `the picture "${shown.map((d) => d.path).join(", ")}", named like the private document, is in what this PR adds, at ${shown.map((d) => d.inPr).join(", ")}. Take it out, then rebuild` };
   const where = (ps) => {
     // Sources before built output: the line is fixed where it was written.
     const built = (f) => /^(?:dist|build|out)\//.test(f);

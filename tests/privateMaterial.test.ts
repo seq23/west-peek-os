@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { privateProofFor } from "../scripts/duties/web-property-change.mjs";
 import { privateMaterialConstraint } from "../src/shared/intake/askReading";
 import { PASSAGE_WORDS, privateDocsIn, privateProof, privateSentenceOf } from "../scripts/lib/private-proof.mjs";
 
@@ -99,9 +104,118 @@ describe("BUILD proves what is private in the private document stayed out of the
     expect(privateProof({ reading: { privacy: null, live: "unstated" }, paths: PATHS, docs: [], diff: clean })).toEqual({ ok: true, checked: 0, line: null });
   });
 
+  it("a privacy sentence carried from a merged job never stops a build whose package holds no file it names", () => {
+    const clean = diffOf("<h1>Welcome</h1>");
+    const carried = { ...READING, carried: true as const };
+    const noDoc = ["01-site/Site brief.txt"];
+    expect(privateProof({ reading: carried, paths: noDoc, docs: [], diff: clean, publicTexts: [README] })).toMatchObject({ ok: true, checked: 0 });
+    // With the named file in the package, the carried sentence is checked like any other.
+    const leak = diffOf("<p>The cellar should hold 90 barrels and the shop price moves on.</p>");
+    expect(privateProof({ reading: carried, paths: PATHS, docs, diff: leak, publicTexts: [README] }).ok).toBe(false);
+  });
+
   it("NO READING on the job fails the proof as unknown, never passes as 'not private'", () => {
     const out = privateProof({ reading: undefined, paths: PATHS, docs, diff: "x" });
     expect(out.ok).toBe(false);
     expect(out.reason).toContain("unknown");
+  });
+});
+
+/** #990 review, 1 Jan 2027: a merge moves the emailed files, so the check reads them on the real path. Invented words. */
+describe("the emailed files of a merged job are read as Drive files are", () => {
+  const made: string[] = [];
+  afterAll(() => made.forEach((d) => rmSync(d, { recursive: true, force: true })));
+  const BUDGET = "The spring supper budget allows forty two seats at ninety dollars each for guests.";
+  const READING = { privacy: "The attached budget is for the two of us only.", live: "unstated", carried: true };
+  const merged = (filename: string) => ({ filename, merged: true });
+
+  /** A package with these emailed files (and Drive files), and a PR branch that adds `page` (and `added`). */
+  async function proof(files: Record<string, string | Buffer>, attachments: Array<{ filename: string; merged?: boolean }>, page: string, more: { reading?: typeof READING | { privacy: string; live: string }; drive?: Record<string, Buffer>; added?: Record<string, Buffer> } = {}) {
+    const root = mkdtempSync(path.join(tmpdir(), "private-proof-"));
+    made.push(root);
+    const repo = path.join(root, "repo");
+    const drive = path.join(root, "package", "drive");
+    for (const d of [repo, drive, path.join(root, "package", "attachments")]) mkdirSync(d, { recursive: true });
+    for (const [name, body] of Object.entries(files)) writeFileSync(path.join(root, "package", "attachments", name), body);
+    for (const [name, body] of Object.entries(more.drive ?? {})) writeFileSync(path.join(drive, name), body);
+    writeFileSync(path.join(drive, "DRIVE_MANIFEST.json"), JSON.stringify({ files: Object.keys(more.drive ?? {}).map((p) => ({ path: p })) }));
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    writeFileSync(path.join(repo, "index.html"), page);
+    for (const [name, body] of Object.entries(more.added ?? {})) writeFileSync(path.join(repo, name), body);
+    git("add", "-A");
+    git("commit", "-q", "-m", "page");
+    return privateProofFor({ reading: more.reading ?? READING, attachments, request: "Make the footer green." }, drive, repo, {}, root, () => {});
+  }
+
+  // A sentence whose words a site's own photo can share.
+  const DINNER = { ...READING, privacy: "The dinner budget is for the two of us only." };
+  const OWN = { privacy: DINNER.privacy, live: "unstated" };
+  const PHOTO = Buffer.from("\u00ff\u00d8\u00ff a photo of the dinner table \u0000\u0001");
+  const CLEAN = "<footer>green</footer>";
+
+  it("the job's own photo that shares a word with the sentence builds, with or without a merged budget", async () => {
+    const drive = { "dinner hero.jpg": PHOTO };
+    expect(await proof({ "Dinner budget.txt": BUDGET }, [{ filename: "Dinner budget.txt" }], CLEAN, { reading: OWN, drive })).toMatchObject({ ok: true, checked: 1 });
+    expect(await proof({ "Dinner budget.txt": BUDGET, "dinner hero.jpg": PHOTO }, [merged("Dinner budget.txt"), { filename: "dinner hero.jpg" }], CLEAN, { reading: DINNER })).toMatchObject({ ok: true, checked: 1 });
+  });
+
+  it("a merged photo is never a file that came over: a lone image0.jpeg builds", async () => {
+    expect(await proof({ "image0.jpeg": PHOTO }, [merged("image0.jpeg")], CLEAN, { reading: DINNER })).toMatchObject({ ok: true, checked: 0 });
+  });
+
+  it("a named picture stops the build when it is all there is to read, or when the PR adds that same picture", async () => {
+    const drive = { "dinner hero.jpg": PHOTO };
+    const alone = await proof({}, [], CLEAN, { reading: OWN, drive });
+    expect(alone.ok).toBe(false);
+    expect(alone.reason).toContain("could not be read");
+    const shown = await proof({ "Dinner budget.txt": BUDGET }, [{ filename: "Dinner budget.txt" }], CLEAN, { reading: OWN, drive, added: { "hero.jpg": PHOTO } });
+    expect(shown.ok).toBe(false);
+    expect(shown.files).toEqual(["hero.jpg"]);
+  });
+
+  it("the job's own files need one named document read, no more", async () => {
+    const binary = Buffer.from("budget \u0000\u0001");
+    expect(await proof({ "Dinner budget.txt": BUDGET, "budget scan.bin": binary }, [{ filename: "Dinner budget.txt" }, { filename: "budget scan.bin" }], CLEAN)).toMatchObject({ ok: true, checked: 1 });
+  });
+
+  it("an unreadable merged PDF, Word file or binary stops the build, even beside a readable one", async () => {
+    for (const [name, body] of [["budget scan.pdf", "%PDF-1.4 broken"], ["budget notes.docx", "PK broken"], ["budget dump.bin", "budget \u0000\u0001"]] as const) {
+      const out = await proof({ "Dinner budget.txt": BUDGET, [name]: Buffer.from(body) }, [merged("Dinner budget.txt"), merged(name)], CLEAN);
+      expect(out.ok).toBe(false);
+      expect(out.reason).toContain(`(emailed attachment/${name}) could not be read`);
+    }
+  });
+
+  it("its words in the PR stop the build, and a PR without them passes", async () => {
+    const files = { "Dinner budget.txt": BUDGET };
+    const leak = await proof(files, [merged("Dinner budget.txt")], `<p>${BUDGET}</p>`);
+    expect(leak.ok).toBe(false);
+    expect(leak.files).toContain("index.html");
+    expect(await proof(files, [merged("Dinner budget.txt")], "<footer>green</footer>")).toMatchObject({ ok: true, checked: 1 });
+  });
+
+  it("one that cannot be read stops the build: binary, never downloaded, or beside a readable one", async () => {
+    const binary = Buffer.from("budget seats dinner price guests plan spring total forty two\u0000\u0001");
+    const clean = "<footer>green</footer>";
+    for (const out of [
+      await proof({ "Dinner budget.bin": binary }, [merged("Dinner budget.bin")], clean),
+      await proof({}, [merged("Dinner budget.txt")], clean),
+      await proof({ "Dinner budget.txt": BUDGET, "budget scan.bin": binary }, [merged("Dinner budget.txt"), merged("budget scan.bin")], clean),
+    ]) {
+      expect(out.ok).toBe(false);
+      expect(out.reason).toContain("could not be read");
+    }
+  });
+
+  it("a merged file the sentence does not name stops the build; the job's own file does not", async () => {
+    const files = { "notes.txt": BUDGET };
+    const clean = "<footer>green</footer>";
+    const out = await proof(files, [merged("notes.txt")], clean);
+    expect(out.ok).toBe(false);
+    expect(out.reason).toContain("could be identified");
+    expect(await proof(files, [{ filename: "notes.txt" }], clean)).toMatchObject({ ok: true, checked: 0 });
   });
 });

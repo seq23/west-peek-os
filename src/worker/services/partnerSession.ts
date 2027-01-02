@@ -1160,6 +1160,12 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
       await env.WP_OS_DB.prepare("UPDATE partner_session SET asked_json = ?2, report_json = json_remove(report_json, '$.question_send_failures') WHERE work_card_id = ?1").bind(card.id, JSON.stringify([...asked, ...fresh.map((q) => q.words)])).run();
     }
   }
+  // His words are worked once a session that carried them ends well with nothing left running; only then is the next one
+  // routine. Here and no earlier: a session that finished nothing has already returned, its words still unworked.
+  if (read.report?.status === "ok") {
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET partner_words = CASE WHEN partner_words = 2 THEN 1 WHEN ?3 THEN partner_words ELSE 0 END WHERE work_card_id = ?1 AND current_run_id = ?2")
+      .bind(card.id, run.id, going.length ? 1 : 0).run();
+  }
   // THE CLEAR WORK KEEPS RUNNING while he answers: an IN_PROGRESS ask is parked again now, never held for the reply.
   if (going.length && row.run_count < MAX_SESSION_RUNS) {
     const fresh = (await readSession(env, card.id))!;
@@ -1442,7 +1448,12 @@ export async function steerChiefAfterApproval(env: Env, cardId: string, approval
   const row = await readSession(env, cardId);
   if (!card || !row || card.kind !== PARTNER_SESSION_KIND || card.state === "CANCELLED") return null;
   const live = row.current_run_id ? await readRun(env, row.current_run_id) : null;
-  if (live?.status === "CLAIMED") return null;
+  // A session is running: it cannot take the yes, but the next one is the partner's ask and never waits for a spent Claude.
+  // 2 = said while a run was going: that run's good end leaves it at 1, for the run that carries it.
+  if (live?.status === "CLAIMED") {
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET partner_words = 2 WHERE work_card_id = ?1").bind(cardId).run();
+    return null;
+  }
   if (live?.status === "QUEUED") await abandonRun(env, live.id, `The owner approved ${approvalId}; the session restarts with it.`);
   await env.WP_OS_DB.batch([
     env.WP_OS_DB.prepare("UPDATE partner_session SET run_count = 0, partner_words = 1 WHERE work_card_id = ?1").bind(cardId),

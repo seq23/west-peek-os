@@ -10,7 +10,7 @@ import { loadRegistry, registerFromEmail, recordRepoFacts } from "../src/worker/
 import { readSecretLines, secretNameProblem, RESERVED_SECRET_NAMES } from "../src/worker/services/secretHandoff";
 import { outboundFilesFor } from "../src/worker/services/workCardFiles";
 import { DNS_RECHECK_MINUTES, recordDnsWaits, recordProblem, sweepDnsWaits } from "../src/worker/services/dnsWaits";
-import { missingSecretsOf, readWebPropertyChange, resumeForSecret } from "../src/worker/services/webPropertyChange";
+import { absorbRepoReport, missingSecretsOf, readWebPropertyChange, resumeForSecret } from "../src/worker/services/webPropertyChange";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
 import { sweepIdentity } from "../src/worker/services/workSweep";
 import { OS_PROPERTY, WEB_PROPERTIES, githubReposIn, hostsSentence, propertiesIn, registrationsIn, sitesOf } from "../src/shared/intake/webPropertyChange";
@@ -187,6 +187,19 @@ describe("the open repo registry (0253)", () => {
     const api = await handleRequest(new Request("https://test.local/api/web-properties", { headers: { "x-wpos-dev-user": SCOOTER } }), env);
     expect(api.status).toBe(200);
     expect(((await api.json()) as { properties: Array<{ repo: string }> }).properties.map((p) => p.repo)).toContain("topbarz-voting");
+  });
+});
+
+describe("the repo a run names in its report", () => {
+  it("is used only when it is the job's own repo: any other text never reaches the card", async () => {
+    await env.WP_OS_DB.prepare("INSERT INTO work_card (id, title, kind, state, owner_id, requested_by_email, firm_scope, created_by) VALUES ('wc_repo_name', 'Sample change', 'WEB_PROPERTY_CHANGE', 'OPEN', 'aie_porter', 'sequoia@westpeek.ventures', 'west-peek', 'fu_sequoia_taylor')").run();
+    const absorb = (repo: string) =>
+      absorbRepoReport(env, { id: "wc_repo_name", firm_scope: "west-peek", requested_by_email: null } as never, { target_repo: "sample-site" } as never, { phase: "BUILD", status: "ok", repo_facts: { repo, runbook_generated: true } } as never);
+    const description = async () => (await env.WP_OS_DB.prepare("SELECT description FROM work_card WHERE id = 'wc_repo_name'").first<{ description: string | null }>())!.description ?? "";
+    await absorb("sample-site and a private sentence");
+    expect(await description()).toBe("");
+    await absorb("sample-site");
+    expect(await description()).toContain("sample-site had no RUNBOOK.md");
   });
 });
 

@@ -1023,6 +1023,13 @@ it("Scooter's yes is one exact email: Walker's change is bound to that Message-I
     VALUES ('im_yes_2', '<yes-2@fixture.mail>', 'fixture/yes-2.eml', ?1, '2000-01-02T00:00:00.000Z', ?2)`).bind(scooter.email, card).run();
   expect((await change(second, "gmail", "POST", "messages/batchModify", { ids: ["m9"], removeLabelIds: ["INBOX"] })).body.ok).toBe(true);
   expect((await tool(second, "browser_bind", { action: { origin: "https://crm.example.com", action: "click" } })).body.ok).toBe(true);
+  // Mail he wrote to somebody else, with the system only copied, is not a newer yes.
+  await db.db.prepare(`INSERT INTO inbound_message (id, message_id, r2_key, from_address, received_at, work_card_id, mail_authority_json)
+    VALUES ('im_copied', '<copied@fixture.mail>', 'fixture/copied.eml', ?1, '2000-01-03T00:00:00.000Z', ?2, '{"copied_to":"someone@example.com"}')`).bind(scooter.email, card).run();
+  await db.db.prepare("UPDATE subscription_seat_run SET status = 'REPORTED' WHERE id = ?1").bind(second).run();
+  const third = await claim("aie_walker", card!);
+  await db.db.prepare("UPDATE partner_session SET source = 'EMAIL' WHERE work_card_id = ?1").bind(card).run();
+  expect((await change(third, "gmail", "POST", "messages/batchModify", { ids: ["m9"], removeLabelIds: ["INBOX"] })).body.code).toBe("ALREADY_DONE_UNDER_THIS_YES");
 });
 
 // THE HEAVY HAND-OFF (item 5): a chief hands a task with its attachments to a Codex or Claude worker seat with no tools.

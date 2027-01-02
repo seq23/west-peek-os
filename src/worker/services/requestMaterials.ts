@@ -20,11 +20,13 @@ export interface RequestAttachment {
   eml_key: string;
   source?: "REQUEST" | "REPLY";
   created_at?: string;
+  /** The merged job this file came over from (0402); null or absent means the card's own. */
+  merged_from?: string | null;
 }
 
 export async function attachmentsFor(env: Env, cardId: string): Promise<RequestAttachment[]> {
   return (
-    (await env.WP_OS_DB.prepare("SELECT id, filename, media_type, bytes, eml_key, source, created_at FROM request_attachment WHERE work_card_id = ?1 ORDER BY created_at ASC").bind(cardId).all<RequestAttachment>())
+    (await env.WP_OS_DB.prepare("SELECT id, filename, media_type, bytes, eml_key, source, created_at, merged_from FROM request_attachment WHERE work_card_id = ?1 ORDER BY created_at ASC").bind(cardId).all<RequestAttachment>())
       .results ?? []
   );
 }

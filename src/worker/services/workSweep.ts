@@ -706,7 +706,7 @@ export async function handStuckToChief(
     // A partner wait's turn stays open until the partner answers, so each new ring wakes it for a fresh session
     // (26 Dec 2026): it looks again, never just sits filed. A session still running is left alone.
     if (a.partnerWait) {
-      const armed = await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = NULL, run_count = 0, partner_words = 0 WHERE work_card_id = ?1 AND (current_run_id IS NULL OR applied_run_id IS current_run_id)").bind(openTurn.id).run();
+      const armed = await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = NULL, run_count = 0 WHERE work_card_id = ?1 AND (current_run_id IS NULL OR applied_run_id IS current_run_id)").bind(openTurn.id).run();
       if (armed.meta.changes) {
         await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'OPEN', work_attempts = 0, lease_until = NULL, block_reason = NULL, waiting_until = NULL, waiting_for = NULL WHERE id = ?1 AND state NOT IN ('DONE','CANCELLED')").bind(openTurn.id).run();
       }

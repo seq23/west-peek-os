@@ -1709,6 +1709,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 }
 
 export { FounderDoor } from "./founderDoorEntrypoint";
+export { GraderDoor } from "./graderDoorEntrypoint";
 
 export default {
   async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
