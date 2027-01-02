@@ -29,15 +29,19 @@ async function check(day: string): Promise<{ id: string; summary: string }> {
   const out = await runJob(env, { type: "HUMAN", firmUserId: "fu_sequoia_taylor", roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] }, key, { trigger: "MANUAL", now: new Date(day) });
   expect(out.run.status).toBe("SUCCEEDED");
   const id = (await env.WP_OS_DB.prepare("SELECT ref_id FROM job_run_artifact WHERE run_id = ?1 AND ref_type = 'work_card'").bind(out.run.id).first<string>("ref_id"))!;
-  return { id, summary: String(out.run.summary ?? "") };
+  return { id, summary: String(out.run.outcome_summary ?? "") };
 }
+/** Set a card's state; a block carries the words the database insists on. */
+const put = (id: string, to: string) => run(`UPDATE work_card SET state = ?2, block_reason = 'a_question_for_you', block_trying = 'the check', block_stopped = 'It needs an answer.',
+  block_needed = 'An answer.', block_who = 'SEQUOIA', block_actions_json = '["answer"]' WHERE id = ?1`, id, to);
 /** A copy left by the old way: the same words, its own card. */
 async function copy(created: string, state: string, report: string | null = null, corrections: string[] = []): Promise<string> {
   const held = (await env.WP_OS_DB.prepare("SELECT id, state FROM work_card WHERE state NOT IN ('DONE', 'CANCELLED')").all<{ id: string; state: string }>()).results ?? [];
   await run("UPDATE work_card SET state = 'CANCELLED'");
   const { id } = await check(created);
-  for (const h of held) await run("UPDATE work_card SET state = ?2 WHERE id = ?1", h.id, h.state);
-  await run("UPDATE work_card SET state = ?2, created_at = ?3 WHERE id = ?1", id, state, created);
+  for (const h of held) await put(h.id, h.state);
+  await put(id, state);
+  await run("UPDATE work_card SET created_at = ?2 WHERE id = ?1", id, created);
   await run("UPDATE partner_session SET report_json = ?2, corrections_json = ?3 WHERE work_card_id = ?1", id, report, JSON.stringify(corrections));
   return id;
 }
