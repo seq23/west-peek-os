@@ -119,6 +119,13 @@ describe("the hourly check on Wren and Walker", () => {
     expect((await cards()).map((c) => c.title)).toEqual([expect.stringContaining("Walker")]);
   });
 
+  it("passes over a used-up seat between failures, which is neither a success nor an end to the run", async () => {
+    for (const h of [1, 3, 4]) await turn("aie_walker", "REPORTED", h, "failed");
+    await turn("aie_walker", "REPORTED", 2, "waiting");
+    await sweepChiefHealth(env, now);
+    expect((await cards()).map((c) => c.title)).toEqual([expect.stringContaining("Walker")]);
+  });
+
   it("an answer read carrying the chief's id does not answer a wake or break up a run of failures", async () => {
     await wake(7);
     for (const h of [3, 2, 1]) await turn("aie_walker", "FAILED", h);
