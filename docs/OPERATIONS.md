@@ -491,6 +491,28 @@ permission for all these typs of things".
   finished pieces of work that were not emailed in the week; no note when there are none. A failed send is tried again
   each hour, five times at most; 48 hours after Friday 16:00 it is not sent.
 
+## Wren's daily round-up of the firm inbox (1 Jan 2027)
+
+Scooter leads info@. At 8 am Central on a working day he gets one email from Wren if somebody outside is waiting there, and
+none if nobody is. Each numbered item is a finished reply; he answers in his own words and only what he says yes to is sent.
+
+- **The TEST comes first.** `POST /api/inbox-roundup/test {"from":["<her side address>"]}` (Sequoia only) sends her the same email, subject "ACTION REQUIRED: TEST:", about mail
+  from those addresses whose subject starts TEST. Nothing goes to Scooter until one TEST has gone all the way to a sent reply, and his never includes those addresses.
+- **Gathered live from Gmail** (`waitingOnInfo`), never from stored rows, so a reply somebody sent by hand counts. 7 am:
+  gather, then one tool-less model read for each person. 8 am: the email. Two people in one thread are two entries. Not ready by 11: the day is FAILED,
+  Scooter is told once an outage, Sequoia sees it on the Notifications page, and everyone waiting comes first on the next working day. One
+  email that still cannot be turned into a reply after three tries is told to Sequoia by name.
+- **Never offered:** sales, LP or brokerage mail, The Learning Club and Rooms, notices, sign-in codes, anyone who asked us to
+  stop, anyone already answered. An LP list or a check that cannot be read never counts as "no".
+- **Once each.** The same person writing again may be shown once more, never a third time. He can answer for 14 days.
+- **His reply** comes through the ordinary thread door (`emailThread.ts` checks who he is and cuts the quote), is kept in
+  `inbox_roundup_reply`, and the next tick works it. A model down means it waits; nothing is guessed.
+- **The send** is `fileRoundupReply`: his typed yes is recorded on those exact words, then the ordinary outside sender takes
+  them (stop list, daily limit, send once, AI line). Money, a lock-in or the fund deck asks the other partner too; he is told once how that
+  ended, and an answer by hand meanwhile withdraws it. A refusal that passes (daily limit, mail switched off for a while) keeps his yes and tries again every half hour for 14 days.
+- **To stop it:** he replies "stop"; "start" on the same email brings it back (`chief_look_ahead_switch`, kind `inbox_roundup`).
+- **To see it:** `SELECT central_day, state, reason FROM inbox_roundup` and `SELECT n, state, outcome FROM inbox_offer`.
+
 ## The Monday update and the afternoon bundle (26 Dec 2026)
 
 Her words: "can walker and wren anticipate our needs? like duet does for claude".

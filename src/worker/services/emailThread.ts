@@ -676,6 +676,13 @@ export async function steerFromReply(
     return { steered: true, thread, written, reason: "", attempted: true, answered: false, attached };
   }
 
+  // His answer to Wren's round-up of the firm inbox, or to one reply she rewrote: kept now, worked by the next tick.
+  if (thread.object_type === "inbox_roundup" || thread.object_type === "inbox_offer") {
+    const { keepRoundupReply } = await import("./inboxRoundup");
+    await keepRoundupReply(env, { aboutType: thread.object_type, aboutId: thread.object_id, from: authority.partnerAddress!, subject: message.subject, words: written, messageId: message.messageId ?? null });
+    return { steered: true, thread, written, reason: "", attempted: true, answered: false, attached };
+  }
+
   if (thread.object_type === "inbound_clarification") {
     const out = await answerClarification(env, thread.object_id, written, authority.partnerAddress ?? "partner");
     await appendEvent(env, {
