@@ -258,8 +258,13 @@ export async function sendAsInfo(
 // ── Receive ──────────────────────────────────────────────────────────────────────────────────
 
 const CURSOR = "info_inbox:cursor_ms";
+/** Google dates mail to the whole second, so the ones already handled in the cursor's own second are remembered by id. */
+const HANDLED = "info_inbox:handled_at_cursor";
+const second = (ms: number) => Math.floor(ms / 1000);
 const EVERY_MINUTES = 5;
 const PER_TICK = 10;
+/** More than one tick works, so mail the clock second already counted never fills the read. */
+const OLDEST_READ = 50;
 /** Account notices (the bank, the card processor): kept in the mailbox for anyone to read, never made into a task. */
 const NOTICE_DOMAINS = ["mercury.com", "stripe.com", "google.com", "cloudflare.com", "github.com", "anthropic.com"];
 
@@ -276,7 +281,9 @@ export function writtenToUs(header: (name: string) => string, ownAddress: string
   if (NOTICE_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) return false;
   if (header("list-unsubscribe") || /\b(?:bulk|list|junk)\b/i.test(header("precedence"))) return false;
   if (header("auto-submitted") && !/^no$/i.test(header("auto-submitted").trim())) return false;
-  return !/^(?:no-?reply|do-?not-?reply|notifications?|alerts?|mailer-daemon|postmaster|bounces?)\b/.test(from);
+  // login@, verify@ and their like send sign-in codes: each one used to open a card asking what it was. The whole name
+  // before the @, so somebody writing from login.labs@ is still a person.
+  return !/^(?:no-?reply|do-?not-?reply|notifications?|alerts?|mailer-daemon|postmaster|bounces?)\b|^(?:log-?in|sign-?in|verify|verification|otp)@/.test(from);
 }
 
 /**
@@ -306,15 +313,28 @@ export async function sweepInfoInbox(env: Env, now: Date, fetchImpl: typeof fetc
   if (!since) {
     // The first run starts from now: the mail already there was handled by a person.
     await env.WP_OS_KV.put(CURSOR, String(now.getTime()));
+    await env.WP_OS_KV.put(HANDLED, JSON.stringify({ second: second(now.getTime()), ids: [] }));
     return [{ id: "-", did: "started watching" }];
   }
   // Loaded here, not at the top: the door reaches the executor, and the executor sends through this file.
   const { handleInboundEmail, headersOfRaw } = await import("../effects/inboundEmail");
   const { recordStop } = await import("./outsideStop");
   const token = (await firmMailToken(env, own, fetchImpl))!;
-  const list = await gmail<{ messages?: Array<{ id: string }> }>(token, `messages?maxResults=50&q=${encodeURIComponent(`in:inbox after:${Math.floor(since / 1000)}`)}`, fetchImpl);
-  const metas = (await Promise.all((list.messages ?? []).map((m) => metaOf(token, m.id, fetchImpl)))).filter((m) => m.at > since).sort((a, b) => a.at - b.at).slice(0, PER_TICK);
+  // Google lists the newest first, so after an outage every page is read and the oldest are worked first: with only the
+  // first page, the cursor moved past whatever came before it. Mail a person has already archived counts too.
+  const before = JSON.parse((await env.WP_OS_KV.get(HANDLED)) ?? "null") as { second: number; ids: string[] } | null;
+  const handled = new Set(before?.ids);
+  const ids: string[] = [];
+  let page: string | undefined;
+  do {
+    const q = encodeURIComponent(`-in:sent -in:drafts -in:chats after:${second(since)}`);
+    const list = await gmail<{ messages?: Array<{ id: string }>; nextPageToken?: string }>(token, `messages?maxResults=500&q=${q}${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`, fetchImpl);
+    ids.push(...(list.messages ?? []).map((m) => m.id).filter((id) => !handled.has(id)));
+    page = list.nextPageToken;
+  } while (page);
+  const metas = (await Promise.all(ids.slice(-OLDEST_READ).map((id) => metaOf(token, id, fetchImpl)))).filter((m) => (before ? second(m.at) >= second(since) : m.at > since)).sort((a, b) => a.at - b.at).slice(0, PER_TICK);
   const out: Array<{ id: string; did: string }> = [];
+  let at = before ?? { second: second(since), ids: [] as string[] };
   for (const meta of metas) {
     if (writtenToUs((name) => meta.header(name), own)) {
       const raw = await rawOf(token, meta.id, fetchImpl);
@@ -340,6 +360,9 @@ export async function sweepInfoInbox(env: Env, now: Date, fetchImpl: typeof fetc
         out.push({ id: meta.id, did: `could not be worked: ${err instanceof Error ? err.message.slice(0, 120) : "unknown"}` });
       }
     } else out.push({ id: meta.id, did: "a notice, left in the inbox" });
+    // The ids first: a stop between the two writes repeats nothing and skips nothing.
+    at = at.second === second(meta.at) ? { ...at, ids: [...at.ids, meta.id] } : { second: second(meta.at), ids: [meta.id] };
+    await env.WP_OS_KV.put(HANDLED, JSON.stringify(at));
     await env.WP_OS_KV.put(CURSOR, String(meta.at));
   }
   return out;

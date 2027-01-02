@@ -32,6 +32,8 @@ import { privateCard } from "./partnerUnderstood";
 import { EMAILED_TASK_LIMITS } from "../../shared/intake/partnerAuthority";
 import { partnerByEmail, PREVIEW_PARTNER } from "../../shared/registry/partners";
 import { notifyPartners, notifyQuietly } from "./notifications";
+import { GITHUB_DEVICE, IMPORTANT_SESSION, isLookTitle } from "../../shared/work/agentWake";
+import { claudeOutUntil, macIsAway } from "./runnerKick";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { personaPrompt } from "../../shared/registry/aiEmployeePersonas";
 import { BLOCK_PROVIDERS, PARTNER_ANSWER_MAX, type BlockReason } from "../../shared/work/blocks";
@@ -133,7 +135,7 @@ const list = (json: string | null | undefined): string[] => {
  * What the row keeps between runs: the last report, plus what the running session saved as it went (`saves_run`,
  * `saves`) and how many runs in a row finished nothing (`zero_runs`, reset by progress or by his new words).
  */
-type SavedSessionReport = Partial<PartnerSessionReport> & { our_waits?: number; fallback_draft?: string; free_tried?: boolean; saves_run?: string; saves?: number; zero_runs?: number; question_send_failures?: number; continuations?: number };
+type SavedSessionReport = Partial<PartnerSessionReport> & { our_waits?: number; fallback_draft?: string; free_tried?: boolean; saves_run?: string; saves?: number; zero_runs?: number; question_send_failures?: number; continuations?: number; github_barred_until?: string };
 
 function savedSessionReport(row: PartnerSessionRow): SavedSessionReport {
   try {
@@ -429,6 +431,25 @@ export function sessionAsker(card: { requested_by_email?: string | null }, row: 
   return row.source === "EMAIL" && by && partnerByEmail(by) ? by : row.requested_by;
 }
 
+/** The words the wait line starts with, so the same line can be taken off again once Claude is back. */
+const WAITING_FOR_CLAUDE = "Waiting until West Peek’s Claude is back";
+const CLAUDE_IS_OUT = "West Peek’s Claude is out until";
+
+const centralWhen = (iso: string): string =>
+  `${new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(iso))} Central`;
+
+/** What a queued session is waiting for while Claude is out, in one line; null while Claude is there. */
+async function claudeWaitLine(env: Env, runId: string, now: Date): Promise<string | null> {
+  const out = await claudeOutUntil(env, now);
+  if (!out) return null;
+  const run = await env.WP_OS_DB.prepare(`SELECT ${IMPORTANT_SESSION} AS important FROM subscription_seat_run WHERE id = ?1`).bind(runId).first<{ important: number }>();
+  if (run?.important !== 1) return `${WAITING_FOR_CLAUDE}, ${centralWhen(out)}.`;
+  const mac = (await macIsAway(env, now))
+    ? "the Mac is asleep. This waits for the Mac, which takes it with Codex or Antigravity."
+    : "this is queued for the Mac, which takes it with Codex or Antigravity.";
+  return `${CLAUDE_IS_OUT} ${centralWhen(out)} and ${mac}`;
+}
+
 /**
  * PARK ONE SESSION RUN — the only place this kind parks. A LOCAL_JOB with the two-hour ceiling: the claimer's ping
  * keeps it alive, so there is no per-call deadline anywhere on its path.
@@ -467,6 +488,7 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
     prompt_file: spec.promptFile,
     script: spec.script,
     card: { id: card.id, title: clean(card.title), requested_by: asker },
+    ...(earlier.github_barred_until && earlier.github_barred_until > now.toISOString() ? { github_barred_until: earlier.github_barred_until } : {}),
     other_partner: otherPartner,
     // MEMORY FIRST (step 6): the standing practices, his holds and his profile, read fresh for every run.
     // The company facts a partner told either chief (chiefWrites) ride the same field as the standing practices.
@@ -513,7 +535,7 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
     .bind(card.id, runId)
     .run();
   await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', next_action = ?2, waiting_until = NULL, waiting_for = NULL WHERE id = ?1")
-    .bind(card.id, (earlier.needs_mac ? `What is left needs the Mac, so it is queued for the Mac (${why}).` : `The session is queued for the Mac (${why}).`).slice(0, 900))
+    .bind(card.id, ((await claudeWaitLine(env, runId, now)) ?? (earlier.needs_mac ? `What is left needs the Mac, so it is queued for the Mac (${why}).` : `The session is queued for the Mac (${why}).`)).slice(0, 900))
     .run();
   await appendEvent(env, {
     eventType: "partner_session.parked",
@@ -668,7 +690,13 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
   if (row.current_run_id) {
     const run = await readRun(env, row.current_run_id);
     if (run && (run.status === "QUEUED" || run.status === "CLAIMED")) {
-      return held(run.status === "CLAIMED" ? `The session is running on ${run.claimed_by ?? "the Mac"}${run.progress_note ? ` — ${run.progress_note}` : ""}.` : "The session is queued for the Mac.");
+      const waiting = run.status === "QUEUED" ? await claudeWaitLine(env, run.id, now) : null;
+      const line = waiting ?? (run.status === "CLAIMED" ? `The session is running on ${run.claimed_by ?? "the Mac"}${run.progress_note ? ` — ${run.progress_note}` : ""}.` : "The session is queued for the Mac.");
+      // The card says what it waits for and until when; that line comes off once Claude is back.
+      await env.WP_OS_DB.prepare(`UPDATE work_card SET next_action = ?2 WHERE id = ?1 AND next_action IS NOT ?2 AND (?3 = 1 OR next_action LIKE ?4 OR next_action LIKE ?5)`)
+        .bind(card.id, line.slice(0, 900), waiting ? 1 : 0, `${WAITING_FOR_CLAUDE}%`, `${CLAUDE_IS_OUT}%`)
+        .run();
+      return held(line);
     }
     if (run && row.applied_run_id !== run.id && run.status !== "ABANDONED") return applySessionRun(env, card, row, run, now);
     if (run && row.applied_run_id === run.id) {
@@ -700,7 +728,7 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
   if (row.run_count >= MAX_SESSION_RUNS) return finishWithWhatWeHave(env, card, row, SESSION_RUN_LIMIT_REASON, now);
   const parked = await parkSession(env, card, row, row.run_count === 0 ? row.source.toLowerCase() : "picking the work back up", now);
   if (!parked.parked) return held(parked.reason);
-  return held("The session is queued for the Mac.");
+  return held((await claudeWaitLine(env, parked.runId, now)) ?? "The session is queued for the Mac.");
 }
 
 /**
@@ -915,16 +943,32 @@ async function draftAfterSeatOutage(env: Env, card: SessionCard, job: string | n
   }
 }
 
+/**
+ * A FOUR-HOUR LOOK ENDS AFTER ITS ONE TURN, whatever it said: done with its one line, or closed as not finished. No
+ * retry, no block, no email to anybody; the next one comes on its own (services/agentWake.ts). Looks that never finish
+ * are what the asleep alarm reads (services/chiefHealth.ts).
+ */
+async function closeLook(env: Env, card: SessionCard, report: PartnerSessionReport | null, problem: string | null | undefined, now: Date): Promise<SessionOutcome> {
+  const ok = report?.status === "ok";
+  const line = (ok ? (report.reply ?? "").trim().split("\n")[0] || "Looked; nothing to report." : `The look did not finish: ${problem ?? "no report"}`).slice(0, 500);
+  await env.WP_OS_DB.prepare("UPDATE work_card SET state = ?2, next_action = ?3, updated_at = ?4 WHERE id = ?1")
+    .bind(card.id, ok ? "DONE" : "CANCELLED", line, now.toISOString()).run();
+  return { finished: true, blocked: false, progressed: ok, detail: line };
+}
+
 async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionRow, run: SeatRunRow, now: Date): Promise<SessionOutcome> {
   const claimed = await env.WP_OS_DB.prepare(`UPDATE partner_session SET applied_run_id = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
     WHERE work_card_id = ?1 AND current_run_id = ?2 AND applied_run_id IS NOT ?2`).bind(card.id, run.id).run();
   if (!claimed.meta.changes) return { finished: false, blocked: false, progressed: false, held: true, detail: "The session report has already been picked up or superseded." };
   const read = run.status === "REPORTED" ? readPartnerSessionReport(run.output_text) : { report: null, problem: run.error ?? `the run ended ${run.status}` };
+  if (isLookTitle(card.title)) return closeLook(env, card, read.report, read.report?.reason ?? read.problem, now);
   // Read again after the run ended: every ask the session saved as it went (saveSessionAsk) is on the row now.
   const earlier = savedSessionReport((await readSession(env, card.id)) ?? row);
   const savedThisRun = earlier.saves_run === run.id ? Number(earlier.saves ?? 0) : 0;
   let report: PartnerSessionReport;
   let partWay: string | null = null;
+  // Set when a run that got part way on GitHub found no model: what is left is parked away from GitHub.
+  let partWayBar: string | undefined;
   let ourWaits = Number(earlier.our_waits ?? 0);
   if (read.report?.status === "ok") {
     report = read.report;
@@ -936,23 +980,28 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   } else {
     const failed = read.report;
     const routing = [...(earlier.routing ?? []), ...(failed?.routing ?? [])].slice(-12);
+    // Codex and Antigravity are signed in on the Mac only: when GitHub ran out, the card comes back in a minute, not at
+    // the reset, and GitHub is barred from it until then.
+    const fromGithub = run.claimed_by === GITHUB_DEVICE;
+    const holdSeconds = (seconds: number) => (fromGithub ? 60 : seconds);
+    const barred = (seconds: number) => (fromGithub ? new Date(now.getTime() + seconds * 1000).toISOString() : earlier.github_barred_until);
     if (failed?.model_unavailable && !savedThisRun) {
       const fallback_draft = earlier.fallback_draft ?? await draftAfterSeatOutage(env, card, run.job_json, routing).catch(() => {
         routing.push("The text draft could not be prepared. The original request was kept.");
         return undefined;
       });
-      const saved = { ...failed, routing: routing.slice(-12), asks: earlier.asks ?? [], fallback_draft, free_tried: true, ...(earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}), ...(earlier.continuations ? { continuations: earlier.continuations } : {}), ...(earlier.our_waits ? { our_waits: earlier.our_waits } : {}) };
+      const saved = { ...failed, github_barred_until: barred(failed.waits_seconds ?? 1800), routing: routing.slice(-12), asks: earlier.asks ?? [], fallback_draft, free_tried: true, ...(earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}), ...(earlier.continuations ? { continuations: earlier.continuations } : {}), ...(earlier.our_waits ? { our_waits: earlier.our_waits } : {}) };
       await env.WP_OS_DB.prepare(`UPDATE partner_session SET report_json = ?3, run_count = MAX(0,run_count-1)
         WHERE work_card_id = ?1 AND current_run_id = ?2`).bind(card.id, run.id, JSON.stringify(saved)).run();
       const detail = fallback_draft ? "A draft is ready for subscription-seat review. The request is still open." : "No model finished the turn. The request is still open and will retry.";
-      return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + (failed.waits_seconds ?? 1800) * 1000).toISOString(), detail };
+      return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + holdSeconds(failed.waits_seconds ?? 1800) * 1000).toISOString(), detail };
     }
     if (failed?.waits_seconds && !savedThisRun) {
       // A capacity wait used no working turn. Keep earlier evidence and leave the execution allowance available.
-      const saved = { ...earlier, ...failed, asks: earlier.asks ?? [], routing };
+      const saved = { ...earlier, ...failed, github_barred_until: barred(failed.waits_seconds), asks: earlier.asks ?? [], routing };
       await env.WP_OS_DB.prepare(`UPDATE partner_session SET report_json = ?3, run_count = MAX(0,run_count-1)
         WHERE work_card_id = ?1 AND current_run_id = ?2`).bind(card.id, run.id, JSON.stringify(saved)).run();
-      return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + failed.waits_seconds * 1000).toISOString(), detail: "Waiting for a subscription to reset." };
+      return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + holdSeconds(failed.waits_seconds) * 1000).toISOString(), detail: "Waiting for a subscription to reset." };
     }
     const cause = failed?.reason ?? read.problem ?? "the session stopped before producing a report";
     // NOTHING SAVED AND NOTHING REPORTED: one retry, then one line on her desk (afterZeroRun). Never progressed:false,
@@ -962,6 +1011,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     // ask stays done; an ask it saved as IN_PROGRESS is parked again below, so only the unfinished work runs again.
     const asks = earlier.asks ?? [];
     partWay = cause;
+    if (failed?.model_unavailable || failed?.waits_seconds) partWayBar = barred(failed.waits_seconds ?? 1800);
     // Usage ran out under a run that had already saved progress: that is a wait, not one of its turns.
     if ((failed?.model_unavailable || failed?.waits_seconds) && !onlyOurWaits(asks) && ourWaits < OUR_WAIT_MAX) {
       ourWaits += 1;
@@ -1068,7 +1118,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     if (giveBack) ourWaits += 1;
   }
   await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1")
-    .bind(card.id, JSON.stringify({ ...report, ...(ourWaits ? { our_waits: ourWaits } : {}), ...(zero && earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}), ...(earlier.question_send_failures ? { question_send_failures: earlier.question_send_failures } : {}), ...(earlier.continuations ? { continuations: earlier.continuations } : {}) })).run();
+    .bind(card.id, JSON.stringify({ ...report, ...(partWayBar ? { github_barred_until: partWayBar } : {}), ...(ourWaits ? { our_waits: ourWaits } : {}), ...(zero && earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}), ...(earlier.question_send_failures ? { question_send_failures: earlier.question_send_failures } : {}), ...(earlier.continuations ? { continuations: earlier.continuations } : {}) })).run();
   // A DAILY LIMIT CANNOT CHANGE ON A RETRY: the card stops on the first try and tells him (stopOnDailyLimit). Never a hold
   // that re-runs by itself after midnight: a briefing is on demand only, and he must hear today that it will not happen.
   const limit = zero ? await dailyLimitHit(env, run.id, report.asks) : null;
@@ -1243,6 +1293,13 @@ export function sessionEmail(title: string, reply: string, chiefSpendSummary?: s
 
 /** `row` is the session as stored now, given only when it really ran: its reply goes back to the sweep with the block. */
 async function stopSession(env: Env, card: SessionCard, reason: BlockReason, detail: string, row?: PartnerSessionRow, runLimitUnfinished?: readonly string[]): Promise<SessionOutcome> {
+  // A look that could not run is closed, not blocked: no partner hears of it, and the next one waits its hour. Looks
+  // that never finish are what the asleep alarm reads (services/chiefHealth.ts).
+  if (isLookTitle(card.title)) {
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED', next_action = ?2, updated_at = ?3 WHERE id = ?1")
+      .bind(card.id, `The look did not finish: ${detail}`.slice(0, 500), new Date().toISOString()).run();
+    return { finished: true, blocked: false, progressed: false, detail: "The look did not finish." };
+  }
   const chief = chiefSessionFor(card.owner_id);
   const who = BLOCK_PROVIDERS.find((provider) => provider === chief?.principal.firstName.toUpperCase());
   const description = await blockCard(env, card, {
@@ -1386,7 +1443,7 @@ export async function steerChiefAfterApproval(env: Env, cardId: string, approval
   if (live?.status === "CLAIMED") return null;
   if (live?.status === "QUEUED") await abandonRun(env, live.id, `The owner approved ${approvalId}; the session restarts with it.`);
   await env.WP_OS_DB.batch([
-    env.WP_OS_DB.prepare("UPDATE partner_session SET run_count = 0 WHERE work_card_id = ?1").bind(cardId),
+    env.WP_OS_DB.prepare("UPDATE partner_session SET run_count = 0, partner_words = 1 WHERE work_card_id = ?1").bind(cardId),
     env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', lease_until = NULL WHERE id = ?1").bind(cardId),
   ]);
   const parked = await parkSession(env, card, (await readSession(env, cardId))!, "the owner's approval");
@@ -1443,9 +1500,9 @@ export async function redirectSession(env: Env, cardId: string, words: string, f
   const answering = list(row.asked_json).length > list(row.answers_json).length;
   const report = answeredReport(row);
   if (answering) {
-    await env.WP_OS_DB.prepare("UPDATE partner_session SET answers_json = ?2, run_count = 0, report_json = ?3 WHERE work_card_id = ?1").bind(cardId, JSON.stringify([...list(row.answers_json), said]), report).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET answers_json = ?2, run_count = 0, partner_words = 1, report_json = ?3 WHERE work_card_id = ?1").bind(cardId, JSON.stringify([...list(row.answers_json), said]), report).run();
   } else {
-    await env.WP_OS_DB.prepare("UPDATE partner_session SET corrections_json = ?2, run_count = 0, report_json = ?3 WHERE work_card_id = ?1").bind(cardId, JSON.stringify([said, ...list(row.corrections_json)]), report).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET corrections_json = ?2, run_count = 0, partner_words = 1, report_json = ?3 WHERE work_card_id = ?1").bind(cardId, JSON.stringify([said, ...list(row.corrections_json)]), report).run();
   }
   await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', lease_until = NULL WHERE id = ?1").bind(cardId).run();
   const fresh = (await readSession(env, cardId))!;

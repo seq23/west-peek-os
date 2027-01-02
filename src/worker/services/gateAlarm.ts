@@ -63,7 +63,9 @@ export async function alarmGateUnreadable(env: Env, gate: GateName, error: unkno
         const { sweepIdentity } = await import("./workSweep");
         const turn = await fileChiefTurn(env, sweepIdentity(firmScope), "aie_wren", "SCHEDULE",
           `A send gate cannot be read: ${name}. ${why} The error: ${detail}. Find the cause, fix it or get it fixed, and check daily until a send passes this gate again.`,
-          firmScope, `Stuck: ${name} cannot be read`);
+          firmScope, `Stuck: ${name} cannot be read`, undefined,
+          // Nothing is sent until it is read, so it never waits for a spent Claude.
+          { also: (cardId) => [env.WP_OS_DB.prepare("UPDATE work_card SET priority = 'HIGH' WHERE id = ?1").bind(cardId)] });
         card = turn.card;
         await markDone(env, firmScope, "gate.alarm_turn", gate, { card });
       } catch { /* Wren is off or her turn cannot be filed: the developer is still told below. */ }
