@@ -4,6 +4,6 @@
 
 Built: one wait is now up to 270 seconds (30 on the agy seat, whose tool limit is not published) and ends the moment the helper is done; turns are 40 tool calls + 20. Token and two-hour limits unchanged.
 
-Also, from #991's review: an Approve tapped while a session runs marks the next one as the partner's, and a check's next repeat is routine again.
+Also, from #991's review: an Approve tapped while a session runs marks the next one as the partner's, and the mark is cleared once a session has worked his words, not before.
 
 PROVEN by tests/chiefSendTimeout.test.ts, tests/agentWake.test.ts and tests/ownCheckOneCard.test.ts. UNPROVEN until live: turn-limit stops on the day after it deploys (`subscription_seat_run.output_text LIKE '%reached its turn limit%'`).

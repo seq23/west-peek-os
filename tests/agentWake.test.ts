@@ -1,3 +1,4 @@
+import { continueOwnCheck } from "../src/worker/services/dailySessions";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
@@ -493,7 +494,53 @@ describe("while West Peek's Claude is out", () => {
     await runPartnerSessionCard(env, await cardRow(id), at(0));
     await run("UPDATE subscription_seat_run SET status = 'CLAIMED' WHERE work_card_id = ?1", id);
     expect(await steerChiefAfterApproval(env, id, "apr_1")).toBeNull();
-    expect(await first("SELECT s.partner_words, r.status FROM partner_session s JOIN subscription_seat_run r ON r.id = s.current_run_id WHERE s.work_card_id = ?1", id)).toEqual({ partner_words: 1, status: "CLAIMED" });
+    expect(await first("SELECT s.partner_words, r.status FROM partner_session s JOIN subscription_seat_run r ON r.id = s.current_run_id WHERE s.work_card_id = ?1", id)).toEqual({ partner_words: 2, status: "CLAIMED" });
+  });
+
+  describe("a partner's words stay urgent until a session has worked them", () => {
+    const words = async (id: string) => (await first<{ w: number }>("SELECT partner_words AS w FROM partner_session WHERE work_card_id = ?1", id))!.w;
+    const ends = async (id: string, report: Record<string, unknown>) => {
+      const r = await runOf(id);
+      await run("UPDATE subscription_seat_run SET status = 'REPORTED', output_text = ?2, reported_at = ?3 WHERE id = ?1", r.id, JSON.stringify({ phase: "SESSION", reply: "r", remember: [], ...report }), iso(900));
+      await runPartnerSessionCard(env, await cardRow(id), at(900));
+    };
+    const ok = (status: string) => ({ status: "ok", asks: [{ words: "a", status, why: "x", ...(status === "WAITING" ? { wait: { kind: "TIME", until: iso(90_000), why: "x" } } : {}) }] });
+    const spent = { status: "failed", reason: "every seat is out of usage", waits_seconds: 3600, asks: [] };
+    const corrected = async () => {
+      const id = await dailyCheck();
+      await runPartnerSessionCard(env, await cardRow(id), at(0));
+      await redirectSession(env, id, "Leave the bank out of it", principal);
+      return id;
+    };
+    const repeat = () => continueOwnCheck(env, "aie_wren", "The daily check", "west-peek", at(1000));
+
+    it("a run that found no usage, then the check's repeat: still his, and a backup seat takes it", async () => {
+      const id = await corrected();
+      await ends(id, spent);
+      expect((await repeat())?.id).toBe(id);
+      expect(await words(id)).toBe(1);
+      await run("UPDATE work_card SET lease_until = NULL, waiting_until = NULL WHERE id = ?1", id);
+      await runPartnerSessionCard(env, await cardRow(id), at(1000));
+      expect(await macTakes(id)).toBe(true);
+    });
+
+    it("a run that ended well makes the next repeat routine; one with work still open does not", async () => {
+      const done = await corrected();
+      await ends(done, ok("NOT_DONE"));
+      expect(await words(done)).toBe(0);
+      const open = await corrected();
+      await ends(open, ok("IN_PROGRESS"));
+      expect(await words(open)).toBe(1);
+    });
+
+    it("an Approve tapped while a run was going outlives that run's good end", async () => {
+      const id = await dailyCheck();
+      await runPartnerSessionCard(env, await cardRow(id), at(0));
+      await run("UPDATE subscription_seat_run SET status = 'CLAIMED' WHERE work_card_id = ?1", id);
+      await steerChiefAfterApproval(env, id, "apr_1");
+      await ends(id, ok("NOT_DONE"));
+      expect(await words(id)).toBe(1);
+    });
   });
 
   it("runs the rescue of a partner's own blocked ask, while the rescue of routine work waits", async () => {

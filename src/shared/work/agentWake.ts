@@ -54,7 +54,7 @@ export const LOOK_RUN_LAST = `EXISTS (SELECT 1 FROM work_card c WHERE c.id = sub
  * URGENT, on `subscription_seat_run`, from what is already stored and never from words: a partner's own email or page
  * ask, a session their reply or Approve restarted, a card a partner asked for, or a card marked high. Pure SQL.
  */
-export const URGENT_SESSION = `(EXISTS (SELECT 1 FROM partner_session p WHERE p.work_card_id = subscription_seat_run.work_card_id AND (p.source IN ('EMAIL', 'PAGE') OR p.partner_words = 1))
+export const URGENT_SESSION = `(EXISTS (SELECT 1 FROM partner_session p WHERE p.work_card_id = subscription_seat_run.work_card_id AND (p.source IN ('EMAIL', 'PAGE') OR p.partner_words > 0))
   OR EXISTS (SELECT 1 FROM work_card c WHERE c.id = subscription_seat_run.work_card_id
               AND (COALESCE(c.requested_by_email, '') <> '' OR c.priority IN ('HIGH', 'CRITICAL', 'URGENT'))))`;
 
@@ -82,7 +82,7 @@ export const IMPORTANT_SESSION = `(${URGENT_SESSION}
 export const RESCUE_IS_HIGH = `UPDATE work_card SET priority = 'HIGH' WHERE id = ?1 AND priority NOT IN ('HIGH', 'CRITICAL', 'URGENT')
   AND EXISTS (SELECT 1 FROM work_card s WHERE s.id = ?2 AND (COALESCE(s.requested_by_email, '') <> '' OR s.due_at IS NOT NULL
     OR s.priority IN ('HIGH', 'CRITICAL', 'URGENT')
-    OR EXISTS (SELECT 1 FROM partner_session p WHERE p.work_card_id = s.id AND (p.source IN ('EMAIL', 'PAGE') OR p.partner_words = 1))))`;
+    OR EXISTS (SELECT 1 FROM partner_session p WHERE p.work_card_id = s.id AND (p.source IN ('EMAIL', 'PAGE') OR p.partner_words > 0))))`;
 
 /** The claimer's name on the runner (.github/workflows/local-jobs-runner.yml). */
 export const GITHUB_DEVICE = "gh-runner-jobs";

@@ -155,7 +155,7 @@ export async function continueOwnCheck(env: Env, employeeId: string, request: st
   const report = parsed<{ asks?: SessionAsk[] }>(keep.report_json, {});
   const next = keep.report_json === null ? null : JSON.stringify({ ...report, asks: (report.asks ?? []).map((a) => lookedAtBy(a, at)), continuations: 0 });
   const [, card] = await db.batch([
-    db.prepare(`UPDATE partner_session SET run_count = 0, partner_words = 0, report_json = ?3 WHERE work_card_id = ?1 AND report_json IS ?4
+    db.prepare(`UPDATE partner_session SET run_count = 0, report_json = ?3 WHERE work_card_id = ?1 AND report_json IS ?4
         AND EXISTS (SELECT 1 FROM work_card WHERE id = ?1 AND ${IDLE_SQL})`).bind(keep.id, at, next, keep.report_json),
     db.prepare(`UPDATE work_card SET lease_until = NULL, waiting_until = NULL, waiting_for = NULL, work_attempts = 0 WHERE id = ?1 AND ${IDLE_SQL}
         AND EXISTS (SELECT 1 FROM partner_session s WHERE s.work_card_id = ?1 AND s.report_json IS ?3)`).bind(keep.id, at, next),

@@ -1026,6 +1026,11 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   report.asks = report.asks.map((ask) => ask.status === "NOT_DONE" && ask.why === "CHIEF_TOOL_LIMIT"
     ? { ...ask, status: "IN_PROGRESS" }
     : ask);
+  // His words are worked once a session that carried them ends well with nothing left running; only then is the next one routine.
+  if (read.report?.status === "ok") {
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET partner_words = CASE WHEN partner_words = 2 THEN 1 WHEN ?3 THEN partner_words ELSE 0 END WHERE work_card_id = ?1 AND current_run_id = ?2")
+      .bind(card.id, run.id, report.asks.some((ask) => ask.status === "IN_PROGRESS") ? 1 : 0).run();
+  }
   // AN ALERT CARD CLOSES ONLY WITH PROOF (30 Dec 2026): a DONE ask that names none is still open work.
   const alert = await holdsAlert(env, card.id);
   if (alert) report.asks = report.asks.map((ask) => ask.status === "DONE" && !ask.proof && !ask.settled
@@ -1441,8 +1446,9 @@ export async function steerChiefAfterApproval(env: Env, cardId: string, approval
   if (!card || !row || card.kind !== PARTNER_SESSION_KIND || card.state === "CANCELLED") return null;
   const live = row.current_run_id ? await readRun(env, row.current_run_id) : null;
   // A session is running: it cannot take the yes, but the next one is the partner's ask and never waits for a spent Claude.
+  // 2 = said while a run was going: that run's good end leaves it at 1, for the run that carries it.
   if (live?.status === "CLAIMED") {
-    await env.WP_OS_DB.prepare("UPDATE partner_session SET partner_words = 1 WHERE work_card_id = ?1").bind(cardId).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET partner_words = 2 WHERE work_card_id = ?1").bind(cardId).run();
     return null;
   }
   if (live?.status === "QUEUED") await abandonRun(env, live.id, `The owner approved ${approvalId}; the session restarts with it.`);
