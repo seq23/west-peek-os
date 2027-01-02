@@ -15,7 +15,7 @@ export const employeesGuide: PageGuide = {
     { name: "Former employees", testid: "lounge-retired", shows: "who was retired, with advice on whether to bring them back." },
     { name: "Editing", testid: "employee-detail-anchor", shows: "the open employee — current work, recent runs, scorecard, lifecycle, manager review, history." },
     { name: "Handoffs", testid: "handoffs-panel", shows: "cards one employee wants to pass to another, waiting on you." },
-    { name: "Department rooms", testid: "rooms-panel", shows: "each department's room and its announcements." },
+    { name: "Team rooms", testid: "rooms-panel", shows: "each team's room and its announcements. Rooms keep the names they were opened with." },
   ],
   acts: [
     {
@@ -51,7 +51,7 @@ export const employeesGuide: PageGuide = {
         { do: "Press **Open** on an employee under **The teams**", then: "their card opens below: what they are doing and costing." },
         { do: "Press **Compute scorecard (last 30 days)**, then **Record review**", then: "the scorecard is worked out and a manager review recorded with a finding and a disposition." },
         { do: "Under **Handoffs**, press **Accept** on a card an employee asked for", then: "the card moves to them; Reject leaves it where it is." },
-        { do: "Under **Department rooms**, press **Post announcement**", then: "it posts to the open department room." },
+        { do: "Under **Team rooms**, press **Post announcement**", then: "it posts to the open department room." },
         { do: "Under **Former employees**, press **Bring back**", then: "a retired employee returns; Should we? asks first." },
       ],
     },
