@@ -16,7 +16,8 @@
 ## Not built
 - The old digest redraft (`applyTlcDraftReply`) has no caller in production, so nothing retries it. Her note on a draft
   goes through `redraftFor`.
-- Fallback words stored before this change carry no mark, so they are not rewritten.
+- Fallback words stored before this change carry no mark: such a row counts as plain only when its page reads exactly as the plain fallback for that brand and topic.
+- The PR job that walks the chief's messages on a phone has 20 minutes, not 12: a normal run takes about 10.
 - Steps `hold-snapshot` and `hold-live` stay open on the task sheet.
 
 ## Proof

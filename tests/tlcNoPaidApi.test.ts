@@ -173,7 +173,7 @@ describe("sample words written while no seat could run are written again when on
     const deps = { writer: async () => ({ ok: false, text: "" }) };
     const plain = fallbackWords("Fixture Co", "A fixture topic").segmentTitle;
     const ids: Record<string, string> = {};
-    for (const k of ["untouched", "asked", "noted", "approved"]) {
+    for (const k of ["untouched", "asked", "noted", "approved", "unmarked", "legacy", "herown"]) {
       await DB.prepare("INSERT INTO tlc_deal (id, event_id, brand, contact_email, contact_source_url, why_fit, stage, drip_step, firm_scope) VALUES (?1, 'tlc_fb', 'Fixture Co', ?2, 'https://example.test', 'made up', 'PITCHED', 1, 'west-peek')").bind(`tld_${k}`, `${k}@fixture.example`).run();
       const deal = (await DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(`tld_${k}`).first<never>())!;
       const built = await buildSamples(env(), deal, ev, {}, deps);
@@ -185,6 +185,12 @@ describe("sample words written while no seat could run are written again when on
         .bind(`tbr_${k}`, `tld_${k}`, `Hi Sam, your segment is "${plain}".`, state, note, approved, ids[k]).run();
     };
     await reply("asked", "NOTIFIED", null, null);
+    // Stored before the mark: the fallback as it was saved, the older three-phrase shape, and words that are not the fallback.
+    const stored = (k: string, json: string) => DB.prepare("UPDATE tlc_samples SET input_json = ?2 WHERE id = ?1").bind(ids[k], json).run();
+    await stored("unmarked", JSON.stringify(fallbackWords("Fixture Co", "A fixture topic")));
+    await stored("legacy", JSON.stringify({ reach: "founders" }));
+    await stored("herown", JSON.stringify({ ...fallbackWords("Fixture Co", "A fixture topic"), segmentTitle: "Her own title" }));
+    await reply("legacy", "NOTIFIED", null, null);
     await reply("noted", "DRAFTED", "shorter please", null);
     await reply("approved", "NOTIFIED", null, '["Sequoia"]');
 
@@ -199,9 +205,13 @@ describe("sample words written while no seat could run are written again when on
     expect(await segment("asked")).toBe("Wiring the fixture in");
     expect(await segment("noted")).toBe(plain);
     expect(await segment("approved")).toBe(plain);
+    expect(await segment("unmarked"), "a plain row stored before the mark is found by what it says").toBe("Wiring the fixture in");
+    expect(await segment("legacy")).toBe("Wiring the fixture in");
+    expect(await segment("herown"), "words that are not the fallback are never replaced").toBe("Her own title");
     const row = (id: string) => DB.prepare("SELECT state, notice_ref, draft_body FROM tlc_brand_reply WHERE id = ?1").bind(id).first<{ state: string; notice_ref: string | null; draft_body: string }>();
     expect(await row("tbr_asked"), "she is asked again, about the words she will now see").toEqual({ state: "DRAFTED", notice_ref: null, draft_body: 'Hi Sam, your segment is "Wiring the fixture in".' });
     expect((await row("tbr_approved"))!.state).toBe("NOTIFIED");
+    expect((await row("tbr_legacy"))!.draft_body, "an older row's draft is rewritten, never emptied").toBe('Hi Sam, your segment is "Wiring the fixture in".');
   });
 
   it("an answer that breaks the words' rules is never recorded as words written for the brand", async () => {
@@ -212,13 +222,15 @@ describe("sample words written while no seat could run are written again when on
     const deal = (await DB.prepare("SELECT * FROM tlc_deal WHERE id = 'tld_junk'").first<never>())!;
     const built = await buildSamples(env(), deal, ev, {}, { writer: async () => ({ ok: false, text: "" }) });
     if (!built.ok) throw new Error(built.detail);
+    // Stored before the mark: it is asked once too, and then marked so the next pass leaves it.
+    await DB.prepare("UPDATE tlc_samples SET input_json = json_remove(input_json, '$.plain') WHERE id = ?1").bind(built.row.id).run();
     let asked = 0;
     const junk = { writer: async () => { asked += 1; return { ok: true, text: "no words here" }; } };
     await renderPlannedSamples(env(), "west-peek", junk);
     const once = asked;
     await renderPlannedSamples(env(), "west-peek", junk);
     const kept = (await DB.prepare("SELECT input_json FROM tlc_samples WHERE id = ?1").bind(built.row.id).first<{ input_json: string }>())!.input_json;
-    expect(kept).not.toContain('"plain"');
+    expect(kept).toContain('"plain":false');
     expect(asked, "one answer is its go: it is not asked again every pass").toBe(once);
     const notes = await DB.prepare("SELECT COUNT(*) AS n FROM tlc_samples_revision WHERE samples_id = ?1 AND what_changed LIKE 'Words written for the brand%'").bind(built.row.id).first<{ n: number }>();
     expect(notes!.n).toBe(0);

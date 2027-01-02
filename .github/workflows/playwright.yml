@@ -138,7 +138,8 @@ jobs:
     name: Chief messages at 390 px
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    # 20, not 12: a normal run takes about 10 min, and a slow Chromium install alone cancelled one at 12.
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
