@@ -770,3 +770,24 @@ card blocked in BUILD with a green check and no recorded approval, read the live
 records the merge and what was seen, marks the card done, records no approval and emails nobody (tell the partner with
 the developer-email door). It refuses a held card, an unmerged or unread pull request, and a preview-first card with no
 recorded partner yes: those stay open (migrations 0219 and 0220).
+
+## The outside grader's door (1 Jan 2027)
+
+Boss OS's grader, its own Worker on the same Cloudflare account, checks each morning that Wren and Walker can really
+act. It reaches this repo through one named entrypoint, `GraderDoor` (`src/worker/graderDoorEntrypoint.ts`), which has
+no URL: only a service binding can call it. The logic is `src/worker/services/graderDoor.ts`.
+
+| Call | What it does | What comes back |
+|---|---|---|
+| `fileTest({agent, day, nonce, word})` | Puts a TEST `.eml` with today's word in an attached file into the document store and opens it with the chief's own mail reader; files one TEST card to an active worker, stowed in the same transaction; sends the ring to `grader@sequoiataylor.com` | `{filed}` |
+| `evidence({agent, day, nonce})` | Reads this door's own TEST card back, and whether the chief has finished a turn in the last 26 hours | the word read (or `unread`), and `recent`, `none`, `seat_used_up` or `failing` |
+| `stats(from, to)` | Counts the chiefs' subscription seat runs in a range of at most 15 days | counts and a time, per chief |
+
+- No model turn is spent. The three powers are the code a chief's turn uses, and whether a turn can be taken is read
+  from turns already run. The claimer's "has run out of usage and said:" is read as a used-up seat, never a failure.
+- Nothing else leaves: no name, card text, mail text or LP data. A card's title is returned only when this door wrote
+  it, rebuilt from a 12-character code.
+- A chief who is not `ACTIVE` is not tested (`filed: false`). At most 12 TEST cards are filed in 24 hours.
+- The test cards are `CANCELLED` with `NO_ACTION_NEEDED`, so they are on no list and the stowed purge removes them.
+- The ring is the one address outside the firm the lane check clears for it, alone and with no attachment.
+
