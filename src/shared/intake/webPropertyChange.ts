@@ -1,4 +1,5 @@
 import { forcePhraseIn, preApprovalIn } from "../work/approvalReply";
+import { splitQuoted } from "./replyBody";
 import { sentencesOf, vetoOf } from "../text/wholeSentence";
 
 /**
@@ -448,6 +449,8 @@ export function parseWebPropertyAsk(subject: string, body: string, registry: rea
   const target: WebProperty | null = property ?? (readAsBuild && readAsBuild !== "UNRESOLVED" ? readAsBuild : null);
   const unresolved = !target && ((addressee === "Porter" && THE_SITE.test(written)) || readAsBuild === "UNRESOLVED");
   if (!folder && !file && !target && !unresolved) return null;
+  // Only what the partner typed can approve: a quoted or forwarded block under it is data (p0-split).
+  const typed = splitQuoted(written).written;
   return {
     drive_folder_id: folder?.[1] ?? null,
     drive_folder_url: folder ? folder[0]!.replace(/[.,;:]+$/, "") : null,
@@ -457,8 +460,8 @@ export function parseWebPropertyAsk(subject: string, body: string, registry: rea
     site: target?.site ?? null,
     ...(parts.length ? { parts } : {}),
     ask,
-    pre_approval: preApprovalIn(written),
-    force: forcePhraseIn(written),
+    pre_approval: preApprovalIn(typed),
+    force: forcePhraseIn(typed),
     addressee,
     property_unresolved: unresolved,
     preview_first: previewFirstIn(written),

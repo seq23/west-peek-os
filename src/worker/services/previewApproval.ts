@@ -23,6 +23,7 @@ import { employeeSenderHeader } from "../../shared/registry/employeeMail";
 import { unsubscribeHeaders } from "../../shared/email/unsubscribe";
 import { footerAtSend } from "./outsideFooter";
 import { hasAskedToStop } from "./outsideStop";
+import { agentMailRefusal } from "./agentMailGate";
 import { sponsorMailRefusal } from "./sponsorMailGate";
 import { partnerByFirmUserId, type Partner } from "../../shared/registry/partners";
 import { notifyQuietly } from "./notifications";
@@ -630,7 +631,7 @@ export async function decidePreview(
   let detail: string;
 
   if (input.action === "SEND") {
-    const result = await sendApproved(env, { ...row, recipient: to });
+    const result = await sendApproved(env, { ...row, recipient: to }, input.byFirmUserId);
     sent = result.sent;
     /*
      * NEVER A SILENT 'SENT' WITH NOTHING DELIVERED. The row was claimed as SENT a moment ago
@@ -719,8 +720,11 @@ export async function decidePreview(
  * non-partner recipient without a marker naming that exact address, so this is the only way bytes
  * reach an outsider — and the marker is a shallow copy of the env, never a mutation, so one
  * request's approval cannot leak into another's send in the same isolate.
+ *
+ * HER YES IS NOT HIS: mail signed as Scooter still waits for Scooter, asked of the finished letter right before the
+ * transport (services/agentMailGate.ts).
  */
-async function sendApproved(env: Env, row: PreviewApprovalRow): Promise<EmailSendResult> {
+async function sendApproved(env: Env, row: PreviewApprovalRow, approvedBy: string): Promise<EmailSendResult> {
   const marker: ApprovedSendMarker = { approvalId: row.id, recipient: row.recipient };
   const approvedEnv = { ...env, [APPROVED_SEND_ENV_KEY]: marker } as Env;
   // 0239: the cc frozen on the row when it was filed; partners only (ccList), never the recipient.
@@ -769,6 +773,8 @@ async function sendApproved(env: Env, row: PreviewApprovalRow): Promise<EmailSen
     const wire = words === row.body_text
       ? payload
       : { ...payload, text: words, html: undefined, headers: { ...thread?.headers, ...unsubscribeHeaders(words) } };
+    const held = await agentMailRefusal(env, { from: wire.from, to: [wire.to], cc, text: wire.text, html: wire.html }, { firmUserId: approvedBy });
+    if (held) return { sent: false, provider: "resend", provider_message_id: null, detail: held.why };
     const result = isCloudflareEmailEnabled(env)
       ? await sendViaCloudflare(approvedEnv, wire)
       : await sendViaResend(approvedEnv, wire);

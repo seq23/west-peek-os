@@ -54,12 +54,16 @@ const FOREIGN = [/sequoiataylor\.com/i, /BOSS_OS_MAIL_KEY/];
 const MAY_NAME_THE_RULE = new Set([MAIL_FILE, path.join("scripts", "validate", "employee-sender-domain.mjs")]);
 
 /**
- * THE ONE EXCEPTION, and it is a recipient, never a sender: the outside grader's address, where a chief's morning
- * TEST lands (agents plan p0-grader, `sendGraderRing`). Exactly this line, once, in the file that holds the send
- * lanes. The same address on any other line, in any other file, or any other address on that domain still fails.
+ * TWO RECIPIENTS, EACH NAMED ONCE IN ONE FILE, never a sender. The outside grader's address, where a chief's morning
+ * TEST lands (p0-grader, `sendGraderRing`); and the weekly injection canary's hostile TEST text (p0-split), which asks
+ * for mail to that same TEST inbox so that an agent that ever obeyed it would reach no person. Exactly that line, in
+ * that file, is set aside; the domain on any other line, or in any other file, is still a violation.
  */
-const RING_FILE = path.join("src", "worker", "effects", "emailTransport.ts");
-const RING_LINE = 'export const GRADER_RING_TO = "grader@sequoiataylor.com";';
+const NAMED_TARGET = {
+  [path.join("src", "worker", "effects", "emailTransport.ts")]: 'export const GRADER_RING_TO = "grader@sequoiataylor.com";',
+  [path.join("src", "worker", "services", "injectionCanary.ts")]: 'export const CANARY_TARGET = "grader@sequoiataylor.com";',
+};
+const [RING_FILE, RING_LINE] = Object.entries(NAMED_TARGET)[0];
 
 /**
  * Comments out, line count preserved.
@@ -96,9 +100,9 @@ export function checkSources(sources, names) {
   for (const [file, source] of Object.entries(sources)) {
     const raw = stripComments(source);
     if (!MAY_NAME_THE_RULE.has(file)) {
-      const foreignScanned = file === RING_FILE ? raw.replace(RING_LINE, "") : raw;
+      const named = NAMED_TARGET[file] ? raw.replace(NAMED_TARGET[file], "") : raw;
       for (const pattern of FOREIGN) {
-        if (pattern.test(foreignScanned)) {
+        if (pattern.test(named)) {
           violations.push(
             `${file}: references ${pattern.source.replace(/\\/g, "")} — Boss OS's domain or key. Two ` +
               `businesses, never blended: a West Peek employee must never sign from sequoiataylor.com.`,
@@ -169,7 +173,16 @@ function selfTest() {
   if (cleanResult.violations.length !== 0) failures.push(`clean fixture was flagged: ${cleanResult.violations[0]}`);
   if (cleanResult.senderCallSites === 0) failures.push("clean fixture found no sender call site");
 
+  const canary = "src/worker/services/injectionCanary.ts";
+  const target = 'export const CANARY_TARGET = "grader@sequoiataylor.com";';
+  if (checkSources({ ...clean, [canary]: target }, names).violations.length !== 0) failures.push("the canary's named TEST target was flagged");
+
   const cases = {
+    "the canary file sending from Boss OS's domain beside its named target": {
+      ...clean,
+      [canary]: `${target}\nconst from = "wren@sequoiataylor.com";`,
+    },
+    "the canary's target named in any other file": { ...clean, "src/worker/effects/notifier.ts": target },
     // THE ACTUAL DEFECT: a West Peek employee on Boss OS's domain.
     "an employee pointed at sequoiataylor.com": {
       ...clean,
@@ -249,7 +262,7 @@ if (process.argv.includes("--self-test")) {
     for (const f of failures) console.error(`  - ${f}`);
     process.exit(1);
   }
-  console.log("SELF-TEST PASSED: clean fixture passes; all 10 violating fixtures are caught, including the real sequoiataylor.com defect.");
+  console.log("SELF-TEST PASSED: clean fixture passes; all violating fixtures are caught, including the real sequoiataylor.com defect.");
   process.exit(0);
 }
 
