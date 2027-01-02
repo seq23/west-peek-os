@@ -425,7 +425,6 @@ async function whereTheEmailIs(env: Env, chief: ChiefActor, cardId: string): Pro
   return mail ? `This card has no email of its own. It came from card ${parent.id}, which has one: call read_eml with that card_id.` : none;
 }
 
-/** The stored email behind a card, found by the card alone: no caller ever names a storage key. A read that fails is refused, never an empty email. */
 /** A stored .eml, opened: null when it is not there or nothing in it can be read. The grader's read test opens its fixture here too. */
 export async function readStoredEml(env: Env, r2Key: string): Promise<Awaited<ReturnType<typeof readMail>> | null> {
   const stored = env.WP_OS_DOCUMENTS ? await env.WP_OS_DOCUMENTS.get(r2Key) : null;
@@ -434,6 +433,7 @@ export async function readStoredEml(env: Env, r2Key: string): Promise<Awaited<Re
   return mail.problem && !mail.text ? null : mail;
 }
 
+/** The stored email behind a card, found by the card alone: no caller ever names a storage key. A read that fails is refused, never an empty email. */
 export async function chiefReadEml(env: Env, chief: ChiefActor, cardId: string): Promise<{ text: string } | CardResult> {
   const card = await readCard(env, cardId);
   if (!card || card.firm_scope !== chief.firmScope) return no("CARD_NOT_FOUND", 404);

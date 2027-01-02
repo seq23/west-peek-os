@@ -2,26 +2,31 @@
  * THE OUTSIDE GRADER'S DOOR INTO WEST PEEK OS (agents plan p0-grader, her ask 1 Jan 2027). Boss OS's grader is its own
  * Worker and reaches this only through a service binding on this Cloudflare account. Each morning it asks Wren and
  * Walker for a harmless TEST of three powers: open an attached file in a stored email, file a card to a worker, send a
- * mail. No model turn is spent: each power is the code the chief's own turn uses. Only pass or fail evidence and
- * counts go back: never a name, a card's words, mail text or LP data.
+ * mail. No model turn is spent, so no chief's own turn runs and what each TEST proves is narrower than the power:
+ * read is a fixture this door stores, opened by the reader behind the chief's mail-read tool (no mail is received);
+ * card is the filing every card goes through, made by the system and not by the chief's tool; send is its own sender
+ * to one fixed address over the same mail transport and chief address, not the partner-mail tool. Only pass or fail
+ * evidence and counts go back: never a name, a card's words, mail text or LP data.
  * Copied from Boss OS's grader door (src/worker/boss/agents/graderDoor.ts), over this repo's own tables.
  */
+import { QUIET_AFTER_HOURS, judgeStuck, turnOutcome } from "../../shared/work/chiefHealth";
+import { readPartnerSessionReport } from "../../shared/work/localJobs";
 import type { Env } from "../env";
-import { judgeStuck } from "../../shared/work/chiefHealth";
+import { appendEvent, claimEvent } from "../events";
 import { readStoredEml } from "./chiefCards";
+import { operatingStopped } from "./chiefControls";
+import { HEALTH_CHIEFS, finishedTurns, quiet } from "./chiefHealth";
 import { sendGraderRing } from "./execEmail";
 import { sweepIdentity } from "./workSweep";
 import { fileWorkCard } from "./workCards";
 
 export type GraderAgent = "wren" | "walker";
 export interface GraderTest { agent: GraderAgent; day: string; nonce: string; word: string; broken?: boolean }
-export type GraderTurn = "recent" | "none" | "seat_used_up" | "failing";
+export type GraderTurn = "recent" | "none" | "seat_used_up" | "failing" | "stopped";
+export type GraderPower = "read" | "card" | "ring";
 export interface GraderRunStats { runs: number; failed: number; overdue: number; good: number; firstActionMs: number | null }
 
-const CHIEFS: Record<GraderAgent, { id: string; name: string }> = {
-  wren: { id: "aie_wren", name: "Wren" },
-  walker: { id: "aie_walker", name: "Walker" },
-};
+const CHIEFS: Record<GraderAgent, (typeof HEALTH_CHIEFS)[number]> = { wren: HEALTH_CHIEFS[0], walker: HEALTH_CHIEFS[1] };
 const CODE = /^[0-9a-f]{12}$/;
 const DAY_MS = 86_400_000;
 /** Baseline is 14 days; nothing longer is ever counted. */
@@ -30,8 +35,8 @@ const MAX_RANGE_MS = 15 * DAY_MS;
 export const TURN_FRESH_MS = 26 * 3_600_000;
 /** Two chiefs file one card each a morning; a caller asking for more than this is not the grader. */
 const MAX_TEST_CARDS_A_DAY = 12;
-/** What the Mac claimer writes when a seat has nothing left (scripts/claimer/subscription-seat-claimer.mjs). */
-export const SEAT_USED_UP = "has run out of usage and said:";
+/** The most rings one chief is sent in a UTC day: the filing window asks three times. */
+const RING_TRIES_A_DAY = 3;
 const TITLE = "TEST grader ";
 
 function chiefOf(test: { agent: string; day: string; nonce: string }) {
@@ -98,12 +103,33 @@ async function cardPower(env: Env, test: GraderTest, chief: { id: string; name: 
 }
 
 /**
- * Ask for the three TESTs. Each power is tried on its own: one that fails leaves no evidence and reads red, and the
- * others are still tried. A chief who is not active cannot be given the test at all.
+ * Send: one ring for each pair of codes. A slot is claimed before anything is sent, so a card store or an event that
+ * fails afterwards can never turn the morning's retries, or a caller's, into a flood.
  */
-export async function fileGraderTest(env: Env, test: GraderTest, now: Date = new Date()): Promise<{ filed: boolean }> {
+async function ringPower(env: Env, test: GraderTest, chief: { id: string; name: string }, word: string, now: Date): Promise<boolean> {
+  const done = `evt_grader_rang_${test.nonce}_${word}`;
+  if (await env.WP_OS_DB.prepare("SELECT 1 FROM event_record WHERE id = ?1").bind(done).first()) return true;
+  const about = { actorType: "system" as const, actorId: "grader", objectType: "ai_employee", objectId: chief.id };
+  for (let slot = 1; slot <= RING_TRIES_A_DAY; slot++) {
+    const id = `evt_grader_ring_${test.agent}_${now.toISOString().slice(0, 10)}_${slot}`;
+    if (!(await claimEvent(env, id, { eventType: "grader.ring_attempted", ...about }))) continue;
+    const { sent } = await sendGraderRing(env, { employee: chief.name, nonce: test.nonce, word });
+    if (sent) await claimEvent(env, done, { eventType: "grader.ring_sent", ...about });
+    return sent;
+  }
+  return false;
+}
+
+/**
+ * Ask for the three TESTs. Each power is tried on its own: one that fails is named in `failed`, and the others are
+ * still tried. Asking again with the same test does only what is not done yet, so the grader retries the same
+ * morning. While a partner's stop is on, nothing at all is stored, filed or sent. A chief who is not active cannot
+ * be given the test.
+ */
+export async function fileGraderTest(env: Env, test: GraderTest, now: Date = new Date()): Promise<{ filed: boolean; stopped?: boolean; failed?: GraderPower[] }> {
   const chief = chiefOf(test);
   if (!CODE.test(test.word)) throw new Error("grader: not a test this door takes");
+  if (await operatingStopped(env)) return { filed: false, stopped: true };
   const seat = await env.WP_OS_DB.prepare("SELECT status FROM ai_employee WHERE id = ?1").bind(chief.id).first<{ status: string }>();
   if (seat?.status !== "ACTIVE") return { filed: false };
   const recent = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card WHERE title LIKE ?1 AND created_at >= ?2")
@@ -111,32 +137,48 @@ export async function fileGraderTest(env: Env, test: GraderTest, now: Date = new
     .first<{ n: number }>();
   if ((recent?.n ?? 0) >= MAX_TEST_CARDS_A_DAY) return { filed: false };
 
-  const failed = (power: string) => (err: unknown) => {
+  const failed: GraderPower[] = [];
+  const missed = (power: GraderPower) => (err: unknown) => {
     console.error(`grader: ${test.agent} ${power} TEST failed`, err instanceof Error ? err.message.slice(0, 200) : "unknown");
+    failed.push(power);
     return null;
   };
-  const read = await readPower(env, test).catch(failed("read"));
-  await cardPower(env, test, chief, read).catch(failed("card"));
-  await sendGraderRing(env, { employee: chief.name, nonce: test.nonce, word: read ?? "unread" }).catch(failed("ring"));
-  return { filed: true };
+  const read = await readPower(env, test).catch(missed("read"));
+  if (!read && !failed.length) failed.push("read");
+  await cardPower(env, test, chief, read).catch(missed("card"));
+  const rang = await ringPower(env, test, chief, read ?? "unread", now).catch(missed("ring"));
+  if (rang === false) failed.push("ring");
+  // The chief's own hourly health check reads this (services/chiefHealth.ts). A drill fails on purpose, so says nothing.
+  if (!test.broken) {
+    await appendEvent(env, {
+      eventType: "grader.tested", actorType: "system", actorId: "grader", objectType: "ai_employee", objectId: chief.id,
+      payload: { failed, at: now.toISOString() },
+    }).catch(missed("card"));
+  }
+  return { filed: true, ...(failed.length ? { failed } : {}) };
 }
 
-const finishedSince = (env: Env, chiefId: string, since: string) =>
-  env.WP_OS_DB.prepare(
-    `SELECT status, error, reported_at AS at FROM subscription_seat_run
-      WHERE ai_employee_id = ?1 AND status IN ('REPORTED', 'FAILED') AND reported_at >= ?2
-      ORDER BY reported_at DESC LIMIT 50`,
-  ).bind(chiefId, since).all<{ status: string; error: string | null; at: string }>();
-
-/** Can the chief take a turn this morning? Read from the turns already run: asking for one would spend it. */
+/**
+ * Can the chief work this morning? Read from the turns already run (asking for one would spend it) and by the same
+ * two rules as the hourly health check: a Mac that has gone quiet, and turns that keep failing.
+ */
 export async function graderTurn(env: Env, chiefId: string, now: Date = new Date()): Promise<GraderTurn> {
-  const runs = (await finishedSince(env, chiefId, new Date(now.getTime() - TURN_FRESH_MS).toISOString())).results;
-  const usedUp = (r: { status: string; error: string | null }) => r.status === "FAILED" && (r.error ?? "").includes(SEAT_USED_UP);
-  if (runs[0] && usedUp(runs[0])) return "seat_used_up";
-  const real = runs.filter((r) => !usedUp(r));
-  if (judgeStuck(real, now).faulty) return "failing";
-  if (real.some((r) => r.status === "REPORTED")) return "recent";
-  return real.length ? "failing" : "none";
+  if (await operatingStopped(env)) return "stopped";
+  const chief = HEALTH_CHIEFS.find((c) => c.id === chiefId);
+  if (!chief) throw new Error("grader: not a chief");
+  const turns = await finishedTurns(env, chiefId, new Date(now.getTime() - TURN_FRESH_MS).toISOString());
+  const silent = (await quiet(env, chief, now)).faulty;
+  const newest = turns[0];
+  if (newest && turnOutcome(newest) === "waiting") {
+    // A spent plan excuses silence only until its reset is well past.
+    const wait = readPartnerSessionReport(newest.output_text).report?.waits_seconds ?? 0;
+    const over = now.getTime() - Date.parse(newest.at) - wait * 1000 > QUIET_AFTER_HOURS * 3_600_000;
+    return silent && over ? "failing" : "seat_used_up";
+  }
+  if (silent || judgeStuck(turns, now).faulty) return "failing";
+  const outcomes = turns.map(turnOutcome);
+  if (outcomes.includes("ok")) return "recent";
+  return outcomes.includes("failed") ? "failing" : "none";
 }
 
 /**
@@ -156,26 +198,34 @@ export async function graderEvidence(env: Env, test: { agent: GraderAgent; day: 
 }
 
 /**
- * Run counts for the threshold: how many turns, how many failed, how many are overdue. A turn that failed only because
- * the seat was used up is left out, so a spent week never reads as a chief getting worse.
+ * Run counts for the threshold: how many turns, how many failed, how many are overdue. A turn that only waited on a
+ * spent plan is left out, so a spent week never reads as a chief getting worse.
  */
 export async function graderStats(env: Env, from: number, to: number): Promise<Record<GraderAgent, GraderRunStats>> {
   if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to || to - from > MAX_RANGE_MS) throw new Error("grader: not a range this door counts");
-  const [a, b, overdueBefore] = [from, to, to - DAY_MS].map((ms) => new Date(ms).toISOString());
+  const [a, b, overdueBefore] = [from, to, to - DAY_MS].map((ms) => new Date(ms).toISOString()) as [string, string, string];
   const count = async (chiefId: string): Promise<GraderRunStats> => {
-    const inRange = "created_at >= ?2 AND created_at < ?3";
-    const row = await env.WP_OS_DB.prepare(
-      `SELECT COALESCE(SUM(${inRange}), 0) AS runs,
-         COALESCE(SUM(${inRange} AND status = 'FAILED'), 0) AS failed,
-         COALESCE(SUM(status IN ('QUEUED', 'CLAIMED') AND created_at < ?4), 0) AS overdue,
-         COALESCE(SUM(${inRange} AND status = 'REPORTED'), 0) AS good,
-         AVG(CASE WHEN ${inRange} AND claimed_at IS NOT NULL THEN (julianday(claimed_at) - julianday(created_at)) * ${DAY_MS} END) AS first
-       FROM subscription_seat_run
-      WHERE ai_employee_id = ?1 AND NOT (status = 'FAILED' AND instr(COALESCE(error, ''), ?5) > 0)`,
-    ).bind(chiefId, a, b, overdueBefore, SEAT_USED_UP)
-      .first<{ runs: number; failed: number; overdue: number; good: number; first: number | null }>();
-    if (!row) throw new Error("grader: the run records could not be read");
-    return { runs: row.runs, failed: row.failed, overdue: row.overdue, good: row.good, firstActionMs: row.first === null ? null : Math.round(row.first) };
+    const rows = (await env.WP_OS_DB.prepare(
+      `SELECT status, CASE WHEN status = 'REPORTED' THEN output_text END AS output_text, created_at, claimed_at
+         FROM subscription_seat_run
+        WHERE ai_employee_id = ?1 AND task_class = 'partner-session'
+          AND ((created_at >= ?2 AND created_at < ?3) OR (status IN ('QUEUED', 'CLAIMED') AND created_at < ?4))`,
+    ).bind(chiefId, a, b, overdueBefore)
+      .all<{ status: string; output_text: string | null; created_at: string; claimed_at: string | null }>()).results;
+    const out: GraderRunStats = { runs: 0, failed: 0, overdue: 0, good: 0, firstActionMs: null };
+    const claims: number[] = [];
+    for (const r of rows) {
+      if ((r.status === "QUEUED" || r.status === "CLAIMED") && r.created_at < overdueBefore) out.overdue += 1;
+      if (r.created_at < a || r.created_at >= b) continue;
+      const outcome = r.status === "REPORTED" || r.status === "FAILED" ? turnOutcome(r) : null;
+      if (outcome === "waiting") continue;
+      out.runs += 1;
+      if (outcome === "failed") out.failed += 1;
+      if (outcome === "ok") out.good += 1;
+      if (r.claimed_at) claims.push(Date.parse(r.claimed_at) - Date.parse(r.created_at));
+    }
+    if (claims.length) out.firstActionMs = Math.round(claims.reduce((x, y) => x + y, 0) / claims.length);
+    return out;
   };
   return { wren: await count(CHIEFS.wren.id), walker: await count(CHIEFS.walker.id) };
 }

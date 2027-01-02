@@ -5,7 +5,7 @@
  * cannot be read is "not checked": it raises nothing and clears nothing.
  */
 import {
-  CHIEF_HEALTH_KIND, COSTLY_HISTORY_DAYS, QUIET_AFTER_HOURS, STUCK_RUNS, chiefHealthTitle, judgeCostly, judgeQuiet, judgeStuck,
+  CHIEF_HEALTH_KIND, COSTLY_HISTORY_DAYS, QUIET_AFTER_HOURS, chiefHealthTitle, judgeCostly, judgeQuiet, judgeStuck, judgeTest,
   type ChiefCondition, type ChiefVerdict,
 } from "../../shared/work/chiefHealth";
 import { employeeCommittedUsd } from "../ai/spend";
@@ -14,16 +14,16 @@ import { appendEvent, claimEvent } from "../events";
 import { blockCard } from "./blocks";
 import { operatingStopped } from "./chiefControls";
 
-const CHIEFS = [
+export const HEALTH_CHIEFS = [
   { id: "aie_wren", name: "Wren", wake: "wren_daily_wake" },
   { id: "aie_walker", name: "Walker", wake: "walker_daily_wake" },
 ] as const;
-type Chief = (typeof CHIEFS)[number];
+export type Chief = (typeof HEALTH_CHIEFS)[number];
 
 const HOUR = 3_600_000;
 const AGAIN_AFTER = 12 * HOUR;
 
-async function quiet(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict> {
+export async function quiet(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict> {
   const db = env.WP_OS_DB;
   const queued = await db.prepare("SELECT MIN(created_at) AS at FROM subscription_seat_run WHERE ai_employee_id = ?1 AND status = 'QUEUED'")
     .bind(chief.id).first<{ at: string | null }>();
@@ -34,17 +34,24 @@ async function quiet(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict> {
         AND EXISTS (SELECT 1 FROM job_run_artifact a WHERE a.run_id = r.id AND a.kind = 'WORK_CARD')
       ORDER BY r.started_at DESC LIMIT 1`,
   ).bind(chief.wake, new Date(now.getTime() - QUIET_AFTER_HOURS * HOUR).toISOString()).first<{ at: string }>();
-  const reported = wake && (await db.prepare("SELECT 1 FROM subscription_seat_run WHERE ai_employee_id = ?1 AND status = 'REPORTED' AND reported_at >= ?2 LIMIT 1")
+  const reported = wake && (await db.prepare("SELECT 1 FROM subscription_seat_run WHERE ai_employee_id = ?1 AND task_class = 'partner-session' AND status = 'REPORTED' AND reported_at >= ?2 LIMIT 1")
     .bind(chief.id, wake.at).first());
   return judgeQuiet({ oldestQueuedAt: queued?.at ?? null, wakeAt: wake?.at ?? null, reportedSinceWake: Boolean(reported) }, now);
 }
 
-async function stuck(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict> {
+/** A chief's finished turns, newest first. An answer read carries a chief's id too and is not a turn. */
+export async function finishedTurns(env: Env, chiefId: string, since = ""): Promise<Array<{ status: string; output_text: string | null; at: string }>> {
   const rows = await env.WP_OS_DB.prepare(
-    `SELECT status, COALESCE(reported_at, updated_at) AS at FROM subscription_seat_run
-      WHERE ai_employee_id = ?1 AND status IN ('REPORTED', 'FAILED') ORDER BY at DESC LIMIT ?2`,
-  ).bind(chief.id, STUCK_RUNS).all<{ status: string; at: string }>();
-  return judgeStuck(rows.results ?? [], now);
+    `SELECT status, output_text, COALESCE(reported_at, updated_at) AS at FROM subscription_seat_run
+      WHERE ai_employee_id = ?1 AND task_class = 'partner-session' AND status IN ('REPORTED', 'FAILED')
+        AND COALESCE(reported_at, updated_at) >= ?2
+      ORDER BY at DESC LIMIT 50`,
+  ).bind(chiefId, since).all<{ status: string; output_text: string | null; at: string }>();
+  return rows.results ?? [];
+}
+
+async function stuck(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict> {
+  return judgeStuck(await finishedTurns(env, chief.id), now);
 }
 
 async function costly(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict> {
@@ -62,7 +69,14 @@ async function costly(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict> 
   });
 }
 
-const CHECKS: Record<ChiefCondition, (env: Env, chief: Chief, now: Date) => Promise<ChiefVerdict>> = { quiet, stuck, costly };
+async function grader(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict | null> {
+  const last = await env.WP_OS_DB.prepare(
+    "SELECT payload_json FROM event_record WHERE event_type = 'grader.tested' AND object_id = ?1 ORDER BY rowid DESC LIMIT 1",
+  ).bind(chief.id).first<{ payload_json: string }>();
+  return judgeTest(last ? (JSON.parse(last.payload_json) as { failed: string[]; at: string }) : null, now);
+}
+
+const CHECKS: Record<ChiefCondition, (env: Env, chief: Chief, now: Date) => Promise<ChiefVerdict | null>> = { quiet, stuck, costly, grader };
 
 /** Raise, keep or clear the one card for this chief and fault. */
 async function settle(env: Env, chief: Chief, condition: ChiefCondition, verdict: ChiefVerdict, now: Date): Promise<"raised" | "cleared" | null> {
@@ -105,7 +119,7 @@ async function settle(env: Env, chief: Chief, condition: ChiefCondition, verdict
 export async function sweepChiefHealth(env: Env, now: Date): Promise<{ raised: string[]; cleared: string[]; notChecked: string[] }> {
   const out = { raised: [] as string[], cleared: [] as string[], notChecked: [] as string[] };
   if (await operatingStopped(env)) return out;
-  for (const chief of CHIEFS) {
+  for (const chief of HEALTH_CHIEFS) {
     const job = await env.WP_OS_DB.prepare("SELECT status FROM scheduled_job WHERE job_key = ?1").bind(chief.wake).first<{ status: string }>();
     if (job?.status !== "ACTIVE") continue;
     const hour = now.toISOString().slice(0, 13);
@@ -113,10 +127,11 @@ export async function sweepChiefHealth(env: Env, now: Date): Promise<{ raised: s
       eventType: "chief.health_checked", actorType: "system", actorId: "chief_health", objectType: "ai_employee", objectId: chief.id,
     });
     if (!mine) continue;
-    for (const condition of ["quiet", "stuck", "costly"] as const) {
+    for (const condition of ["quiet", "stuck", "costly", "grader"] as const) {
       const key = `${chief.name} ${condition}`;
       try {
-        const done = await settle(env, chief, condition, await CHECKS[condition](env, chief, now), now);
+        const verdict = await CHECKS[condition](env, chief, now);
+        const done = verdict && (await settle(env, chief, condition, verdict, now));
         if (done) out[done].push(key);
       } catch (err) {
         console.error("chief_health: not checked", key, err);

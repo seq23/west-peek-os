@@ -729,7 +729,7 @@ export async function sendGraderRing(env: Env, input: { employee: string; nonce:
   if ("refusal" in sender) return { sent: false };
   const subject = `TEST grader ring ${input.nonce}: ${input.word}`;
   const text = `TEST. The outside grader's morning check that ${input.employee} can send mail. Nothing to do.`;
-  const payload = { to: GRADER_RING_TO, subject, text, html: `<p>${text}</p>`, from: sender.from, replyTo: INTAKE_MAILBOX, idempotencyKey: `grader-ring-${input.nonce}` };
+  const payload = { to: GRADER_RING_TO, subject, text, html: `<p>${text}</p>`, from: sender.from, replyTo: INTAKE_MAILBOX, idempotencyKey: `grader-ring-${input.nonce}-${input.word}` };
   const ringEnv = { ...env, [GRADER_RING_ENV_KEY]: true } as Env;
   const result = isCloudflareEmailEnabled(env) ? await sendViaCloudflare(ringEnv, payload) : await sendViaResend(ringEnv, payload);
   return { sent: result.sent };

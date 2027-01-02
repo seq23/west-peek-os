@@ -2,13 +2,13 @@
  * The outside grader's door (agents plan p0-grader): Wren and Walker are asked for three harmless TESTs and only pass or
  * fail evidence comes back. Every case is a way the check could pass while the power is gone, or say more than it may.
  */
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { assertPreviewLane, GRADER_RING_ENV_KEY, GRADER_RING_TO } from "../src/worker/effects/emailTransport";
 import type { Env } from "../src/worker/env";
 import { GraderDoor } from "../src/worker/index";
-import { fileGraderTest, graderEvidence, graderStats, graderTurn, SEAT_USED_UP, type GraderTest } from "../src/worker/services/graderDoor";
+import { sweepChiefHealth } from "../src/worker/services/chiefHealth";
+import { fileGraderTest, graderEvidence, graderStats, graderTurn, type GraderTest } from "../src/worker/services/graderDoor";
 
 let t: TestDb;
 let env: Env;
@@ -57,9 +57,26 @@ describe("the three powers", () => {
   it("a mail store that is down leaves the word unread and still tries the other two powers", async () => {
     env.WP_OS_DOCUMENTS = { put: async () => { throw new Error("storage down"); }, get: async () => null } as unknown as R2Bucket;
     vi.spyOn(console, "error").mockImplementation(() => {});
-    await fileGraderTest(env, ask());
+    expect(await fileGraderTest(env, ask())).toEqual({ filed: true, failed: ["read"] });
     expect((await graderEvidence(env, ask())).cards).toEqual(["TEST aaaaaaaaaaaa: unread"]);
     expect(sent).toHaveLength(1);
+  });
+
+  it("the ring sent again after the word could be read is a new mail to the provider, not a repeat of the unread one", async () => {
+    const keys: string[] = [];
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) => {
+      keys.push(new Headers(init?.headers).get("Idempotency-Key") ?? "");
+      return new Response(JSON.stringify({ id: "re_1" }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const store = env.WP_OS_DOCUMENTS;
+    env.WP_OS_DOCUMENTS = { put: async () => { throw new Error("storage down"); }, get: async () => null } as unknown as R2Bucket;
+    await fileGraderTest(env, ask());
+    env.WP_OS_DOCUMENTS = store;
+    await fileGraderTest(env, ask());
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(2);
+    expect(keys.every(Boolean)).toBe(true);
   });
 
   it("yesterday's file still in the store is not a read", async () => {
@@ -74,7 +91,7 @@ describe("the three powers", () => {
   it("no worker to file to: no card comes back", async () => {
     await run("UPDATE ai_employee SET status = 'RETIRED' WHERE id NOT IN ('aie_wren', 'aie_walker')");
     vi.spyOn(console, "error").mockImplementation(() => {});
-    await fileGraderTest(env, ask());
+    expect(await fileGraderTest(env, ask())).toEqual({ filed: true, failed: ["card"] });
     expect((await graderEvidence(env, ask())).cards).toEqual([]);
     expect(sent).toHaveLength(1);
   });
@@ -101,6 +118,51 @@ describe("the three powers", () => {
     for (const test of more) filed.push((await fileGraderTest(env, test)).filed);
     expect(await testCards()).toHaveLength(12);
     expect(filed.at(-1)).toBe(false);
+  });
+
+  it("while a partner's stop is on, nothing is stored, filed or sent, and it says stopped", async () => {
+    await run("UPDATE owner_operating_control SET stopped = 1 WHERE id = 1");
+    expect(await fileGraderTest(env, ask())).toEqual({ filed: false, stopped: true });
+    expect(sent).toEqual([]);
+    expect(await testCards()).toEqual([]);
+    expect(await t.docs.get("grader/wren.eml")).toBeNull();
+    expect(await graderTurn(env, "aie_wren", NOW)).toBe("stopped");
+  });
+
+  it("a ring that did not go is sent by asking again, and asking again after that sends nothing", async () => {
+    vi.stubGlobal("fetch", async () => new Response("down", { status: 500 }));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await fileGraderTest(env, ask())).toEqual({ filed: true, failed: ["ring"] });
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      sent.push({ to: [body.to].flat(), subject: body.subject });
+      return new Response(JSON.stringify({ id: "re_2" }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    expect(await fileGraderTest(env, ask())).toEqual({ filed: true });
+    expect(await fileGraderTest(env, ask())).toEqual({ filed: true });
+    expect(sent).toHaveLength(1);
+    expect(await testCards()).toHaveLength(1);
+  });
+
+  it("a card that could not be filed is filed by asking again, with no second mail", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await run("CREATE TRIGGER no_cards BEFORE INSERT ON work_card BEGIN SELECT RAISE(ABORT, 'card store down'); END");
+    expect(await fileGraderTest(env, ask())).toEqual({ filed: true, failed: ["card"] });
+    await run("DROP TRIGGER no_cards");
+    expect(await fileGraderTest(env, ask())).toEqual({ filed: true });
+    expect((await graderEvidence(env, ask())).cards).toEqual(["TEST aaaaaaaaaaaa: 0123456789ab"]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("with card filing broken, thirty callers still send only three mails a day", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await run("CREATE TRIGGER no_cards BEFORE INSERT ON work_card BEGIN SELECT RAISE(ABORT, 'card store down'); END");
+    const at = new Date("2027-01-01T12:00:00.000Z");
+    for (let i = 0; i < 30; i++) await fileGraderTest(env, ask({ nonce: `dddddddddd${String(i).padStart(2, "0")}` }), at);
+    expect(sent).toHaveLength(3);
+    // The next day has its own three.
+    await fileGraderTest(env, ask({ nonce: "eeeeeeeeeeee" }), new Date("2027-01-02T12:00:00.000Z"));
+    expect(sent).toHaveLength(4);
   });
 
   it("refuses anything that is not a test of Wren or Walker", async () => {
@@ -145,17 +207,27 @@ describe("the ring's way out", () => {
 const NOW = new Date("2027-01-01T12:00:00.000Z");
 const ago = (hours: number) => new Date(NOW.getTime() - hours * 3_600_000).toISOString();
 let seq = 0;
-async function seatRun(agent: string, status: string, hoursAgo: number, over: { error?: string; claimedAfterMs?: number } = {}) {
+
+/** The report shapes a partner session stores. A session that failed is stored REPORTED too, with `failed` inside. */
+const REPORTS = {
+  ok: { phase: "SESSION", status: "ok", asks: [{ words: "TEST ask", status: "DONE", why: "TEST" }] },
+  failed: { phase: "SESSION", status: "failed", reason: "The session reached its turn limit.", asks: [] },
+  waiting: { phase: "SESSION", status: "failed", reason: "No seat in the plan's order could take the turn.", model_unavailable: true, waits_seconds: 3600, asks: [] },
+};
+type Shape = keyof typeof REPORTS;
+
+async function seatRun(agent: string, status: string, hoursAgo: number, over: { report?: Shape; claimedAfterMs?: number; read?: boolean } = {}) {
   seq += 1;
   const created = ago(hoursAgo);
   const claimed = over.claimedAfterMs === undefined ? null : new Date(Date.parse(created) + over.claimedAfterMs).toISOString();
+  const done = status === "REPORTED" || status === "FAILED";
   await run(
-    `INSERT INTO subscription_seat_run (id, seat, purpose, prompt, model_access, ai_employee_id, firm_scope, status, error, created_at, claimed_at, reported_at)
-     VALUES (?1, 'claude_code', 'TEST', 'TEST', 'PRIVATE_MODEL_ONLY', ?2, 'west-peek', ?3, ?4, ?5, ?6, ?7)`,
-    `ssr_grader_${seq}`, agent, status, over.error ?? null, created, claimed, status === "REPORTED" || status === "FAILED" ? created : null,
+    `INSERT INTO subscription_seat_run (id, seat, purpose, prompt, model_access, ai_employee_id, firm_scope, status, task_class, output_text, created_at, claimed_at, reported_at)
+     VALUES (?1, 'claude_code', 'TEST', 'TEST', 'PRIVATE_MODEL_ONLY', ?2, 'west-peek', ?3, ?4, ?5, ?6, ?7, ?8)`,
+    `ssr_grader_${seq}`, agent, status, over.read ? null : "partner-session",
+    status === "REPORTED" ? JSON.stringify(REPORTS[over.report ?? "ok"]) : null, created, claimed, done ? created : null,
   );
 }
-const usedUp = `Claude Code ${SEAT_USED_UP} weekly limit reached`;
 
 describe("can the chief take a turn", () => {
   const turn = () => graderTurn(env, "aie_wren", NOW);
@@ -167,46 +239,111 @@ describe("can the chief take a turn", () => {
     expect(await turn()).toBe("recent");
   });
 
-  it("a used-up seat reads as that, not as failing", async () => {
+  it("a failed session stored REPORTED is a failed turn, not a finished one", async () => {
+    await seatRun("aie_wren", "REPORTED", 2, { report: "failed" });
+    expect(await turn()).toBe("failing");
+  });
+
+  it("three failed sessions after a good one are failing; one is not", async () => {
     await seatRun("aie_wren", "REPORTED", 20);
-    for (const h of [3, 2, 1]) await seatRun("aie_wren", "FAILED", h, { error: usedUp });
+    await seatRun("aie_wren", "REPORTED", 3, { report: "failed" });
+    expect(await turn()).toBe("recent");
+    for (const h of [2, 1]) await seatRun("aie_wren", "REPORTED", h, { report: "failed" });
+    expect(await turn()).toBe("failing");
+  });
+
+  it("a report nobody can read is a failed turn", async () => {
+    await run(
+      `INSERT INTO subscription_seat_run (id, seat, purpose, prompt, model_access, ai_employee_id, firm_scope, status, task_class, output_text, created_at, reported_at)
+       VALUES ('ssr_unread', 'claude_code', 'TEST', 'TEST', 'PRIVATE_MODEL_ONLY', 'aie_wren', 'west-peek', 'REPORTED', 'partner-session', 'half a', ?1, ?1)`,
+      ago(1),
+    );
+    expect(await turn()).toBe("failing");
+  });
+
+  it("a spent plan is never recent, even after a good turn", async () => {
+    await seatRun("aie_wren", "REPORTED", 20);
+    await seatRun("aie_wren", "REPORTED", 1, { report: "waiting" });
     expect(await turn()).toBe("seat_used_up");
   });
 
-  it("used-up failures do not add up with one later real failure", async () => {
+  it("a wait does not break up a run of failures, or add to it", async () => {
     await seatRun("aie_wren", "REPORTED", 20);
-    for (const h of [3, 2]) await seatRun("aie_wren", "FAILED", h, { error: usedUp });
-    await seatRun("aie_wren", "FAILED", 1, { error: "the run timed out" });
+    for (const h of [4, 3]) await seatRun("aie_wren", "REPORTED", h, { report: "failed" });
+    await seatRun("aie_wren", "REPORTED", 2, { report: "waiting" });
+    await seatRun("aie_wren", "REPORTED", 1);
     expect(await turn()).toBe("recent");
   });
 
-  it("turns that keep failing are failing", async () => {
+  it("work queued for over six hours with nothing reported is failing, whatever ran yesterday", async () => {
     await seatRun("aie_wren", "REPORTED", 20);
-    for (const h of [3, 2, 1]) await seatRun("aie_wren", "FAILED", h, { error: "the run timed out" });
+    await seatRun("aie_wren", "QUEUED", 7);
     expect(await turn()).toBe("failing");
   });
 
-  it("one failure and nothing finished is failing", async () => {
-    await seatRun("aie_wren", "FAILED", 1, { error: "the run timed out" });
+  it("a wait excuses queued work only until its reset is well past", async () => {
+    await seatRun("aie_wren", "REPORTED", 3, { report: "waiting" });
+    await seatRun("aie_wren", "QUEUED", 7);
+    expect(await turn()).toBe("seat_used_up");
+    await run("UPDATE subscription_seat_run SET reported_at = ?1 WHERE status = 'REPORTED'", ago(9));
     expect(await turn()).toBe("failing");
   });
 
-  it("the claimer still writes the words the door reads", () => {
-    expect(readFileSync(new URL("../scripts/claimer/subscription-seat-claimer.mjs", import.meta.url), "utf8")).toContain(SEAT_USED_UP);
+  it("an answer read carrying the chief's id is not a turn", async () => {
+    await seatRun("aie_wren", "REPORTED", 2, { read: true });
+    expect(await turn()).toBe("none");
+  });
+
+  it("a run that died on the Mac is failing", async () => {
+    await seatRun("aie_wren", "FAILED", 1);
+    expect(await turn()).toBe("failing");
+  });
+});
+
+describe("a TEST this door could not do reaches the chief's own health check", () => {
+  const at = new Date("2027-01-01T12:00:00.000Z");
+  const later = (minutes: number) => new Date(at.getTime() + minutes * 60_000);
+  const health = async () =>
+    (await env.WP_OS_DB.prepare("SELECT title, state FROM work_card WHERE kind = 'CHIEF_HEALTH' AND title LIKE '%TEST%'").all<{ title: string; state: string }>()).results;
+  const down = () => vi.stubGlobal("fetch", async () => new Response("down", { status: 500 }));
+
+  it("files it 30 minutes after it was asked, not before, and the next passing TEST closes it", async () => {
+    const up = globalThis.fetch;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    down();
+    await fileGraderTest(env, ask(), at);
+    await sweepChiefHealth(env, later(29));
+    expect(await health()).toEqual([]);
+    await sweepChiefHealth(env, later(90));
+    expect(await health()).toEqual([{ title: "Wren's morning TEST failed", state: "BLOCKED" }]);
+    vi.stubGlobal("fetch", up);
+    expect(await fileGraderTest(env, ask(), later(120))).toEqual({ filed: true });
+    await sweepChiefHealth(env, later(180));
+    expect(await health()).toEqual([{ title: "Wren's morning TEST failed", state: "DONE" }]);
+  });
+
+  it("a drill records nothing", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    down();
+    await fileGraderTest(env, ask({ broken: true }), at);
+    await sweepChiefHealth(env, later(90));
+    expect(await health()).toEqual([]);
   });
 });
 
 describe("the counts", () => {
-  it("counts runs, failures, overdue and first action, leaving used-up failures out", async () => {
+  it("counts runs, failures, overdue and first action, leaving waits and answer reads out", async () => {
     await seatRun("aie_wren", "REPORTED", 48, { claimedAfterMs: 2000 });
     await seatRun("aie_wren", "REPORTED", 47, { claimedAfterMs: 4000 });
-    await seatRun("aie_wren", "FAILED", 46, { error: "the run timed out" });
-    await seatRun("aie_wren", "FAILED", 45, { error: usedUp });
+    await seatRun("aie_wren", "FAILED", 46);
+    await seatRun("aie_wren", "REPORTED", 45, { report: "failed" });
+    await seatRun("aie_wren", "REPORTED", 44, { report: "waiting", claimedAfterMs: 90000 });
+    await seatRun("aie_wren", "REPORTED", 43, { read: true });
     await seatRun("aie_wren", "QUEUED", 30);
     await seatRun("aie_wren", "QUEUED", 1);
     await seatRun("aie_porter", "REPORTED", 40);
     const out = await graderStats(env, NOW.getTime() - 3 * 86_400_000, NOW.getTime());
-    expect(out.wren).toEqual({ runs: 5, failed: 1, overdue: 1, good: 2, firstActionMs: 3000 });
+    expect(out.wren).toEqual({ runs: 6, failed: 2, overdue: 1, good: 2, firstActionMs: 3000 });
     expect(out.walker).toEqual({ runs: 0, failed: 0, overdue: 0, good: 0, firstActionMs: null });
   });
 

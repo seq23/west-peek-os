@@ -414,7 +414,7 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - **The chiefs' daily check (`prepareChiefWatch`, `src/worker/services/chiefWatch.ts`).** Before Wren's and Walker's daily session, code reads the records and puts them in the session input: sponsor emails owed and unsent with the true cause (`judgeSponsor`, `src/shared/work/chiefWatch.ts`), every paused job with its reason, who and since when (none on record is a fault to fix that day), whether Walker ran on the last working day, the partners' open asks, and on the first session of the month the hostile review of every running plan. A read that fails is a named stop (`[SPONSOR_STATE_UNREAD]`, `[ASKS_UNREAD]`), never "fine". Once a week, on Wren's first wake after Friday 16:00 Central, the input also names each chief tool that had no good run in the week before and the date of its last one, or "never" since the action log began, and asks her to try or repair the ones that should be working and leave the rest (`toolUseLine`, `src/worker/services/agentActions.ts`). It is in her session only, never in a note or an email. A refused or failed call is not use; a log that cannot be read is said, never counted as used, and asked again at her next wake.
 - **Sponsor emails stopped.** Due brand emails that are not going raise the developer alarm (`docs/OUTBOUND_EMAIL_MAP.md`, `developer-alarm`) the day it starts, and again after two working days unless a partner answered. A switch a partner set is stated every day and never alarmed. The check sends nothing to a brand and turns nothing on.
 - **Walker's daily check runs with reminders off.** Migration `0346` switches the job on; the reminder switch is separate and stays off.
-- **The hourly look at Wren and Walker themselves** (27 Dec 2026; `sweepChiefHealth`, `src/worker/services/chiefHealth.ts`; limits in `src/shared/work/chiefHealth.ts`). Once an hour, for a chief whose daily wake job is `ACTIVE`: **quiet** (a turn queued over 6 hours, or a daily wake over 6 hours old that filed a turn and no turn has reported since), **stuck** (the last 3 finished turns all failed, the newest within 24 hours), **costly** (model spend in 24 hours over both $2 and 3 times its 14-day daily average, or turns over both 150 and 3 times theirs; a plan seat costs $0, so the turn count is what catches a loop). A fault is one blocked card of kind `CHIEF_HEALTH` on that chief, which the ladder carries (Walker's to Wren; Wren's to Simone or the developer). It names no partner and mails none. It closes by itself when the fault is gone, a card a person holds is left alone, the same fault is raised at most every 12 hours, and a fact that cannot be read is "not checked" (the tick reports `_chief_health` as `ERROR`). To see them: `SELECT title, state, blocked_at FROM work_card WHERE kind = 'CHIEF_HEALTH' ORDER BY updated_at DESC`.
+- **The hourly look at Wren and Walker themselves** (27 Dec 2026; `sweepChiefHealth`, `src/worker/services/chiefHealth.ts`; limits in `src/shared/work/chiefHealth.ts`). Once an hour, for a chief whose daily wake job is `ACTIVE`: **quiet** (a turn queued over 6 hours, or a daily wake over 6 hours old that filed a turn and no turn has reported since), **stuck** (the last 3 finished turns all failed, the newest within 24 hours; a session that failed is stored `REPORTED`, so its report decides, and a turn that only waited on a spent plan is passed over), **costly** (model spend in 24 hours over both $2 and 3 times its 14-day daily average, or turns over both 150 and 3 times theirs; a plan seat costs $0, so the turn count is what catches a loop), **grader** (the outside grader's last TEST left a power this door could not do, 30 minutes after it was asked; the next TEST that passes closes it). A fault is one blocked card of kind `CHIEF_HEALTH` on that chief, which the ladder carries (Walker's to Wren; Wren's to Simone or the developer). It names no partner and mails none. It closes by itself when the fault is gone, a card a person holds is left alone, the same fault is raised at most every 12 hours, and a fact that cannot be read is "not checked" (the tick reports `_chief_health` as `ERROR`). To see them: `SELECT title, state, blocked_at FROM work_card WHERE kind = 'CHIEF_HEALTH' ORDER BY updated_at DESC`.
 
 ## What reaches the owner's inbox (26 Dec 2026)
 
@@ -779,15 +779,32 @@ no URL: only a service binding can call it. The logic is `src/worker/services/gr
 
 | Call | What it does | What comes back |
 |---|---|---|
-| `fileTest({agent, day, nonce, word})` | Puts a TEST `.eml` with today's word in an attached file into the document store and opens it with the chief's own mail reader; files one TEST card to an active worker, stowed in the same transaction; sends the ring to `grader@sequoiataylor.com` | `{filed}` |
-| `evidence({agent, day, nonce})` | Reads this door's own TEST card back, and whether the chief has finished a turn in the last 26 hours | the word read (or `unread`), and `recent`, `none`, `seat_used_up` or `failing` |
+| `fileTest({agent, day, nonce, word})` | Puts a TEST `.eml` with today's word in an attached file into the document store and opens it with the reader behind the chief's mail-read tool; files one TEST card to an active worker, stowed in the same transaction; sends the ring to `grader@sequoiataylor.com` | `{filed, stopped?, failed?}`: `failed` names the powers (`read`, `card`, `ring`) that did not work |
+| `evidence({agent, day, nonce})` | Reads this door's own TEST card back, and whether the chief has finished a turn in the last 26 hours | the word read (or `unread`), and `recent`, `none`, `seat_used_up`, `failing` or `stopped` |
 | `stats(from, to)` | Counts the chiefs' subscription seat runs in a range of at most 15 days | counts and a time, per chief |
 
-- No model turn is spent. The three powers are the code a chief's turn uses, and whether a turn can be taken is read
-  from turns already run. The claimer's "has run out of usage and said:" is read as a used-up seat, never a failure.
+- No model turn is spent, so no chief's own turn runs, and each TEST proves less than the whole power. **Read:** a
+  fixture this door stores, opened by the reader behind the chief's mail-read tool; no mail is received, so receiving
+  mail is not tested. **Card:** the filing every card goes through, made by the system, not by the chief's tool.
+  **Send:** its own sender to one fixed address, over the same mail transport and chief address; not the partner-mail
+  tool.
+- Whether the chief can take a turn is read from the turns already run, by the hourly health check's two rules. A turn
+  is a `partner-session` run; an answer read carrying a chief's id is not. A failed session is stored `REPORTED`, so
+  its report decides. **Failing:** work queued over 6 hours with nothing reported (or a wake left unanswered), or the
+  last 3 turns failed, or every turn in 26 hours failed. **Used-up seats:** the newest turn waited on a spent plan; it
+  is never read as working, and once the reset is 6 hours past with work still waiting it is failing.
+- While a partner's stop is on, `fileTest` stores, files and sends nothing (`stopped: true`) and the turn reads
+  `stopped`.
+- Asking again with the same test does only what is not done yet, so a power that failed is retried the same morning.
+  A send slot is claimed before anything goes: at most 3 rings for each chief in a UTC day, whatever the card store
+  does.
+- A power this door could not do is recorded (event `grader.tested`: power names and the time), and 30 minutes later
+  the hourly health check files it as that chief's own fault. A drill records nothing. A ring that was sent and never
+  arrived is known only to the grader.
 - Nothing else leaves: no name, card text, mail text or LP data. A card's title is returned only when this door wrote
   it, rebuilt from a 12-character code.
 - A chief who is not `ACTIVE` is not tested (`filed: false`). At most 12 TEST cards are filed in 24 hours.
+- The counts leave out a turn that only waited on a spent plan.
 - The test cards are `CANCELLED` with `NO_ACTION_NEEDED`, so they are on no list and the stowed purge removes them.
 - The ring is the one address outside the firm the lane check clears for it, alone and with no attachment.
 
