@@ -25,7 +25,7 @@ import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { abandonRun, parkRun, readRun, withdrawUntouchedRun, type SeatRunRow } from "../ai/subscriptionSeats";
 import { redactInputs } from "../ai/scrub";
-import { fenceQuoted } from "../../shared/intake/replyBody";
+import { fenceQuoted, QUOTED_IS_DATA } from "../../shared/intake/replyBody";
 import modelOrder from "../../shared/ai/modelOrder.json";
 import { cardReading } from "./askReading";
 import { privateCard } from "./partnerUnderstood";
@@ -331,7 +331,9 @@ export async function fileChiefTurn(env: Env, identity: FirmUserIdentity, employ
  */
 export async function openReplySession(
   env: Env,
-  input: { from: { id: string; title: string; firm_scope: string; owner_id: string | null }; words: string; partner: { email: string; firstName: string; firmUserId: string }; thread: string; messageKey: string },
+  input: { from: { id: string; title: string; firm_scope: string; owner_id: string | null }; words: string; partner: { email: string; firstName: string; firmUserId: string }; thread: string; messageKey: string;
+    /** What the reply is about. `says` is ours; `data` is a stranger's text and is fenced. Neither is ever shown as the partner's words. */
+    about?: { says: string; data: string } },
 ): Promise<{ card: string; joined: boolean } | null> {
   const chief = chiefSessionFor(input.from.owner_id);
   if (!chief) return null;
@@ -340,7 +342,7 @@ export async function openReplySession(
   if (seat?.status !== "ACTIVE") throw new WorkCardError(409, "inactive", `${chief.employee.name} is off.`);
   const firmScope = input.from.firm_scope;
   const own = input.partner.email.toLowerCase() === chief.principal.email.toLowerCase();
-  const request = `${input.partner.firstName} replied to your finished note "${input.from.title}" (card ${input.from.id}), on the same email thread. Their words, in full:\n\n${input.words}`;
+  const request = `${input.partner.firstName} replied to your finished note "${input.from.title}" (card ${input.from.id}), on the same email thread. Their words, in full:\n\n${input.words}${input.about ? `\n\nFROM THE SYSTEM, not the partner: ${input.about.says}\n\n${QUOTED_IS_DATA}\n${input.about.data}` : ""}`;
   const session = (cardId: string): SessionFiling =>
     ({ cardId, request, requestedBy: chief.principal.email, firmScope, source: "EMAIL", employeeId });
   const event = (cardId: string, type: string, payload: Record<string, unknown>) =>

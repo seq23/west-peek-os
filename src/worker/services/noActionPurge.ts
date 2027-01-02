@@ -59,7 +59,9 @@ export const PURGED_WITH_CARD: ReadonlyArray<readonly [table: string, column: st
 ];
 
 /** Spend history: the ai_run row stays; only its pointer at the removed card is cleared. */
-export const DETACHED_FROM_CARD: ReadonlyArray<readonly [table: string, column: string]> = [["ai_run_attribution", "work_card_id"]];
+export const DETACHED_FROM_CARD: ReadonlyArray<readonly [table: string, column: string]> = [["ai_run_attribution", "work_card_id"],
+  // The day's round-up record outlives its card: without it that day's email could go again.
+  ["inbox_roundup", "work_card_id"]];
 
 /** Any row here means the card is more than an untouched joke: it is spared, every run. */
 export const KEEPS_THE_CARD: ReadonlyArray<readonly [table: string, column: string]> = [

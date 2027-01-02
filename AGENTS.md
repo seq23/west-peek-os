@@ -107,7 +107,8 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   round-up a day at most, none on a day with nothing to offer ("the offers need to be like one round up per day or
   less", Sequoia, 1 Jan 2027), each offer made once and never as a reminder. LP mail still
   needs Sequoia's yes; money, a lock-in or the fund deck still needs both. **Today:** new mail there is worked as it
-  arrives by the desk it belongs to (`firmMailbox.ts`). **Not built yet:** Wren's offers to Scooter.
+  arrives by the desk it belongs to (`firmMailbox.ts`), and Wren's round-up offers Scooter a finished reply to whoever is
+  waiting, sent only on his yes (`inboxRoundup.ts`, docs/OPERATIONS.md). No answer to an email there goes on its own.
 - **Sequoia's own West Peek mailbox is private to Sequoia and Wren.** Wren reads it every day through Sequoia's sign-in
   (`chiefDailyMail.ts`, each read recorded in `chief_mail_read`), drafts, and replies on Sequoia's tap or where Sequoia has
   switched auto-send on (`chiefReplies.ts`). Scooter is never shown it. Boss OS's Simone leaves both inboxes alone

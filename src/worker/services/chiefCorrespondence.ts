@@ -4,7 +4,7 @@ import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { employeeSenderAddress } from "../../shared/registry/employeeMail";
 import { INFO_INBOX_JOB } from "../../shared/policy/outsideEmail";
 import { formatExternalEmailApproval } from "../../shared/email/execEmail";
-import { infoMailbox, infoThread } from "./firmMailbox";
+import { infoMailbox, infoThread, wroteToInfo } from "./firmMailbox";
 import { sendPartnerEmail } from "./execEmail";
 import { APPROVED_SEND_ENV_KEY, type ApprovedSendMarker } from "../effects/emailTransport";
 import { EffectError, executeExternalEffect } from "../effects/executor";
@@ -41,6 +41,7 @@ type Row = NewMailRow & { words_key?: string | null };
 const FAILED = new Set(["DELIVERY_REFUSED", "DELIVERY_UNCONFIRMED", "OUTSIDE_EMAIL_NOT_ALLOWED", "APPROVAL_DOES_NOT_MATCH", "RECIPIENT_ASKED_TO_STOP",
   "ALREADY_SENT", "SENT_LIST_UNREADABLE"]);
 const OWNER = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
+const LEADS_THE_INBOX = PARTNERS.find((partner) => partner.firstName === "Scooter")!.email.toLowerCase();
 const aiActor = (chief: string): Actor => ({ type: "AI", aiEmployeeId: chief, roles: [], firmScopes: [HOME_FIRM_SCOPE] });
 
 /** The existing executor owns sender resolution, outside-email policy, approval and delivery. */
@@ -85,7 +86,11 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
     const before = await find();
     const same = before && (before.payload_json === build(text) || before.payload_json === build(unapproved))
       && (!before.auto_effect_id || (await autoSendOn(env, chief)));
-    const read = seat && !same && (!before || before.state === "PREPARED") ? await readNewMail(env, chief, args.to, args.subject, text) : null;
+    const gate = seat && !same && (!before || before.state === "PREPARED") ? await readNewMail(env, chief, args.to, args.subject, text) : null;
+    // An answer to the firm inbox never goes on its own, whoever asked for it: Scooter leads that inbox (owner, 1 Jan 2027).
+    // Not named as an answer, it still is one when this person wrote to the firm; one that would have gone on its own is held when that cannot be read.
+    const answersFirm = Boolean(gate && info) && (Boolean(thread) || await wroteToInfo(env, args.to).catch(() => gate!.auto));
+    const read = gate && answersFirm ? { ...gate, auto: false, needs: gate.needs ?? [LEADS_THE_INBOX] } : gate;
     const payload = same ? before.payload_json : build(read?.auto ? unapproved : text);
     const cleared = { auto: Boolean(read?.auto), needs: read?.needs ? JSON.stringify(read.needs) : null, words: await wordsKey(args.text) };
     // The atomic insert enforces both the daily limit and one immutable message per task/recipient.
@@ -148,6 +153,45 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
     .bind(args.id, chief, card).first<Row>();
   if (!row) return { ok: false, code: "CORRESPONDENCE_NOT_YOURS" };
   return deliver(env, actor, row);
+}
+
+/**
+ * A REPLY A PARTNER SAID YES TO IN WREN'S ROUND-UP (inboxRoundup.ts). His typed yes is recorded on these exact words, then
+ * the one send path takes it: the stop list, the daily limit, send-once and the gate all stand. `key` names the offer, so
+ * the same yes worked twice is one letter. About money, a lock-in or the fund deck: the other partner is asked too.
+ */
+export async function fileRoundupReply(env: Env, m: { key: string; chief: string; card: string; to: string; subject: string; text: string; words: string; messageId: string; approver: string; both: boolean }):
+  Promise<{ sent: true } | { sent: false; waiting: true } | { sent: false; waiting?: false; code: string }> {
+  const info = infoMailbox(env);
+  const thread = info ? await infoThread(env, m.messageId) : null;
+  if (!info || !thread) return { sent: false, code: "MESSAGE_TO_ANSWER_NOT_FOUND" };
+  if (await hasAskedToStop(env, m.to)) return { sent: false, code: "RECIPIENT_ASKED_TO_STOP" };
+  const id = `ccr_${m.key}`, effect = `eer_${m.key}`, approver = m.approver.toLowerCase();
+  const needs = m.both ? PARTNERS.map((p) => p.email.toLowerCase()) : [approver];
+  await env.WP_OS_DB.batch([
+    env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_correspondence(id,chief_id,work_card_id,recipient,effect_id,needs_yes,words_key)
+      SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE (SELECT COUNT(*) FROM chief_correspondence WHERE chief_id=?2 AND created_at>=strftime('%Y-%m-%dT00:00:00.000Z','now')) < ?8`)
+      .bind(id, m.chief, m.card, m.to, effect, JSON.stringify(needs), await wordsKey(m.words), CORRESPONDENCE_DAILY_LIMIT),
+    env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO external_effect_request(id,effect_type,destination,payload_json,requested_by_type,requested_by_id,work_card_id,outside_job)
+      SELECT ?1,'email.send',?2,?3,'AI',?4,?5,'info_inbox' WHERE EXISTS(SELECT 1 FROM chief_correspondence WHERE id=?6)`)
+      .bind(effect, m.to, JSON.stringify({ subject: m.subject, text: m.text, mailbox: "info", ...thread }), m.chief, m.card, id),
+    env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_action_approval (id, chief_id, kind, action_hash, action_json, what, token_hash, expires_at, status, decided_at, approver_email)
+      VALUES (?1, ?2, 'send', ?1, ?3, ?4, ?1, ?5, 'APPROVED', ?5, ?6)`)
+      .bind(`cap_${m.key}`, m.chief, JSON.stringify({ correspondence: id, effect, for: approver }), `Said yes by email to the round-up's reply to ${m.to}`.slice(0, 300), new Date().toISOString(), approver),
+  ]);
+  const find = () => env.WP_OS_DB.prepare("SELECT * FROM chief_correspondence WHERE id=?1").bind(id).first<Row>();
+  const row = await find();
+  if (!row) return { sent: false, code: "CORRESPONDENCE_DAILY_LIMIT" };
+  if (!(await hasEveryYes(env, row))) {
+    const asked = await askPartners(env, row, { from: info, subject: m.subject, text: m.text }, approver);
+    return asked.ok ? { sent: false, waiting: true } : { sent: false, code: asked.code };
+  }
+  // A card already on the row is a send that was refused before anything left: the same card goes again.
+  const went = row.state === "PREPARED"
+    ? row.approval_id && !row.approval_id.startsWith("reserving:") ? await sendOnApproval(env, row.approval_id, effect) : await releaseNewMail(env, row)
+    : null;
+  if (went?.sent || (await find())?.state === "SENT") return { sent: true };
+  return { sent: false, code: went && "code" in went && went.code ? String(went.code) : "DELIVERY_UNCONFIRMED" };
 }
 
 /**
