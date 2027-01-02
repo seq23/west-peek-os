@@ -177,7 +177,7 @@ describe("the lounge turns the roster into an operating surface", () => {
     expect(res.body.activation_law).toContain("ai_employee.activate");
 
     const walker = res.body.employees.find((e: any) => e.name === "Walker")!;
-    expect(walker.department).toBe("MP Support");
+    expect(walker.department).toBe("MP Executive Operations");
     expect(walker.avatar_initials).toBe("WA");
     expect(walker.primary_machines).toContain("command_center");
     /*
@@ -221,6 +221,12 @@ describe("profile and machine assignment are human acts", () => {
     expect(res.status).toBe(200);
     expect(res.body.manager_employee_id).toBe("aie_walker");
     expect(res.body.brief).toContain("secondaries");
+  });
+
+  it("refuses a new department on a profile, and points to the map", async () => {
+    const res = await call<{ detail: string }>("/api/workforce/employees/aie_pierce/profile", MP, "PATCH", { department: "Watchtower Intelligence" });
+    expect(res.status).toBe(400);
+    expect(res.body.detail).toContain("department map");
   });
 
   it("refuses to let an employee manage itself", async () => {
