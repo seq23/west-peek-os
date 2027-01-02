@@ -1158,12 +1158,11 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
       await env.WP_OS_DB.prepare("UPDATE partner_session SET asked_json = ?2, report_json = json_remove(report_json, '$.question_send_failures') WHERE work_card_id = ?1").bind(card.id, JSON.stringify([...asked, ...fresh.map((q) => q.words)])).run();
     }
   }
-  // His words are worked once a session that carried them got somewhere (done, waiting on a date, or asked him) with nothing left
-  // running; only then is the next one routine. A session that ended "ok" with nothing finished has not worked them.
+  // His words are worked once a session that carried them ends well with nothing left running; only then is the next one
+  // routine. Here and no earlier: a session that finished nothing has already returned, its words still unworked.
   if (read.report?.status === "ok") {
-    const worked = !going.length && report.asks.some((ask) => ask.status === "DONE" || ask.status === "WAITING" || ask.status === "QUESTION");
-    await env.WP_OS_DB.prepare("UPDATE partner_session SET partner_words = CASE WHEN partner_words = 2 THEN 1 WHEN ?3 THEN 0 ELSE partner_words END WHERE work_card_id = ?1 AND current_run_id = ?2")
-      .bind(card.id, run.id, worked ? 1 : 0).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET partner_words = CASE WHEN partner_words = 2 THEN 1 WHEN ?3 THEN partner_words ELSE 0 END WHERE work_card_id = ?1 AND current_run_id = ?2")
+      .bind(card.id, run.id, going.length ? 1 : 0).run();
   }
   // THE CLEAR WORK KEEPS RUNNING while he answers: an IN_PROGRESS ask is parked again now, never held for the reply.
   if (going.length && row.run_count < MAX_SESSION_RUNS) {
