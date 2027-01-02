@@ -5,7 +5,7 @@ import type { Env } from "../src/worker/env";
 import { mergeCard } from "../src/worker/services/mergeCards";
 import { cardReading } from "../src/worker/services/askReading";
 import { asksAtDone, type SeatRead } from "../src/worker/services/partnerUnderstood";
-import { parkPhase, readWebPropertyChange, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
+import { jobAsClaimed, parkPhase, readWebPropertyChange, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import { privateProof } from "../scripts/lib/private-proof.mjs";
 
 /** #984 re-check, 1 Jan 2027: what a merge must leave true on the surviving job. Made-up words. */
@@ -82,5 +82,29 @@ describe("a merge keeps the surviving job's rules", () => {
     expect(JSON.parse(job!.job_json).reading).toEqual({ privacy: "The sheet is for the two of us only.", live: "unstated", carried: true });
     // The build after the merge: the sheet stayed in the merged job's folder, so the kept build is not stopped over it.
     expect(privateProof({ reading: JSON.parse(job!.job_json).reading, paths: ["01-site/Site brief.txt"], docs: [], diff: "" })).toMatchObject({ ok: true });
+  });
+
+  it("P5 files merged in while the job waits go out marked, with the sentence that covers them", async () => {
+    await card("wc_wait");
+    await card("wc_late");
+    await mail("inm_p5a", "wc_wait", { words: "Make the footer green.", reading: { privacy: null, live: "unstated" } });
+    const file = (id: string, cardId: string, name: string, eml: string) => env.WP_OS_DB.prepare("INSERT INTO request_attachment (id, work_card_id, filename, media_type, bytes, eml_key) VALUES (?1, ?2, ?3, 'text/plain', 9, ?4)").bind(id, cardId, name, eml).run();
+    await file("att_own", "wc_wait", "logo.png", "eml_own");
+    await file("att_twin", "wc_wait", "shared.txt", "eml_twin");
+    await env.WP_OS_DB.prepare("INSERT INTO web_property_change (work_card_id, target_repo, ask, firm_scope) VALUES ('wc_wait', 'join-west-peek-main', 'Make the footer green.', 'west-peek')").run();
+    const kept = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = 'wc_wait'").first<WebPropertyChangeCard>())!;
+    expect(await parkPhase(env, kept, (await readWebPropertyChange(env, "wc_wait"))!, "PLAN", {})).toMatchObject({ parked: true });
+
+    await mail("inm_p5b", "wc_late", { words: "The budget is attached.", reading: { privacy: "The attached budget is for the two of us only.", live: "unstated" } });
+    await file("att_new", "wc_late", "Dinner budget.txt", "eml_new");
+    await file("att_twin2", "wc_late", "shared.txt", "eml_twin");
+    expect((await mergeCard(env, { fromCardId: "wc_late", intoCardId: "wc_wait", actor: "fu_scooter_taylor" })).ok).toBe(true);
+
+    const run = (await env.WP_OS_DB.prepare("SELECT * FROM subscription_seat_run WHERE work_card_id = 'wc_wait'").first<Parameters<typeof jobAsClaimed>[1]>())!;
+    const job = JSON.parse((await jobAsClaimed(env, run))!) as { attachments: Array<{ filename: string; merged?: boolean }>; reading: unknown; constraints?: string[]; private_model_only?: boolean };
+    expect(Object.fromEntries(job.attachments.map((a) => [a.filename, a.merged === true]))).toEqual({ "logo.png": false, "shared.txt": true, "Dinner budget.txt": true });
+    expect(job.reading).toEqual({ privacy: "The attached budget is for the two of us only.", live: "unstated", carried: true });
+    expect(job.private_model_only).toBe(true);
+    expect(job.constraints?.filter((c) => c.includes("two of us only"))).toHaveLength(1);
   });
 });

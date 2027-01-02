@@ -164,17 +164,20 @@ export function passagesIn(docText, diff, publicTexts = []) {
  * THE VERDICT. `docs` = [{ path, text | null }] for the files `privateDocsIn` named (text null = unreadable);
  * `publicTexts` = the partner's request and the package's other documents.
  */
-export function privateProof({ reading, paths, docs, diff, publicTexts = [] }) {
+export function privateProof({ reading, paths, docs, diff, publicTexts = [], cameOver = 0 }) {
   const sentence = privateSentenceOf({ reading });
   // No reading is never "no privacy": the build waits for the chief's reading rather than pass on a guess.
   if (sentence === undefined) return { ok: false, checked: 0, reason: "the chief's reading of the partner's words is not on the job, so whether anything is private is unknown" };
   if (sentence === null) return { ok: true, checked: 0, line: null };
   const named = privateDocsIn(paths, sentence);
-  // A merged job's sentence about a document this build never fetched cannot block the kept job: the file is not here to copy.
-  if (named.length === 0 && reading.carried === true) return { ok: true, checked: 0, line: "private-document check: the privacy request came with a job merged into this one, and no file in this package is the one it names" };
+  // A merged job's sentence about a document this build never fetched cannot block the kept job: the file is not here to
+  // copy. `cameOver` counts the merged job's emailed files, which ARE here: then one of them has to be found and read.
+  if (named.length === 0 && reading.carried === true && cameOver === 0) return { ok: true, checked: 0, line: "private-document check: the privacy request came with a job merged into this one, and no file in this package is the one it names" };
   if (named.length === 0) return { ok: false, checked: 0, reason: "the partner asked for a document to stay private, but no file in the package could be identified as that document (none is named private or confidential, and none carries a word of the partner's sentence), so nothing proves it stayed out of the PR" };
-  const readable = (Array.isArray(docs) ? docs : []).filter((d) => named.includes(d.path) && typeof d.text === "string" && words(d.text).length >= PASSAGE_WORDS);
-  if (readable.length === 0) return { ok: false, checked: 0, reason: `the private document (${named.join(", ")}) could not be read, so nothing proves it stayed out of the PR` };
+  const got = (Array.isArray(docs) ? docs : []).filter((d) => named.includes(d.path) && typeof d.text === "string");
+  const unread = named.filter((p) => !got.some((d) => d.path === p));
+  const readable = got.filter((d) => words(d.text).length >= PASSAGE_WORDS);
+  if (unread.length || readable.length === 0) return { ok: false, checked: 0, reason: `the private document (${(unread.length ? unread : named).join(", ")}) could not be read, so nothing proves it stayed out of the PR` };
   if (typeof diff !== "string") return { ok: false, checked: 0, reason: "the PR's diff could not be read, so nothing proves the private document stayed out of it" };
   const where = (ps) => {
     // Sources before built output: the line is fixed where it was written.

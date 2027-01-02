@@ -1568,8 +1568,23 @@ async function prFor(worktree, branch) {
  * THE PR'S CHANGED FILES (9 Oct 2026), as gh lists them — so the preview email can link /entry and
  * /rules directly instead of only the site root. A failed read is an empty list, never a guess.
  */
-/** #357: gather what `privateProof` needs (manifest paths, the named documents' text, the PR's diff) and return its verdict. */
-async function privateProofFor(job, driveDir, worktree, ctx, jobDir, progress) {
+/** A private file's words, or null when they cannot be read: a .docx is unzipped, a PDF needs pdftotext, binary is not text. */
+async function wordsOfFile(file) {
+  try {
+    const raw = readFileSync(file);
+    const head = raw.subarray(0, 4).toString("latin1");
+    const out = { maxBuffer: 64 * 1024 * 1024 };
+    const text = head.startsWith("PK") ? plainText((await sh("unzip", ["-p", file, "word/document.xml"], out)).stdout)
+      : head === "%PDF" ? (await sh("pdftotext", ["-q", file, "-"], out)).stdout
+        : raw.includes(0) ? null : new TextDecoder("utf-8", { fatal: true }).decode(raw);
+    return text?.trim() ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+/** #357: gather what `privateProof` needs (manifest paths, emailed files, the named ones' text, the PR's diff) and return its verdict. */
+export async function privateProofFor(job, driveDir, worktree, ctx, jobDir, progress) {
   const sentence = privateSentenceOf(job);
   // The chief's reading of his words decides it (15 Dec 2026); a job with none is unknown, never "not private".
   if (sentence === undefined) return privateProof({ reading: undefined, paths: [], docs: [], diff: null });
@@ -1580,22 +1595,18 @@ async function privateProofFor(job, driveDir, worktree, ctx, jobDir, progress) {
   } catch {
     paths = [];
   }
-  const named = privateDocsIn(paths, sentence);
-  const missing = named.filter((p) => !existsSync(path.join(driveDir, p)));
+  // EMAILED FILES are checked as Drive files are: by name, then by text. Those a merge brought over are counted.
+  const emailed = new Map();
+  for (const a of job.attachments ?? []) {
+    const name = String(a.filename).replace(/[\\/]/g, "_");
+    const key = `emailed attachment/${name}`;
+    emailed.set(key, { file: path.join(path.dirname(driveDir), "attachments", name), merged: a.merged === true || emailed.get(key)?.merged === true });
+  }
+  const named = privateDocsIn([...paths, ...emailed.keys()], sentence);
+  const missing = named.filter((p) => !emailed.has(p) && !existsSync(path.join(driveDir, p)));
   if (missing.length) await fetchDriveAssets(driveDir, missing, ctx, jobDir, progress);
   const docs = [];
-  for (const p of named) {
-    const file = path.join(driveDir, p);
-    let text = null;
-    try {
-      const raw = readFileSync(file);
-      // A .docx is a zip: its words are in word/document.xml.
-      text = raw.subarray(0, 2).toString("latin1") === "PK" ? plainText((await sh("unzip", ["-p", file, "word/document.xml"], { maxBuffer: 64 * 1024 * 1024 })).stdout) : raw.toString("utf8");
-    } catch {
-      text = null;
-    }
-    docs.push({ path: p, text });
-  }
+  for (const p of named) docs.push({ path: p, text: await wordsOfFile(emailed.get(p)?.file ?? path.join(driveDir, p)) });
   let diff = null;
   try {
     // The branch against the base it was cut from (`worktree add … origin/main`), read from git itself: the whole
@@ -1614,7 +1625,7 @@ async function privateProofFor(job, driveDir, worktree, ctx, jobDir, progress) {
     }
   }
   progress(`private-document check over ${docs.filter((d) => d.text).length} document(s)`);
-  return privateProof({ reading: job.reading, paths, docs, diff, publicTexts });
+  return privateProof({ reading: job.reading, paths: [...paths, ...emailed.keys()], docs, diff, publicTexts, cameOver: [...emailed.values()].filter((f) => f.merged).length });
 }
 
 /**
@@ -2166,7 +2177,8 @@ async function prStateOf(url, opts = {}) {
  * ── THE THREE READS ~/bin/land ASKS FOR ARE A REAL READING OF THE CHANGE (27 Dec 2026, note 51 of #826) ──────────
  * Every landing here sent the same three sentences whatever the change was: an expert, a buyer and a lawyer who had
  * read nothing. Now one model turn reads the PR's diff and the request before the landing and writes all three. No
- * reading (diff unreadable, model out, a line missing) means ~/bin/land is not run and the reason says so. Land prints\n * the lines into its own log and posts them nowhere; the turn is still told to name nobody and addresses are cut here.
+ * reading (diff unreadable, model out, a line missing) means ~/bin/land is not run and the reason says so. Land prints
+ * the lines into its own log and posts them nowhere; the turn is still told to name nobody and addresses are cut here.
  */
 const DIFF_CAP = 120_000;
 /** A word as `land` counts one (its reads rule): a letter or a number between spaces or slashes. */

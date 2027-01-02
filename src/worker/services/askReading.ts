@@ -77,9 +77,7 @@ export async function cardReading(
       if (typeof own === "string") return { ok: false, reason: own };
       if (own) readings.push(own);
     }
-    // The job's own sentence first: it names the file this job's build fetched.
     const merged = mergeReadings(readings);
-    if (merged.privacy) return { ok: true, ...merged };
 
     // A JOB MERGED INTO THIS ONE brings its privacy sentence with it, never its live word (#984 review). Its reading is on
     // its email (partner_understood) or, for typed words, in ask_reading; with neither, the chief reads that job now.
@@ -92,7 +90,7 @@ export async function cardReading(
          WITH RECURSIVE m(id) AS (SELECT id FROM work_card WHERE merged_into_card_id = ?1 UNION SELECT w2.id FROM work_card w2 JOIN m ON w2.merged_into_card_id = m.id)
          SELECT id FROM m) ORDER BY w.rowid`,
     ).bind(card.id).all<{ id: string; title: string; words: string | null; answers_json: string | null; same_folder: number }>()).results;
-    let privacy: string | null = null;
+    const theirSentences: string[] = [];
     let sameFolder = false;
     for (const f of folded) {
       const mail = (await env.WP_OS_DB.prepare("SELECT brief_json FROM partner_understood WHERE work_card_id = ?1 AND brief_json IS NOT NULL ORDER BY rowid").bind(f.id).all<{ brief_json: string }>()).results.map((r) => stored(r.brief_json));
@@ -106,11 +104,13 @@ export async function cardReading(
       }
       const said = theirs.find((r) => r?.privacy)?.privacy;
       if (!said) continue;
-      privacy ??= said;
+      if (said !== merged.privacy && !theirSentences.includes(said)) theirSentences.push(said);
       sameFolder ||= Boolean(f.same_folder);
     }
-    if (!privacy) return { ok: true, ...merged };
-    return { ok: true, privacy, live: merged.live, ...(sameFolder ? {} : { carried: true as const }) };
+    if (!theirSentences.length) return { ok: true, ...merged };
+    // Every sentence stays, the job's own first. `carried` only when it has none of its own.
+    const privacy = [...(merged.privacy ? [merged.privacy] : []), ...theirSentences].join(" ");
+    return { ok: true, privacy, live: merged.live, ...(merged.privacy || sameFolder ? {} : { carried: true as const }) };
   } catch (err) {
     return { ok: false, reason: `waiting for the chief to read the request (${(err instanceof Error ? err.message : String(err)).slice(0, 160)})` };
   }

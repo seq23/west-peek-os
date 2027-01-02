@@ -13,6 +13,12 @@
   The sentence is read from the merged job's email reading or its typed-words reading; a merged job nobody has read is
   read first, and while it cannot be, the build waits. A sentence carried from a merged job never stops a build whose
   package holds no file it names.
+- Second review: a merge moves the emailed files to the kept job, so the private-document check now reads emailed files
+  as it reads Drive files, by name and by text (`request_attachment.merged_from`, 0402). A named file it cannot read
+  stops the build; so does a carried sentence whose merged files none of its words name. This is stricter than before
+  for Drive files too: a named picture, scan or empty file now stops the build, and a named PDF is read as text.
+- A merged job's sentence now stands beside the kept job's own, and files merged in while a job waits go out with it.
+- A later copied mail on a thread already answered spends no model read.
 - On a private job, or one with no privacy reading, the "Not built" items never go on the public pull request: the PR
   says they are on the card, and the LAND report carries them first.
 - The code runner's prompt no longer says its review readings are public; landing only logs them.

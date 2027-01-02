@@ -399,6 +399,8 @@ describe("a copied email lands nothing unless its sender was sent the preview", 
     await mail(SEQUOIA, SCOOTER, OS, "And make it blue.", { subject: "Re: Spring dinner", "in-reply-to": "<first@mail.gmail.com>", references: "<first@mail.gmail.com>" });
     expect(toldOnce()).toEqual([SEQUOIA]);
     expect((await cards()).length).toBe(1);
+    // The later copy on an answered thread spends no model read.
+    expect(copiedRead.calls).toBe(1);
   });
 
   const noted = async () => (await all<{ title: string }>("SELECT title FROM notification")).map((d) => d.title);

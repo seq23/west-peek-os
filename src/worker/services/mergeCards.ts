@@ -143,8 +143,15 @@ export async function mergeCard(env: Env, input: MergeInput): Promise<MergeOutco
   // A file the survivor already holds from the same stored message stays behind (27 Sep 2026): the
   // reply matcher can read a message onto the survivor before its stray card is merged in, and moving
   // the twin listed image0.jpeg twice in a BUILD brief. Nothing is deleted; the merged card keeps it.
+  // WHICH FILES CAME OVER (0402): the private-document check reads them. A twin the survivor already holds came too.
+  await env.WP_OS_DB.prepare(
+    `UPDATE request_attachment SET merged_from = ?1 WHERE work_card_id = ?2 AND merged_from IS NULL
+        AND EXISTS (SELECT 1 FROM request_attachment t WHERE t.work_card_id = ?1 AND t.eml_key = request_attachment.eml_key AND t.filename = request_attachment.filename)`,
+  )
+    .bind(f.id, i.id)
+    .run();
   const files = await env.WP_OS_DB.prepare(
-    `UPDATE request_attachment SET work_card_id = ?2
+    `UPDATE request_attachment SET work_card_id = ?2, merged_from = COALESCE(merged_from, ?1)
       WHERE work_card_id = ?1
         AND NOT EXISTS (SELECT 1 FROM request_attachment t WHERE t.work_card_id = ?2 AND t.eml_key = request_attachment.eml_key AND t.filename = request_attachment.filename)`,
   )

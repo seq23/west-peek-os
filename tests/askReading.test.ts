@@ -109,6 +109,14 @@ describe("the reading of a partner's email rides on its card", () => {
     expect(await cardReading(env, into, KEPT_WORDS, chief)).toEqual({ ok: true, privacy: PLAN_ASK, live: "unstated", carried: true });
   });
 
+  it("the kept job's own sentence does not drop a merged job's", async () => {
+    const { into } = await folded("two sentences", PLAN_ASK);
+    await noMailReading(into.id);
+    const OWN = "Keep the header plan to ourselves.";
+    const chief: SeatRead = async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: JSON.stringify({ privacy: OWN, live: "unstated" }) });
+    expect(await cardReading(env, into, KEPT_WORDS, chief)).toEqual({ ok: true, privacy: `${OWN} ${PLAN_ASK}`, live: "unstated" });
+  });
+
   it("a merged job sharing the kept job's Drive folder is not 'carried': its private file is in this package", async () => {
     const { from, into } = await folded("same folder job", PLAN_ASK);
     for (const id of [from.id, into.id]) {

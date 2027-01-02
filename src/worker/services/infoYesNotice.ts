@@ -117,10 +117,13 @@ export async function tellPartnerCopiedNotWorked(
   const idIn = (name: string) => /<([^<>\s]+)>/.exec(headers.get(name) ?? "")?.[1] ?? "";
   const thread = (idIn("references") || idIn("in-reply-to") || idIn("message-id")).slice(0, 900);
   if (!thread || (await operatingStopped(env))) return "nothing";
+  const claim = `evt_claim_copied_ask_${partner.toLowerCase()}_${thread}`;
+  // Already told on this thread: no model read is spent on the later copies.
+  if (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM event_record WHERE id = ?1").bind(claim).first()) return "nothing";
   const { read } = await readInbound(env, { context: COPIED_READ_CONTEXT, from: partner, subject: input.subject, words: input.words, firmScope: input.firmScope, employeeId: null });
   if (!read?.weOwe || read.asks.length === 0) return "nothing";
   const actor = { objectType: YES_NOTICE_OBJECT, objectId: thread, firmScope: "west-peek" };
-  const won = await claimEvent(env, `evt_claim_copied_ask_${partner.toLowerCase()}_${thread}`, { eventType: COPIED_EVENT, actorType: "system", actorId: "inbound_email", ...actor, payload: { to: partner } });
+  const won = await claimEvent(env, claim, { eventType: COPIED_EVENT, actorType: "system", actorId: "inbound_email", ...actor, payload: { to: partner } });
   if (!won) return "nothing";
   const out = await sendOrPreview(env, {
     kind: "request_unplaced",

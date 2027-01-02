@@ -1,4 +1,13 @@
 export function porterPhasePrompt(text: string, phase: string): string;
+/** The private-document check over the Drive package, the emailed files and the PR's diff. */
+export function privateProofFor(
+  job: { reading?: { privacy: string | null; live?: string; carried?: boolean } | null; attachments?: ReadonlyArray<{ filename: string; merged?: boolean }>; request?: string; ask?: string },
+  driveDir: string,
+  worktree: string,
+  ctx: unknown,
+  jobDir: string,
+  progress: (line: string) => void,
+): Promise<{ ok: boolean; checked: number; line?: string | null; reason?: string; files?: string[] }>;
 /**
  * Types for the two pure readers `tests/porterNotices.test.ts` holds to the Worker's own
  * (`cleanPreviewUrls` in src/shared/work/porterNotices.ts) — one rule, two runtimes, the same answers.
