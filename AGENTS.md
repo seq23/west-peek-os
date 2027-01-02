@@ -97,11 +97,15 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   nothing for ten days (14 Dec 2026).
 - **Once an LP signs on, that LP and their records belong to West Peek.** LP search runs in Boss OS, and Boss OS jobs,
   code and agents never move into this repo. Today nothing hands a signed LP from Boss OS to West Peek OS.
-- **Wren has the West Peek Ventures inbox** ("westpeek ventures - B (wren should takeover there)", 17 Dec 2026; checked
-  live 1 Jan 2027). She reads Sequoia's mailbox every day through Sequoia's own sign-in (`chiefDailyMail.ts`, each read
-  recorded in `chief_mail_read`), drafts, and replies on Sequoia's tap or by herself where Sequoia has switched that on
-  (`chiefReplies.ts`; LP and brokerage mail always waits). The firm's info mailbox is worked as it arrives
-  (`firmMailbox.ts`). Boss OS's Simone leaves both alone unless Sequoia gives her a direct, time-limited OK.
+- **Scooter leads the firm's info inbox; Wren works it for him** (owner, 1 Jan 2027: "wren needs to let scooter take the
+  lead on that inbox ---only take direction and offer proactively to do things to scooter"). On that inbox Wren takes
+  direction from Scooter only and offers him what she can do, once per email and never as a reminder. LP mail still
+  needs Sequoia's yes; money, a lock-in or the fund deck still needs both. **Today:** new mail there is worked as it
+  arrives by the desk it belongs to (`firmMailbox.ts`). **Not built yet:** Wren's offers to Scooter.
+- **Sequoia's own West Peek mailbox is private to Sequoia and Wren.** Wren reads it every day through Sequoia's sign-in
+  (`chiefDailyMail.ts`, each read recorded in `chief_mail_read`), drafts, and replies on Sequoia's tap or where Sequoia has
+  switched auto-send on (`chiefReplies.ts`). Scooter is never shown it. Boss OS's Simone leaves both inboxes alone
+  unless Sequoia gives her a direct, time-limited OK.
 
 ## Layout
 
