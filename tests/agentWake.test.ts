@@ -4,7 +4,7 @@ import type { Env } from "../src/worker/env";
 import { JOB_SILENCE_MS, claimRun, parkRun, progressRun, reapSeatRuns, reportRun } from "../src/worker/ai/subscriptionSeats";
 import { sweepAgentWake } from "../src/worker/services/agentWake";
 import { macIsAway, ringForSession } from "../src/worker/services/runnerKick";
-import { GITHUB_DEVICE } from "../src/worker/services/githubDoorbell";
+import { GITHUB_DEVICE } from "../src/shared/work/agentWake";
 import { setChiefSwitch } from "../src/worker/services/chiefReplies";
 import { sweepChiefHealth } from "../src/worker/services/chiefHealth";
 import { openPartnerSession, runPartnerSessionCard, saveSessionAsk } from "../src/worker/services/partnerSession";
@@ -531,14 +531,13 @@ describe("while West Peek's Claude is out", () => {
     expect((await claim("github", 200))?.id).toBe(parked.id);
     const report = { phase: "SESSION", status: "failed", reason: "no model", model_unavailable: true, waits_seconds: 1800 };
     expect((await reportRun(env, { runId: parked.id, deviceId: GITHUB_DEVICE, outputText: JSON.stringify(report) }, at(260))).accepted).toBe(true);
-    await runPartnerSessionCard(env, await cardRow(id), at(300));
-    const lease = await first<{ lease_until: string | null }>("SELECT lease_until FROM work_card WHERE id = ?1", id);
+    // The sweep holds the card until `waitUntil`: a minute, not the half hour the reset is away.
+    expect((await runPartnerSessionCard(env, await cardRow(id), at(300))).waitUntil).toBe(iso(360));
     await runPartnerSessionCard(env, await cardRow(id), at(400));
     const next = await runOf(id);
     expect(next.id).not.toBe(parked.id);
     expect(next.status).toBe("QUEUED");
     expect(JSON.parse(next.job_json).github_barred_until).toBe(iso(300 + 1800));
-    expect((lease?.lease_until ?? iso(0)) <= iso(360)).toBe(true);
     expect(await ring(next.id, 900)).toBe("not now");
     expect(await claim("github", 900)).toBeNull();
     expect((await claim("mac", 900))?.id).toBe(next.id);

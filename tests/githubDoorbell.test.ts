@@ -6,7 +6,8 @@ import { claimRun, parkRun, reapSeatRuns, progressRun, reportRun, JOB_SILENCE_MS
 import { tellPartner } from "../src/worker/services/chiefWork";
 import { appendEvent } from "../src/worker/events";
 import { macIsAway, ringForSession } from "../src/worker/services/runnerKick";
-import { GITHUB_DEVICE, sweepGithubDoorbell } from "../src/worker/services/githubDoorbell";
+import { sweepGithubDoorbell } from "../src/worker/services/githubDoorbell";
+import { GITHUB_DEVICE } from "../src/shared/work/agentWake";
 import { emailDeveloperStuck } from "../src/worker/services/workSweep";
 import { answeredReport, parkSession } from "../src/worker/services/partnerSession";
 import { readPartnerSessionReport } from "../src/shared/work/localJobs";

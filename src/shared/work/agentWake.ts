@@ -73,3 +73,6 @@ export const CHIEF_SESSION_RUN = "run_kind = 'LOCAL_JOB' AND COALESCE(json_extra
 export const IMPORTANT_SESSION = `(${URGENT_SESSION}
   OR EXISTS (SELECT 1 FROM work_card c WHERE c.id = subscription_seat_run.work_card_id AND c.due_at IS NOT NULL)
   OR EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = subscription_seat_run.work_card_id AND e.event_type = 'alert.raised'))`;
+
+/** The claimer's name on the runner (.github/workflows/local-jobs-runner.yml). */
+export const GITHUB_DEVICE = "gh-runner-jobs";
