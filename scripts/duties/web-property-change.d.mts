@@ -144,3 +144,5 @@ export function spawnAgyWalled(
   model: string,
   run?: (turn: { prompt: string; model: string; cwd?: string; addDirs?: readonly string[]; signal?: AbortSignal }, options: { deny: string[] }) => Promise<{ code: number; out: string; err: string; toolsMissing?: string }>,
 ): Promise<{ code: number; out: string; err: string; toolsMissing?: string }>;
+/** The LAND report's proof: the items a private job kept off the PR first, then the live proof. */
+export function landProof(result: { live_proof?: unknown }, jobDir: string, more?: readonly string[]): string;
