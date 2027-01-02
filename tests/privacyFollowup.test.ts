@@ -185,13 +185,36 @@ describe("a rebuild is measured from the preview he holds", () => {
     expect(inertRebuild(job(shown), before, pushed)).toBe(false);
   });
 
-  it("a run that did nothing fails, whatever an earlier round left unpushed", async () => {
+  /** A commit made at a set time on 1 Jan 2027, UTC. */
+  const at = (r: ReturnType<typeof repo>, hour: string, file: string) => {
+    writeFileSync(path.join(r.wt, file), `made at ${hour}\n`);
+    git(r.wt, "add", file);
+    execFileSync("git", ["commit", "-qm", hour], { cwd: r.wt, env: { ...process.env, GIT_COMMITTER_DATE: `2027-01-01T${hour}:00:00Z` } });
+    return git(r.wt, "rev-parse", "HEAD");
+  };
+  const asked = (shown: string, hour: string) => ({ ...job(shown), rebuild: { ...job(shown).rebuild, asked_at: `2027-01-01T${hour}:00:00.000Z` } });
+
+  it("a run that did nothing fails when a stopped round left work made before his new words", async () => {
     const r = repo();
-    r.commit("index.html", "<main>Plums</main>\n");
+    const shown = at(r, "08", "index.html");
     git(r.wt, "push", "-q", "origin", "work/job");
-    const heldSinceShown = r.commit("notes.md", "left by an earlier round\n");
-    const before = await rebuildHead(r.wt, job(heldSinceShown), ["work/job", null]);
-    expect(inertRebuild(job(heldSinceShown), before, git(r.wt, "rev-parse", "HEAD"))).toBe(true);
+    const leftover = at(r, "10", "notes.md");
+    const newWords = asked(shown, "11");
+    const before = await rebuildHead(r.wt, newWords, ["work/job", null]);
+    expect(before).toBe(leftover);
+    expect(inertRebuild(newWords, before, leftover)).toBe(true);
+    const done = at(r, "12", "index.html");
+    expect(inertRebuild(newWords, before, done)).toBe(false);
+  });
+
+  it("a retry counts what the stopped round committed after the words arrived", async () => {
+    const r = repo();
+    const shown = at(r, "08", "index.html");
+    git(r.wt, "push", "-q", "origin", "work/job");
+    const stopped = at(r, "12", "index.html");
+    const before = await rebuildHead(r.wt, asked(shown, "11"), ["work/job", null]);
+    expect(before).toBe(shown);
+    expect(inertRebuild(asked(shown, "11"), before, stopped)).toBe(false);
   });
 
   it("falls back to the branch on GitHub when the shown head is not this branch's, or is already on main", async () => {
@@ -224,6 +247,18 @@ describe("holding work back", () => {
     expect(git(r.wt, "show", `${ref}-uncommitted:index.html`)).toContain("written again");
     expect(git(r.wt, "rev-parse", "HEAD")).toBe(git(r.wt, "rev-parse", "origin/main"));
     expect(readFileSync(path.join(r.wt, "scratch.txt"), "utf8"), "a file nothing writes over stays").toContain("never added");
+  });
+
+  it("saves an ignored file that the older commit tracks", async () => {
+    const r = repo();
+    git(r.wt, "rm", "-q", "--cached", "index.html");
+    writeFileSync(path.join(r.wt, ".gitignore"), "index.html\n");
+    git(r.wt, "add", ".gitignore");
+    git(r.wt, "commit", "-qm", "ignore the page");
+    writeFileSync(path.join(r.wt, "index.html"), "<main>ignored, and only here</main>\n");
+    const ref = await holdBack(r.wt, "work/job", git(r.wt, "rev-parse", "HEAD"));
+    expect(git(r.wt, "show", `${ref}-uncommitted:index.html`)).toContain("only here");
+    expect(git(r.wt, "rev-parse", "HEAD")).toBe(git(r.wt, "rev-parse", "origin/main"));
   });
 
   it("saves an uncommitted edit of the same file and still moves the branch", async () => {

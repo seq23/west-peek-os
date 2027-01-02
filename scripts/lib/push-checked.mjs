@@ -14,7 +14,7 @@
  *      https://git-scm.com/docs/git-config (url.<base>.pushInsteadOf, include.path, GIT_CONFIG_GLOBAL)
  */
 import { spawn } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -130,14 +130,16 @@ export async function pushChecked({ cwd, branch, check, extraText = [] }) {
 
 /**
  * THE WORKING FOLDER AS ONE COMMIT, UNTRACKED FILES TOO (`stash create` leaves them out, and `reset --hard` then
- * writes over one the older commit tracks). Through its own index: nothing is moved or taken out of the folder.
+ * writes over one the older commit tracks). `ignored` names the ignored ones the older commit tracks, which `add -A`
+ * passes by. Through its own index: nothing is moved or taken out of the folder.
  */
-async function snapshot(cwd) {
+async function snapshot(cwd, ignored) {
   const index = path.join((await git(cwd, ["rev-parse", "--absolute-git-dir"])).trim(), "held-index");
   const own = { GIT_INDEX_FILE: index };
   try {
     await git(cwd, ["read-tree", "HEAD"], null, own);
     await git(cwd, ["add", "-A"], null, own);
+    if (ignored.length) await git(cwd, ["--literal-pathspecs", "add", "-f", "--", ...ignored], null, own);
     const tree = (await git(cwd, ["write-tree"], null, own)).trim();
     return (await git(cwd, ["commit-tree", tree, "-p", "HEAD", "-m", "uncommitted work, held"])).trim();
   } finally {
@@ -158,12 +160,14 @@ export async function holdBack(cwd, branch, head) {
     const mine = (await git(cwd, ["rev-list", "--ignore-missing", "--first-parent", "--reverse", "--stdin"], (await unpublished(cwd, head)).revs)).split("\n").filter(Boolean);
     if (mine.length) {
       const base = `${mine[0]}^`;
-      try {
-        await git(cwd, ["reset", "-q", "--keep", base]);
-      } catch {
-        // --keep refuses over an uncommitted edit of the same file. The edit is saved beside the held commits first,
-        // then the branch moves, or every later rebuild would stop on the same commits.
-        await git(cwd, ["update-ref", `${ref}-uncommitted`, await snapshot(cwd)]);
+      // Files the older commit tracks, the branch does not, and the folder holds. An ignored one is written over
+      // without a word, by --keep too.
+      const inTheWay = (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", base, "HEAD"])).split("\0").filter((f) => f && existsSync(path.join(cwd, f)));
+      const moved = !inTheWay.length && (await git(cwd, ["reset", "-q", "--keep", base]).then(() => true, () => false));
+      if (!moved) {
+        // --keep refuses over an uncommitted edit of the same file. What would be lost is saved beside the held
+        // commits first, then the branch moves, or every later rebuild would stop on the same commits.
+        await git(cwd, ["update-ref", `${ref}-uncommitted`, await snapshot(cwd, inTheWay)]);
         await git(cwd, ["reset", "-q", "--hard", base]);
       }
     }
