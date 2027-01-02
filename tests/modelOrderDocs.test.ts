@@ -33,7 +33,9 @@ describe("the order in the docs and on the page is generated from modelOrder.jso
     expect(chief.indexOf("codex_seat")).toBeGreaterThan(chief.indexOf("claude_api"));
     for (const kind of ["HIGH_STAKES", "HARD_INTERNAL", "FIRST_READ"] as const) {
       const lanes = lanesFor(kind, true).map((s) => s.lane);
-      expect(lanes.slice(0, 2), kind).toEqual(["claude_seat", "claude_api"]);
+      // Repo work (HARD_INTERNAL) has the API last since 1 Jan 2027: "repo work can be done on codex antigravity".
+      if (kind === "HARD_INTERNAL") expect(lanes, kind).toEqual(["claude_seat", "codex_seat", "agy_claude", "agy_gemini", "claude_api"]);
+      else expect(lanes.slice(0, 2), kind).toEqual(["claude_seat", "claude_api"]);
       expect(lanes.some((l) => /free|workers_ai/.test(l)), `${kind} has no free lane`).toBe(false);
       expect(kindOrderText(kind)).toContain("West Peek's Claude API key");
     }

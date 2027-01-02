@@ -23,6 +23,8 @@ import {
 import { readRefs } from "../ai/seatAttachments";
 import { backupLanesOn } from "../ai/backupLanes";
 import { carriesAlertWords } from "./alertMarks";
+import { cardPaidApiBarred } from "../../shared/ai/seatOrder";
+import { partnerByEmail } from "../../shared/registry/partners";
 
 /**
  * THE THREE ROUTES THE CLAIMER ON HER MAC SPEAKS, AND NOTHING ELSE.
@@ -188,6 +190,16 @@ export async function handleSubscriptionSeatClaim(ctx: RouteContext): Promise<Re
      * (model-roles.mjs#macLanes, partner-session.mjs#chiefSeats); a job without it, or a failed read, is off.
      */
     if (job && typeof job === "object") job = { ...(job as Record<string, unknown>), backup_lanes_on: await backupLanesOn(ctx.env) };
+    // LEARNING CLUB SESSIONS NEVER SPEND WEST PEEK'S API CREDIT (owner, 1 Jan 2027). A card that cannot be read is
+    // barred: the job waits for the seat rather than spend.
+    if (job && typeof job === "object" && run.work_card_id) {
+      const barred = await ctx.env.WP_OS_DB.prepare("SELECT kind, owner_id, requested_by_email FROM work_card WHERE id = ?1")
+        .bind(run.work_card_id)
+        .first<{ kind: string | null; owner_id: string | null; requested_by_email: string | null }>()
+        .then((c) => (c ? cardPaidApiBarred({ kind: c.kind, owner_id: c.owner_id, partnerAsked: Boolean(partnerByEmail(c.requested_by_email ?? "")) }) : true))
+        .catch(() => true);
+      if (barred) job = { ...(job as Record<string, unknown>), no_paid_api: true };
+    }
     // AN ALERT TURN IS READ-ONLY ON THE MAC TOO (30 Dec 2026). The card carries text from outside, so the Mac offers
     // that turn read tools and hand_to_chief only. A failed read is an alert turn: fewer tools, never more.
     if (job && typeof job === "object" && run.work_card_id) {

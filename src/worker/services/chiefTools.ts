@@ -153,7 +153,8 @@ const uploadSchema = leaseSchema.extend({ tool: z.literal("upload_file"), args: 
 const saveAskSchema = leaseSchema.extend({ tool: z.literal("save_ask"), args: z.object({
   words: z.string().trim().min(1).max(600),
   status: z.enum(["DONE", "IN_PROGRESS", "QUESTION", "NOT_DONE", "WAITING"]),
-  wait: z.object({ who: z.string().max(300), until: z.string().max(24) }).strict().optional(),
+  wait: z.object({ who: z.string().max(300), until: z.string().max(24), card_id: z.string().max(100).optional(),
+    on: z.enum(["our_work", "usage"]).optional() }).strict().optional(),
   why: z.string().max(900).optional(),
   options: z.array(z.string().max(300)).max(3).optional(),
 }).strict() }).strict();
