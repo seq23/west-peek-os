@@ -178,7 +178,7 @@ export async function closeOwnCheckCopies(env: Env, keep: string, now: Date): Pr
   const copies = (await db.prepare(
     `SELECT c.id, c.firm_scope, s.report_json, s.corrections_json, s.answers_json,
             (SELECT COUNT(*) FROM work_card_note n WHERE n.work_card_id = c.id) AS notes
-       FROM work_card k JOIN partner_session ks ON ks.work_card_id = k.id
+       FROM work_card k JOIN partner_session ks ON ks.work_card_id = k.id AND ks.source = 'SCHEDULE'
        JOIN partner_session s ON s.source = 'SCHEDULE' AND s.request_text = ks.request_text AND s.work_card_id <> k.id
        JOIN work_card c ON c.id = s.work_card_id AND c.owner_id = k.owner_id AND c.firm_scope = k.firm_scope AND c.kind = k.kind
       WHERE k.id = ?1 AND c.state NOT IN ('DONE', 'CANCELLED') AND c.held_at IS NULL AND ${gives("k", "c")}
