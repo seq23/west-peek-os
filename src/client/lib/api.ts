@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 /**
  * Shared client plumbing. Extracted at P14 so the continuation's new surfaces can live in
@@ -281,15 +281,47 @@ export async function api<T = unknown>(
   return { status: res.status, data };
 }
 
+/*
+ * WHAT ON SCREEN IS BEHIND (2 Jan 2027). A `useApi` read that kept its last answer when a refetch failed puts the
+ * time of that answer here, and takes it out when it reads again or leaves the screen. One line reads it
+ * (components/StaleLine.tsx), so no page has to remember to pass its reads up, and a card inside a page counts
+ * as much as the page's own read.
+ */
+const behind = new Map<object, number>();
+const behindWatchers = new Set<() => void>();
+const watchBehind = (fn: () => void): (() => void) => {
+  behindWatchers.add(fn);
+  return () => void behindWatchers.delete(fn);
+};
+const oldestBehind = (): number | null => (behind.size === 0 ? null : Math.min(...behind.values()));
+
+/** The time of the oldest earlier read now on screen because its newer one failed, or null when none is. */
+export function useStaleAt(): number | null {
+  return useSyncExternalStore(watchBehind, oldestBehind);
+}
+
 export function useApi<T>(
   path: string | null,
   deps: unknown[] = [],
-): { data: T | null; status: number | null; loading: boolean; reload: () => void } {
-  const [state, setState] = useState<{ data: T | null; status: number | null; loading: boolean }>({
-    data: null,
-    status: null,
-    loading: true,
-  });
+  options: { keepOnFailure?: boolean } = {},
+): {
+  data: T | null;
+  status: number | null;
+  loading: boolean;
+  /** This address has not answered yet and there is nothing of its own to show: the loading line's moment. */
+  waiting: boolean;
+  /** Set when the last refetch failed and the screen is still showing the read made at this time. */
+  staleAt: number | null;
+  reload: () => void;
+} {
+  const [state, setState] = useState<{
+    data: T | null;
+    status: number | null;
+    loading: boolean;
+    path: string | null;
+    readAt: number;
+    stale: boolean;
+  }>({ data: null, status: null, loading: true, path: null, readAt: 0, stale: false });
   const [nonce, setNonce] = useState(0);
   const reload = useCallback(() => setNonce((n) => n + 1), []);
   /*
@@ -306,11 +338,28 @@ export function useApi<T>(
   }, [path, reload]);
   useEffect(() => {
     if (!path) {
-      setState({ data: null, status: null, loading: false });
+      setState({ data: null, status: null, loading: false, path: null, readAt: 0, stale: false });
       return;
     }
     let cancelled = false;
-    setState((s) => ({ ...s, loading: true }));
+    setState((s) => ({ ...s, loading: true, stale: s.path === path && s.stale }));
+    const settle = (status: number, body: T | null): void => {
+      // DATA MEANS THE SHAPE THE PAGE ASKED FOR. A refusal (401, 403), a miss (404) or a
+      // fault (5xx) carries `{error, detail}`, and a page that read `data.deliverables.map`
+      // off one threw and unmounted the whole app (19 Sep 2026, the p42 sign-out race — see
+      // SurfaceBoundary.tsx). The status still says what happened; `data` is only ever a 2xx
+      // body, so `data ?` means "the read succeeded" on every page.
+      const data = status >= 200 && status < 300 ? body : null;
+      // A read that asked to `keepOnFailure` holds its last good answer when a REFETCH of the same
+      // address gets none: no connection, a server fault, too many requests, or an unreadable body.
+      // A refusal (401, 403) or a miss (404) is an answer, and what was shown goes.
+      const missed = status === 0 || status === 429 || status >= 500 || (status >= 200 && status < 300 && body === null);
+      setState((s) =>
+        options.keepOnFailure && missed && s.path === path && s.data !== null
+          ? { ...s, loading: false, stale: true }
+          : { data, status, loading: false, path, readAt: Date.now(), stale: false },
+      );
+    };
     // A DROPPED CONNECTION IS RETRIED BEFORE IT IS REPORTED. Status 0 is "the request never got an
     // answer" — a blip, a proxy that dropped the socket (wrangler dev does this under load; the
     // CI sweep read six lists as blank on 14 Sep for exactly that), a laptop waking up. One or two
@@ -324,15 +373,10 @@ export function useApi<T>(
             setTimeout(() => attempt(n + 1), 300 * (n + 1));
             return;
           }
-          // DATA MEANS THE SHAPE THE PAGE ASKED FOR. A refusal (401, 403), a miss (404) or a
-          // fault (5xx) carries `{error, detail}`, and a page that read `data.deliverables.map`
-          // off one threw and unmounted the whole app (19 Sep 2026, the p42 sign-out race — see
-          // SurfaceBoundary.tsx). The status still says what happened; `data` is only ever a 2xx
-          // body, so `data ?` means "the read succeeded" on every page.
-          setState({ data: status >= 200 && status < 300 ? data : null, status, loading: false });
+          settle(status, data);
         })
         .catch(() => {
-          if (!cancelled) setState({ data: null, status: 0, loading: false });
+          if (!cancelled) settle(0, null);
         });
     };
     attempt(0);
@@ -341,7 +385,25 @@ export function useApi<T>(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, nonce, ...deps]);
-  return { ...state, reload };
+  const staleAt = state.stale && state.path === path ? state.readAt : null;
+  const [holder] = useState(() => ({}));
+  useEffect(() => {
+    if (staleAt === null) return;
+    behind.set(holder, staleAt);
+    behindWatchers.forEach((fn) => fn());
+    return () => {
+      behind.delete(holder);
+      behindWatchers.forEach((fn) => fn());
+    };
+  }, [holder, staleAt]);
+  return {
+    data: state.data,
+    status: state.status,
+    loading: state.loading,
+    waiting: path !== null && (state.path !== path || (state.loading && state.data === null)),
+    staleAt,
+    reload,
+  };
 }
 
 export interface MeResponse {

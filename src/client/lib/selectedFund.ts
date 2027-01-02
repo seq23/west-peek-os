@@ -72,7 +72,7 @@ export interface SelectedFund {
 }
 
 export function useSelectedFund(): SelectedFund {
-  const funds = useApi<{ funds: FundRow[] }>("/api/funds");
+  const funds = useApi<{ funds: FundRow[] }>("/api/funds", [], { keepOnFailure: true });
   const [chosen, setChosen] = useState<string | null>(() => remembered());
 
   const list = funds.data?.funds ?? [];
@@ -97,7 +97,7 @@ export function useSelectedFund(): SelectedFund {
     funds: list,
     fund: resolved,
     hasChoice: list.length > 1,
-    loading: funds.loading && !funds.data,
+    loading: funds.waiting,
     select,
     reload: funds.reload,
   };

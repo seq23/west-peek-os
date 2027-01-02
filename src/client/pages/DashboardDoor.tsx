@@ -66,8 +66,9 @@ export function DashboardDoor({ fundId }: { fundId: string | null }): JSX.Elemen
   const mandateVersions = useApi<{ current: { mandate_json?: string; version_no: number } | null }>(
     fundId ? `/api/funds/${fundId}/policies/mandate` : null,
     [fundId],
+    { keepOnFailure: true },
   );
-  const reserveVersions = useApi<{ current: { reserve_json?: string } | null }>(fundId ? `/api/funds/${fundId}/policies/reserve` : null, [fundId]);
+  const reserveVersions = useApi<{ current: { reserve_json?: string } | null }>(fundId ? `/api/funds/${fundId}/policies/reserve` : null, [fundId], { keepOnFailure: true });
   const [copy, setCopy] = useState<CopyState>("idle");
 
   const latest = mandateVersions.data?.current ?? null;
@@ -78,7 +79,7 @@ export function DashboardDoor({ fundId }: { fundId: string | null }): JSX.Elemen
     try { return (JSON.parse(reserveVersions.data?.current?.reserve_json ?? "{}") as { reserve_pct?: number }).reserve_pct; } catch { return undefined; }
   }, [reserveVersions.data]);
 
-  const loading = Boolean(fundId) && mandateVersions.loading;
+  const loading = Boolean(fundId) && mandateVersions.waiting;
   const mandateFailed = mandateVersions.status !== null && mandateVersions.status >= 500;
   const noMandate = !loading && !mandateFailed && !latest;
   const doorReady = DASHBOARD_URL.length > 0;

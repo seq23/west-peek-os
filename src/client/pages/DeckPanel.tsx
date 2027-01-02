@@ -77,8 +77,10 @@ export function viewOnDocuments(onNavigate: ((key: string) => void) | undefined,
   else window.location.hash = "#/documents";
 }
 
-export function DeckPanel({ onNavigate }: { onNavigate?: (key: string) => void } = {}): JSX.Element {
-  const deck = useApi<DeckResponse>("/api/deck");
+export function DeckPanel({ onNavigate }: {
+  onNavigate?: (key: string) => void;
+} = {}): JSX.Element {
+  const deck = useApi<DeckResponse>("/api/deck", [], { keepOnFailure: true });
   const [message, setMessage] = useState<string | null>(null);
   const [openPreview, setOpenPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -148,7 +150,7 @@ export function DeckPanel({ onNavigate }: { onNavigate?: (key: string) => void }
     }
   }
 
-  if (deck.loading && !deck.data) return <section className="card"><p className="muted small">Loading the deck…</p></section>;
+  if (deck.waiting) return <section className="card"><p className="muted small">Loading the deck…</p></section>;
 
   /*
    * A REFUSAL AND A 404 ARRIVE AS A BODY, NOT AS NULL.

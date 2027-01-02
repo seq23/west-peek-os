@@ -14,6 +14,7 @@ import {
   wireFocusRevalidation,
   type MeResponse,
 } from "./lib/api";
+import { StaleLine } from "./components/StaleLine";
 import { DocumentsPage } from "./pages/DocumentsPage";
 import { LpPage } from "./pages/LpPage";
 import { PortfolioPage } from "./pages/PortfolioPage";
@@ -2591,12 +2592,13 @@ function roomArrivedArmed(): boolean {
 }
 
 export function RoomStandalone({ meetingId }: { meetingId: string }): JSX.Element {
-  const me = useApi<MeResponse>("/api/me");
+  const me = useApi<MeResponse>("/api/me", [], { keepOnFailure: true });
   // A boolean, not the response body — see the note on `authed` in `Shell` below.
   const authed = me.status === 200 && me.data !== null;
   const armed = typeof window !== "undefined" && roomArrivedArmed();
   return (
     <main className="surface-body room-standalone-shell" id="wp-surface" data-testid="room-standalone">
+      <StaleLine />
       {authed ? (
         <RoomPanel meetingId={meetingId} standalone armLaptopMic={armed} />
       ) : me.loading ? (
@@ -2643,7 +2645,7 @@ function Shell() {
   // Open if the current destination lives there, so arriving at a system page by deep link or by
   // an in-app jump never leaves the operator looking at a collapsed region with no active item.
   const [systemOpen, setSystemOpen] = useState<boolean>(() => SECONDARY_KEYS.has("home"));
-  const me = useApi<MeResponse>("/api/me");
+  const me = useApi<MeResponse>("/api/me", [], { keepOnFailure: true });
 
   /*
    * The back button, and anyone arriving on a link. Without this, pressing back changed the URL and
@@ -2949,6 +2951,8 @@ function Shell() {
                 </div>
               )}
             </div>
+            {/* Inside the sticky header, so it is seen however far down the page somebody is typing. */}
+            <StaleLine />
           </header>
           <div className="surface-body" id="wp-surface">
           {/* A page that throws takes only itself (SurfaceBoundary.tsx). Keyed on the route AND

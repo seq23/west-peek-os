@@ -21,10 +21,10 @@ function parse<T>(raw: string | undefined | null): T {
 }
 
 export function ReservesBand({ fundId, onNavigate }: { fundId: string | null; onNavigate?: (key: string) => void }): JSX.Element | null {
-  const sleeve = useApi<{ current: { sleeve_json: string } | null }>(fundId ? `/api/funds/${fundId}/policies/sleeve` : null, [fundId]);
-  const reserve = useApi<{ current: { reserve_json: string } | null }>(fundId ? `/api/funds/${fundId}/policies/reserve` : null, [fundId]);
-  const drawnRows = useApi<{ reserve_allocations: Array<{ amount: number; status?: string }> }>(fundId ? "/api/allocation/reserve-allocations" : null, [fundId]);
-  const followOn = useApi<{ reviews: Review[]; pending_count: number }>("/api/follow-on");
+  const sleeve = useApi<{ current: { sleeve_json: string } | null }>(fundId ? `/api/funds/${fundId}/policies/sleeve` : null, [fundId], { keepOnFailure: true });
+  const reserve = useApi<{ current: { reserve_json: string } | null }>(fundId ? `/api/funds/${fundId}/policies/reserve` : null, [fundId], { keepOnFailure: true });
+  const drawnRows = useApi<{ reserve_allocations: Array<{ amount: number; status?: string }> }>(fundId ? "/api/allocation/reserve-allocations" : null, [fundId], { keepOnFailure: true });
+  const followOn = useApi<{ reviews: Review[]; pending_count: number }>("/api/follow-on", [], { keepOnFailure: true });
 
   if (!fundId) return null;
   const sleeveDoc = parse<SleeveDoc>(sleeve.data?.current?.sleeve_json);

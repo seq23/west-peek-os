@@ -271,7 +271,7 @@ export function RoomsMap(): JSX.Element {
 // ── The ideas card, first on Events & Rooms ───────────────────────────────────────────────────────
 
 export function IdeasCard(props: { meName: string | null }): JSX.Element {
-  const tlc = useApi<TlcOverview>("/api/tlc");
+  const tlc = useApi<TlcOverview>("/api/tlc", [], { keepOnFailure: true });
   const [filter, setFilter] = useState<IdeaFilter>("live");
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -314,7 +314,7 @@ export function IdeasCard(props: { meName: string | null }): JSX.Element {
           {live.length} idea{live.length === 1 ? "" : "s"} · {picked} picked
         </span>
       </div>
-      {tlc.loading && !data ? (
+      {tlc.waiting ? (
         <p className="state-empty">Reading the ideas…</p>
       ) : !data ? (
         <p className="state-empty">The ideas could not be read just now. Reload the page to try again.</p>
@@ -524,7 +524,7 @@ function sponsorNextAction(s: TlcV2Sponsor): string {
 }
 
 export function LearningClubPage(): JSX.Element {
-  const overview = useApi<TlcV2Overview>("/api/tlc/v2/overview");
+  const overview = useApi<TlcV2Overview>("/api/tlc/v2/overview", [], { keepOnFailure: true });
   const [tab, setTab] = useState<TlcTab>("events");
   const [switchBusy, setSwitchBusy] = useState(false);
   const [switchMsg, setSwitchMsg] = useState<string | null>(null);
@@ -581,7 +581,7 @@ export function LearningClubPage(): JSX.Element {
     <section data-testid="learning-club-page">
       <RoomsLinks current="learning-club" />
 
-      {overview.loading && !data ? (
+      {overview.waiting ? (
         <p className="state-empty">Loading The Learning Club…</p>
       ) : !data ? (
         <p className="state-empty">Could not load The Learning Club overview. Reload the page to try again.</p>
@@ -1413,7 +1413,7 @@ const RESEARCH_SHOW: ReadonlyArray<{ key: ResearchShow; label: string }> = [
 ];
 
 export function ResearchLibraryPage(): JSX.Element {
-  const tlc = useApi<TlcOverview>("/api/tlc");
+  const tlc = useApi<TlcOverview>("/api/tlc", [], { keepOnFailure: true });
   const [show, setShow] = useState<ResearchShow>("everything");
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
@@ -1466,7 +1466,7 @@ export function ResearchLibraryPage(): JSX.Element {
         </label>
       </div>
       {message && <p className="notice" role="status">{message}</p>}
-      {tlc.loading && !data ? (
+      {tlc.waiting ? (
         <p className="state-empty">Reading the library…</p>
       ) : !data ? (
         <p className="state-empty">The library could not be read just now. Reload the page to try again.</p>

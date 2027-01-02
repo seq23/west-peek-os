@@ -32,14 +32,14 @@ import { usd, type SleeveDoc } from "@shared/fund/sleeveMath";
 interface FundRow { id: string; name: string; vintage_year?: number | null; first_close_on?: string | null }
 
 export function FundStrategyPage({ onNavigate }: { onNavigate?: (key: string) => void }): JSX.Element {
-  const funds = useApi<{ funds: FundRow[] }>("/api/funds");
+  const funds = useApi<{ funds: FundRow[] }>("/api/funds", [], { keepOnFailure: true });
   const fund = funds.data?.funds?.[0] ?? null;
   const fundId = fund?.id ?? null;
-  const basis = useApi<{ first_close_on: string | null; fund_size: number | null; fund_size_source: string }>(fundId ? `/api/funds/${fundId}/basis` : null, [fundId]);
-  const mandate = useApi<{ current: { mandate_json: string; version_no: number } | null }>(fundId ? `/api/funds/${fundId}/policies/mandate` : null, [fundId]);
-  const sleeve = useApi<{ current: { sleeve_json: string; version_no: number } | null }>(fundId ? `/api/funds/${fundId}/policies/sleeve` : null, [fundId]);
-  const reserve = useApi<{ current: { version_no: number } | null }>(fundId ? `/api/funds/${fundId}/policies/reserve` : null, [fundId]);
-  const alloc = useApi<AllocationResponse>(fundId ? `/api/portfolio/allocation?fund_id=${encodeURIComponent(fundId)}` : null, [fundId]);
+  const basis = useApi<{ first_close_on: string | null; fund_size: number | null; fund_size_source: string }>(fundId ? `/api/funds/${fundId}/basis` : null, [fundId], { keepOnFailure: true });
+  const mandate = useApi<{ current: { mandate_json: string; version_no: number } | null }>(fundId ? `/api/funds/${fundId}/policies/mandate` : null, [fundId], { keepOnFailure: true });
+  const sleeve = useApi<{ current: { sleeve_json: string; version_no: number } | null }>(fundId ? `/api/funds/${fundId}/policies/sleeve` : null, [fundId], { keepOnFailure: true });
+  const reserve = useApi<{ current: { version_no: number } | null }>(fundId ? `/api/funds/${fundId}/policies/reserve` : null, [fundId], { keepOnFailure: true });
+  const alloc = useApi<AllocationResponse>(fundId ? `/api/portfolio/allocation?fund_id=${encodeURIComponent(fundId)}` : null, [fundId], { keepOnFailure: true });
   const [amendOpen, setAmendOpen] = useState(false);
   const [savedNonce, setSavedNonce] = useState(0);
 
@@ -51,8 +51,9 @@ export function FundStrategyPage({ onNavigate }: { onNavigate?: (key: string) =>
 
   const masthead = useMemo(() => {
     const d = alloc.data;
-    const loading = funds.loading || (Boolean(fundId) && (alloc.loading || mandate.loading));
-    if (loading) return { answer: "Reading the plan…", detail: "" };
+    if (funds.waiting || alloc.waiting || mandate.waiting) return { answer: "Reading the plan…", detail: "" };
+    // A read that never answered says nothing about the fund: "no fund" and "no size" are claims about the record.
+    if (!funds.data || (fundId && (!alloc.data || !mandate.data))) return { answer: "The plan could not be read just now.", detail: "" };
     if (!fund) return { answer: "No fund on the record yet.", detail: "Commission one and its plan appears here." };
     if (!d || d.plan.fundSize === 0) return { answer: "No fund size is recorded yet.", detail: "Set the thesis on the Thesis page, or Amend the construction below, and the plan is drawn from it." };
     const inCount = d.companies;
@@ -64,7 +65,7 @@ export function FundStrategyPage({ onNavigate }: { onNavigate?: (key: string) =>
     const perYear = targetPositions ? Math.round(targetPositions / period) : null;
     const detail = `${usd(d.deployment.deployed)} of the ${usd(d.plan.initial)} set aside for initial cheques is out. The plan is ${targetPositions ?? "—"} companies${cheque} over a ${period}-year investment period${perYear ? ` — ${perYear} a year, about ${usd(d.plan.initial / period)} a year` : ""}.`;
     return { answer, detail };
-  }, [alloc.data, alloc.loading, funds.loading, fund, fundId, mandate.loading, mandateDoc, targetPositions, period]);
+  }, [alloc.data, alloc.waiting, funds.data, funds.waiting, fund, fundId, mandate.data, mandate.waiting, mandateDoc, targetPositions, period]);
 
   const eyebrow = [
     "Fund strategy",
@@ -123,7 +124,7 @@ export function FundStrategyPage({ onNavigate }: { onNavigate?: (key: string) =>
             <h3>Built about the fund</h3>
             <span className="band-when">dashboards, decks and documents from the record — kept here, opened under Documents</span>
           </div>
-          <ArtifactShelf about={fundId} showObject={false} emptyNote="Nothing has been built about the fund yet. Ask the room for a dashboard, a deck or a document, or give an employee a card that asks for one." testId="fund-built-rows" />
+          <ArtifactShelf keepOnFailure about={fundId} showObject={false} emptyNote="Nothing has been built about the fund yet. Ask the room for a dashboard, a deck or a document, or give an employee a card that asks for one." testId="fund-built-rows" />
         </section>
       )}
     </section>

@@ -46,7 +46,7 @@ function whenInWords(iso: string | null | undefined): string {
 }
 
 export function MeetBand({ onNavigate }: { onNavigate: (key: string) => void }): JSX.Element {
-  const status = useApi<MeetStatus>("/api/meet/status");
+  const status = useApi<MeetStatus>("/api/meet/status", [], { keepOnFailure: true });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -113,7 +113,7 @@ export function MeetBand({ onNavigate }: { onNavigate: (key: string) => void }):
   const act = on ? deactivate : approved ? activate : raise;
   const disabled = busy || !s || (!on && pending !== null);
   const reason = !s
-    ? "Reading the Meet connection…"
+    ? status.waiting ? "Reading the Meet connection…" : "The Meet connection could not be read just now."
     : on
       ? `Firm default is on · every firm-hosted Meet is transcribed, with the platform's announcement as consent · since ${whenInWords(s.recording_policy.activated_at)}`
       : approved

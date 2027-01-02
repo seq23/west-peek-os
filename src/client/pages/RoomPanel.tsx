@@ -123,9 +123,11 @@ function parseBody(raw: string): Record<string, unknown> {
   }
 }
 
+const ROOM_UNREAD = "The room could not be read just now.";
+
 export function RoomPanel({ meetingId, standalone = false, aside, armLaptopMic = false }: { meetingId: string; standalone?: boolean; aside?: ReactNode; armLaptopMic?: boolean }): JSX.Element {
-  const room = useApi<RoomState>(`/api/meetings/${meetingId}/room`, [meetingId]);
-  const hearingRead = useApi<{ facts: HearingFacts }>(`/api/meetings/${meetingId}/hearing`, [meetingId]);
+  const room = useApi<RoomState>(`/api/meetings/${meetingId}/room`, [meetingId], { keepOnFailure: true });
+  const hearingRead = useApi<{ facts: HearingFacts }>(`/api/meetings/${meetingId}/hearing`, [meetingId], { keepOnFailure: true });
   const [message, setMessage] = useState<string | null>(null);
   // The one fact only this browser has: whether its recorder is running right now.
   const [live, setLive] = useState(false);
@@ -149,6 +151,8 @@ export function RoomPanel({ meetingId, standalone = false, aside, armLaptopMic =
 
   const state = room.data;
   const facts = hearingRead.data?.facts ?? null;
+  // The first read failed: say so, and claim nothing about the room.
+  const unread = !state && !room.waiting;
   /*
    * RETURN WHEN IT IS OVER (owner, 19 Sep 2026: "we can return when it's over"). The call is over
    * when `meeting.call_ended_at` is set (`CALL_ENDED_SIGNAL`, #131's column — the live listener's
@@ -163,8 +167,9 @@ export function RoomPanel({ meetingId, standalone = false, aside, armLaptopMic =
 
   const summary = <SummaryBlock meetingId={meetingId} summary={state?.summary ?? null} turns={state?.capture.turns ?? 0} rollEveryMs={state?.roll_every_ms ?? 300_000} onRolled={reload} compact={standalone} />;
   const ask = <AskBox meetingId={meetingId} hostName={state?.host?.name ?? "Walter"} revoked={state?.meeting.ai_access_state === "REVOKED"} onAsked={reload} onMessage={setMessage} compact={standalone} />;
-  const stream = <ArtifactStream artifacts={state?.artifacts ?? []} tasks={state?.tasks ?? []} builds={state?.builds ?? {}} loading={room.loading} />;
-  const recording = <RecordingLine meetingId={meetingId} capture={state?.capture ?? null} onChange={reload} onLive={setLive} armed={armed} onDisarm={() => setArmed(false)} />;
+  const stream = <ArtifactStream artifacts={state?.artifacts ?? []} tasks={state?.tasks ?? []} builds={state?.builds ?? {}} loading={room.waiting} unread={unread} />;
+  const recording = <RecordingLine meetingId={meetingId} capture={state?.capture ?? null} onChange={reload} onLive={setLive} armed={armed} onDisarm={() => setArmed(false)} unread={unread} />;
+  // The page around the room may already say it could not refresh: one line, never two.
 
   if (standalone) {
     /*
@@ -176,10 +181,10 @@ export function RoomPanel({ meetingId, standalone = false, aside, armLaptopMic =
      */
     return (
       <section className="room room-standalone" data-testid={`room-${meetingId}`} aria-label="The live room">
-        <HearingLine meetingId={meetingId} facts={facts} live={live} loading={hearingRead.loading} status={hearingRead.status} chip />
+        <HearingLine meetingId={meetingId} facts={facts} live={live} loading={hearingRead.waiting} status={hearingRead.status} chip />
         <div className="room-head">
           <h3>{state?.meeting.title ?? "The room"}</h3>
-          <span className="muted small">{state ? `${state.meeting.meeting_type} · ${state.meeting.status.toLowerCase()}` : "Reading the room…"}</span>
+          <span className="muted small">{state ? `${state.meeting.meeting_type} · ${state.meeting.status.toLowerCase()}` : unread ? ROOM_UNREAD : "Reading the room…"}</span>
           {facts?.meet_link && <CallDoors meeting={{ id: meetingId, meet_link: facts.meet_link, meet_live_state: facts.meet_live.state }} standalone compact onArmMic={() => setArmed(true)} />}
           {over && (
             <div className="stack" data-testid={`room-over-${meetingId}`}>
@@ -217,7 +222,7 @@ export function RoomPanel({ meetingId, standalone = false, aside, armLaptopMic =
   return (
     <section className="room" data-testid={`room-${meetingId}`} aria-label="The live room">
       {recording}
-      <HearingLine meetingId={meetingId} facts={facts} live={live} loading={hearingRead.loading} status={hearingRead.status} />
+      <HearingLine meetingId={meetingId} facts={facts} live={live} loading={hearingRead.waiting} status={hearingRead.status} />
 
       {!aside ? (
         <div className="stack">
@@ -250,7 +255,7 @@ export function RoomPanel({ meetingId, standalone = false, aside, armLaptopMic =
  * EACH SLICE IS A COMPLETE RECORDING. The recorder is stopped and restarted every minute rather
  * than streamed, because a timesliced stream's later fragments are not independently decodable.
  */
-function RecordingLine({ meetingId, capture, onChange, onLive, armed = false, onDisarm }: { meetingId: string; capture: CaptureReadiness | null; onChange: () => void; onLive: (live: boolean) => void; armed?: boolean; onDisarm?: () => void }): JSX.Element {
+function RecordingLine({ meetingId, capture, onChange, onLive, armed = false, onDisarm, unread }: { meetingId: string; capture: CaptureReadiness | null; onChange: () => void; onLive: (live: boolean) => void; armed?: boolean; onDisarm?: () => void; unread: boolean }): JSX.Element {
   const [prompting, setPrompting] = useState(false);
   const [asked, setAsked] = useState(false);
   const [who, setWho] = useState("");
@@ -394,7 +399,7 @@ function RecordingLine({ meetingId, capture, onChange, onLive, armed = false, on
     : opening
       ? "Opening the microphone…"
     : !state
-      ? "Reading the room…"
+      ? unread ? ROOM_UNREAD : "Reading the room…"
       : state.blockers.length > 0 && !state.can_capture
         ? `Not recording — ${state.blockers[0]}`
         : `Not recording · ${state.turns} turns on the record`;
@@ -793,7 +798,7 @@ function AskBox({ meetingId, hostName, revoked, onAsked, onMessage, compact }: {
 
 // ── 4 · The artifacts stream ──────────────────────────────────────────────────────────────────
 
-function ArtifactStream({ artifacts, tasks, builds, loading }: { artifacts: Artifact[]; tasks: Task[]; builds: Record<string, Build>; loading: boolean }): JSX.Element {
+function ArtifactStream({ artifacts, tasks, builds, loading, unread }: { artifacts: Artifact[]; tasks: Task[]; builds: Record<string, Build>; loading: boolean; unread: boolean }): JSX.Element {
   const taskById = new Map(tasks.map((t) => [t.work_card_id, t]));
   return (
     <section>
@@ -804,7 +809,7 @@ function ArtifactStream({ artifacts, tasks, builds, loading }: { artifacts: Arti
       <ul className="card-list stack" data-testid="room-artifacts">
         {artifacts.length === 0 && (
           <li className="state-empty" data-testid="room-artifacts-empty">
-            {loading ? "Reading the room…" : "Nothing asked yet. What the room answers, builds or hands to an employee appears here and stays on the meeting."}
+            {unread ? ROOM_UNREAD : loading ? "Reading the room…" : "Nothing asked yet. What the room answers, builds or hands to an employee appears here and stays on the meeting."}
           </li>
         )}
         {artifacts.map((a) => (

@@ -85,6 +85,7 @@ export function SecondariesPage({ onNavigate }: { onNavigate: (k: string) => voi
   const state = useApi<SecondariesResponse>(
     selected.loading ? null : `/api/secondaries${fund ? `?fund_id=${encodeURIComponent(fund.id)}` : ""}`,
     [selected.loading, fund?.id],
+    { keepOnFailure: true },
   );
   const [filter, setFilter] = useState<string | null>(null);
 
@@ -109,7 +110,7 @@ export function SecondariesPage({ onNavigate }: { onNavigate: (k: string) => voi
     unspent !== null ? `${usdFull(unspent)} unspent` : "sleeve budget to confirm",
   ].join(" · ");
 
-  const answer = state.loading
+  const answer = state.waiting
     ? "Reading the sleeve…"
     : state.status !== null && state.status !== 200
       ? `The sleeve could not be read (HTTP ${state.status}).`
@@ -289,7 +290,7 @@ export function SecondariesPage({ onNavigate }: { onNavigate: (k: string) => voi
             {filter ? ` at ${stage(filter)?.label ?? filter}` : ""}
           </span>
         </div>
-        {state.loading && !state.data ? (
+        {state.waiting ? (
           <p className="state-message">Loading…</p>
         ) : state.status !== null && state.status !== 200 ? (
           <p className="state-message" data-testid="secondaries-error">
@@ -319,7 +320,7 @@ export function SecondariesPage({ onNavigate }: { onNavigate: (k: string) => voi
             {filter ? ` at ${stage(filter)?.label ?? filter}` : ""}
           </span>
         </div>
-        {state.loading && !state.data ? (
+        {state.waiting ? (
           <p className="state-message">Loading…</p>
         ) : sales.length > 0 ? (
           <ul className="deal-list" data-testid="secondaries-sales">

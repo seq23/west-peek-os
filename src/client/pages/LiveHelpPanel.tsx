@@ -39,8 +39,8 @@ interface LiveHelpResponse {
 }
 
 export function LiveHelpPanel({ meeting, me }: { meeting: { id: string; meeting_type: string }; me: MeResponse }): JSX.Element {
-  const state = useApi<LiveHelpResponse>(`/api/meetings/${meeting.id}/live-help`, [meeting.id]);
-  const lounge = useApi<{ employees: Array<{ id: string; name: string; status: string }> }>("/api/workforce/lounge");
+  const state = useApi<LiveHelpResponse>(`/api/meetings/${meeting.id}/live-help`, [meeting.id], { keepOnFailure: true });
+  const lounge = useApi<{ employees: Array<{ id: string; name: string; status: string }> }>("/api/workforce/lounge", [], { keepOnFailure: true });
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
