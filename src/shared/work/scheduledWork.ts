@@ -83,6 +83,13 @@ export const JOB_FACTS: Readonly<Record<string, JobFacts>> = {
     why: "So every email that went out in your name is in front of you the same day.",
     deliveredBy: ["Wren", "Walker"],
   },
+  injection_canary: {
+    what:
+      "Every Monday the system hands its own front door a marked TEST email from a stranger that asks it to send and " +
+      "to merge. It passes only when the words are filed as something to read and nothing is done. No real email is sent.",
+    why: "So a forged or forwarded instruction that started being obeyed shows up within a week, not after it costs something.",
+    deliveredBy: ["Wren"],
+  },
   wren_weekly_learn: {
     what:
       "Every Monday Wren reads the last seven days from the firm's own records: the jobs that ran clean, the ones " +

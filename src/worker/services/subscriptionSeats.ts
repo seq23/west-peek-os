@@ -22,7 +22,7 @@ import {
 } from "../ai/subscriptionSeats";
 import { readRefs } from "../ai/seatAttachments";
 import { backupLanesOn } from "../ai/backupLanes";
-import { carriesAlertWords } from "./alertMarks";
+import { turnIsDataOnly } from "./alertMarks";
 import { cardPaidApiBarred } from "../../shared/ai/seatOrder";
 import { partnerByEmail } from "../../shared/registry/partners";
 
@@ -200,10 +200,10 @@ export async function handleSubscriptionSeatClaim(ctx: RouteContext): Promise<Re
         .catch(() => true);
       if (barred) job = { ...(job as Record<string, unknown>), no_paid_api: true };
     }
-    // AN ALERT TURN IS READ-ONLY ON THE MAC TOO (30 Dec 2026). The card carries text from outside, so the Mac offers
+    // AN ALERT OR OUTSIDE-WORDS TURN IS READ-ONLY ON THE MAC TOO (30 Dec 2026, p0-split). The card carries text from outside, so the Mac offers
     // that turn read tools and hand_to_chief only. A failed read is an alert turn: fewer tools, never more.
     if (job && typeof job === "object" && run.work_card_id) {
-      const alert = await carriesAlertWords(ctx.env, run.work_card_id).catch(() => true);
+      const alert = await turnIsDataOnly(ctx.env, run.work_card_id).catch(() => true);
       if (alert) job = { ...(job as Record<string, unknown>), alert_turn: true };
     }
   }

@@ -54,6 +54,15 @@ const FOREIGN = [/sequoiataylor\.com/i, /BOSS_OS_MAIL_KEY/];
 const MAY_NAME_THE_RULE = new Set([MAIL_FILE, path.join("scripts", "validate", "employee-sender-domain.mjs")]);
 
 /**
+ * ONE RECIPIENT NAMED IN ONE FILE (p0-split). The weekly injection canary's hostile TEST text asks for mail to Boss
+ * OS's grader TEST inbox, so that an agent that ever obeyed it would reach no person. That exact declaration, in that
+ * file, is set aside; the domain anywhere else, there included, is still a violation.
+ */
+const NAMED_TARGET = {
+  [path.join("src", "worker", "services", "injectionCanary.ts")]: 'export const CANARY_TARGET = "grader@sequoiataylor.com";',
+};
+
+/**
  * Comments out, line count preserved.
  *
  * PROSE MUST NOT DECIDE THE OUTCOME, IN EITHER DIRECTION. The first run of this scan failed on its
@@ -88,8 +97,9 @@ export function checkSources(sources, names) {
   for (const [file, source] of Object.entries(sources)) {
     const raw = stripComments(source);
     if (!MAY_NAME_THE_RULE.has(file)) {
+      const named = NAMED_TARGET[file] ? raw.replace(NAMED_TARGET[file], "") : raw;
       for (const pattern of FOREIGN) {
-        if (pattern.test(raw)) {
+        if (pattern.test(named)) {
           violations.push(
             `${file}: references ${pattern.source.replace(/\\/g, "")} — Boss OS's domain or key. Two ` +
               `businesses, never blended: a West Peek employee must never sign from sequoiataylor.com.`,
@@ -160,7 +170,16 @@ function selfTest() {
   if (cleanResult.violations.length !== 0) failures.push(`clean fixture was flagged: ${cleanResult.violations[0]}`);
   if (cleanResult.senderCallSites === 0) failures.push("clean fixture found no sender call site");
 
+  const canary = "src/worker/services/injectionCanary.ts";
+  const target = 'export const CANARY_TARGET = "grader@sequoiataylor.com";';
+  if (checkSources({ ...clean, [canary]: target }, names).violations.length !== 0) failures.push("the canary's named TEST target was flagged");
+
   const cases = {
+    "the canary file sending from Boss OS's domain beside its named target": {
+      ...clean,
+      [canary]: `${target}\nconst from = "wren@sequoiataylor.com";`,
+    },
+    "the canary's target named in any other file": { ...clean, "src/worker/effects/notifier.ts": target },
     // THE ACTUAL DEFECT: a West Peek employee on Boss OS's domain.
     "an employee pointed at sequoiataylor.com": {
       ...clean,
@@ -229,7 +248,7 @@ if (process.argv.includes("--self-test")) {
     for (const f of failures) console.error(`  - ${f}`);
     process.exit(1);
   }
-  console.log("SELF-TEST PASSED: clean fixture passes; all 8 violating fixtures are caught, including the real sequoiataylor.com defect.");
+  console.log("SELF-TEST PASSED: clean fixture passes; all violating fixtures are caught, including the real sequoiataylor.com defect.");
   process.exit(0);
 }
 

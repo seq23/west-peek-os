@@ -6,6 +6,7 @@
  *  - First of its kind, or auto-send off: one approval card, as before.
  *  - Money, a lock-in or the fund deck (or the check could not read it): BOTH partners say yes.
  *  - About an LP or a brokerage: Sequoia says yes.
+ *  - Signed as Scooter: he says yes too, asked here, so it is never approved and then stopped at the send.
  * The yeses are enforced again at the moment of sending (chiefGateCovers), never trusted from a card alone.
  */
 import type { Env } from "../env";
@@ -19,6 +20,7 @@ import { HOME_FIRM_SCOPE } from "./authorize";
 import { CHIEF_GATE_POLICY } from "../../shared/chiefs/gatePolicy";
 import { kindApproved, readOutbound } from "./outboundGate";
 import { autoSendOn, whyTap } from "./chiefReplies";
+import { needsScooter } from "./agentMailGate";
 import { requestChiefApproval } from "./chiefApprovals";
 import { sendOrPreview } from "./previewApproval";
 import { sendOnApproval } from "./chiefCorrespondence";
@@ -26,6 +28,7 @@ import { infoMailbox } from "./firmMailbox";
 import { employeeSenderAddress } from "../../shared/registry/employeeMail";
 
 const OWNER_EMAIL = PARTNERS.find((partner) => partner.firstName === "Sequoia")!.email.toLowerCase();
+const SCOOTER_EMAIL = PARTNERS.find((partner) => partner.firstName === "Scooter")!.email.toLowerCase();
 export const DECLINED = "DECLINED_BY_PARTNER";
 const RULE = "The chief's new email passed the outgoing gate and every yes it needs is recorded.";
 
@@ -43,7 +46,9 @@ export async function readNewMail(env: Env, chief: string, to: string, subject: 
   const gate = await readOutbound(env, { chief, to: [to], subject, body }, HOME_FIRM_SCOPE);
   const tap = whyTap({ autoSend: await autoSendOn(env, chief), aboutLpOrBrokerage: false, lpNamed, lpListReadable: lps.readable,
     words: `${subject}\n${body}`, gate, kindApproved: await kindApproved(env, chief, gate.kind) });
-  const needs = !gate.read || gate.both ? PARTNERS.map((p) => p.email.toLowerCase()) : tap.lpOrBrokerage ? [OWNER_EMAIL] : null;
+  const rule = !gate.read || gate.both ? PARTNERS.map((p) => p.email.toLowerCase()) : tap.lpOrBrokerage ? [OWNER_EMAIL] : [];
+  const asked = (await needsScooter(env, { to: [to], text: body })) ? [...new Set([...rule, SCOOTER_EMAIL])] : rule;
+  const needs = asked.length ? asked : null;
   return { gate, needs, why: tap.why, auto: tap.why.length === 0 && !needs };
 }
 

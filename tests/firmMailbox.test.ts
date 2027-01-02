@@ -417,6 +417,16 @@ describe("any employee writes from it, on one partner's yes", () => {
     expect(await t.db.prepare("SELECT state FROM chief_correspondence WHERE id = ?1").bind(row.id).first<string>("state")).toBe("SENT");
   });
 
+  it("an employee cannot sign as Scooter, and is told before any card is made", async () => {
+    const card = await cardOf("wc_info_signed");
+    expect(await chiefCorrespondence(env, "aie_wyatt", "wc_info_signed", { op: "prepare", to: "di@acme.test", subject: "Hi", text: "Hello Di.\n\nBest,\nScooter" }))
+      .toMatchObject({ ok: false, code: "SCOOTER_HOLD", why: expect.stringContaining("Sign it as Wyatt") });
+    expect(await t.db.prepare("SELECT COUNT(*) AS n FROM chief_correspondence WHERE work_card_id = 'wc_info_signed'").first<number>("n")).toBe(0);
+    // Writing it from his own step, the card says why, so the next step can sign it properly.
+    await asWyatt(card, '{"action":"email","to":"di@acme.test","subject":"Hi","text":"Hello Di.\\n\\nBest,\\nScooter"}');
+    expect(JSON.stringify(await t.db.prepare("SELECT * FROM work_card WHERE id = 'wc_info_signed'").first())).toContain("Sign it as Wyatt");
+  });
+
   it("an employee writes only for a card that is theirs, and Stop on her list stops it after the yes too", async () => {
     await cardOf("wc_info_other", "aie_wren");
     expect(await chiefCorrespondence(env, "aie_wyatt", "wc_info_other", { op: "prepare", to: "x@acme.test", subject: "Hi", text: "Hello" })).toMatchObject({ ok: false, code: "PARTNER_TASK_REQUIRED" });
@@ -435,7 +445,7 @@ describe("any employee writes from it, on one partner's yes", () => {
     const row = (await t.db.prepare("SELECT c.approval_id, a.payload_json FROM chief_correspondence c JOIN approval_card a ON a.id = c.approval_id WHERE c.work_card_id = 'wc_info_optout'").first<{ approval_id: string; payload_json: string }>())!;
     const text = (JSON.parse(row.payload_json) as { text: string }).text;
     expect(text).toContain(STOP_LINE);
-    expect(text.endsWith(BRAND_MAILING_ADDRESS)).toBe(true);
+    expect(text.endsWith(`${BRAND_MAILING_ADDRESS}\n\nI am Wyatt, an AI member of the West Peek team.`)).toBe(true);
 
     kv.set("info_inbox:cursor_ms", String(NOW.getTime()));
     mailbox = [{ id: "msg-stop-1", at: NOW.getTime() + 1000, from: "Cy <Cy@Acme.test>", subject: "Re: Hello", body: "Stop.\r\n\r\nCy" },

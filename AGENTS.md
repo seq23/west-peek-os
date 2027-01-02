@@ -92,6 +92,10 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   runs it and stamps the Worker (`docs/OPERATIONS.md`).
   TLC brand emails are ON by default (owner, 25 Dec 2026): a partner turns them off by emailing Wren. TLC hands-off
   mode (`src/shared/tlc/handsOff.ts`) stays off until the owner switches it on.
+- **The AI line is the last line** (owner, 1 Jan 2027: "ai disclosure needs to be a the bottom andnot in the way"): under
+  the message, signature and footer, small and quiet, never in the subject or a banner. Outside mail no partner approved
+  does not leave without it, and mail signed as Scooter is held until he says yes or has "Send as me instead" on
+  (`src/worker/services/agentMailGate.ts`).
 - **To stop brand emails:** the switch on the Learning Club page, or `node scripts/ops/brand-email-off.mjs`, which reads
   the switch back before it says "off". Never write `tlc_setting` by hand: a stop typed under a made-up key stopped
   nothing for ten days (14 Dec 2026).
