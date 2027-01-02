@@ -29,7 +29,7 @@ async function check(day: string): Promise<{ id: string; summary: string }> {
   const out = await runJob(env, { type: "HUMAN", firmUserId: "fu_sequoia_taylor", roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] }, key, { trigger: "MANUAL", now: new Date(day) });
   expect(out.run.status).toBe("SUCCEEDED");
   const id = (await env.WP_OS_DB.prepare("SELECT ref_id FROM job_run_artifact WHERE run_id = ?1 AND ref_type = 'work_card'").bind(out.run.id).first<string>("ref_id"))!;
-  return { id, summary: out.run.summary ?? "" };
+  return { id, summary: String(out.run.summary ?? "") };
 }
 /** A copy left by the old way: the same words, its own card. */
 async function copy(created: string, state: string, report: string | null = null, corrections: string[] = []): Promise<string> {
