@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS inbox_offer (
   subject          TEXT,
   body             TEXT,                    -- the exact words shown, and the only words that can leave
   both_partners    INTEGER NOT NULL DEFAULT 0,
+  version          INTEGER NOT NULL DEFAULT 1, -- which words these are; a yes counts only on the email that showed them
+  next_version     INTEGER NOT NULL DEFAULT 1,
   reply_id         TEXT,
   decided_by       TEXT,
   note             TEXT,

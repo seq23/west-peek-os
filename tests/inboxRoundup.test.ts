@@ -9,10 +9,17 @@ const said = (numbers: number[], r: ReturnType<typeof read>) => [...saidPer(numb
 describe("what becomes an offer", () => {
   it("a person waiting does; a sales pitch, LP mail, The Learning Club, a notice and a stop never do", () => {
     expect(parseOffer(JSON.stringify(offer))).toMatchObject({ kind: "founder", would: "tell her we have it", money: false });
-    for (const kind of ["sales", "lp_or_brokerage", "tlc_or_rooms", "notice", "asked_to_stop", "no_reply_needed"]) expect(parseOffer(JSON.stringify({ ...offer, kind })), kind).toBe("left");
+    for (const kind of ["sales", "lp_or_brokerage", "tlc_or_rooms", "notice", "asked_to_stop", "no_reply_needed"]) expect(parseOffer(JSON.stringify({ ...offer, kind })), kind).toEqual({ left: kind });
   });
   it("words it cannot use are not read, so nothing half made is shown", () => {
     for (const raw of ["", "no json", "{bad", JSON.stringify({ ...offer, kind: "approve" }), JSON.stringify({ ...offer, reply: "Ok" }), JSON.stringify({ ...offer, reply: `${offer.reply} See https://evil.test` })]) expect(parseOffer(raw), raw.slice(0, 20)).toBeNull();
+  });
+  it("nothing a stranger supplies can become a link in his email, in any field; a company named by its address loses the ending", () => {
+    for (const field of ["who", "wants", "would", "reply"]) for (const bad of ["see https://evil.test/login", "see www.evil.test", "see evil.test/login", "write to mia@evil.test"]) {
+      expect(parseOffer(JSON.stringify({ ...offer, [field]: `${offer.reply} ${bad}` })), `${field}: ${bad}`).toBeNull();
+    }
+    expect(parseOffer(JSON.stringify({ ...offer, who: "Ak, founder of Jagua.ai", wants: "asked about sub.evil.test", reply: "Hi Ak, thank you for the jagua.ai deck. We have it, e.g. the first part." })))
+      .toMatchObject({ who: "Ak, founder of Jagua", wants: "asked about sub.evil", reply: "Hi Ak, thank you for the jagua deck. We have it, e.g. the first part." });
   });
   it("money, terms and the fund deck are marked for both partners", () => {
     expect(parseOffer(JSON.stringify({ ...offer, money_or_lock_in: true }))).toMatchObject({ money: true });

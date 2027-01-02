@@ -17,7 +17,7 @@ import { central, isWorkingDay } from "../../shared/work/lookAhead";
 import { partnersOwnWords } from "../../shared/intake/replyBody";
 import {
   ANSWER_DAYS, DECLINE_WORDS, LOOK_BACK_DAYS, MAX_OFFERS, MAX_SHOWINGS, PREPARE_HOUR, ROUNDUP_HOUR, ROUNDUP_LAST_HOUR,
-  OFFER_SHAPE, answerContext, confirmation, inOrder, offerPrompt, parseOffer, rewritePrompt, roundupEmail, saidPer, unreadNote,
+  LINK, NO_ANSWER_KINDS, OFFER_SHAPE, answerContext, confirmation, inOrder, offerPrompt, parseOffer, rewritePrompt, roundupEmail, saidPer, unreadNote,
   type Offer, type Shown, type Waiting,
 } from "../../shared/work/inboxRoundup";
 import { committedLps } from "../ai/committedLps";
@@ -45,7 +45,7 @@ interface Day { central_day: string; state: string; work_card_id: string | null;
 interface OfferRow {
   id: string; message_id: string; thread_id: string; message_ids: string; from_address: string; from_name: string; their_subject: string; arrived_at: string; state: string;
   central_day: string | null; n: number | null; offer_json: string | null; subject: string | null; body: string | null; both_partners: number; reply_id: string | null;
-  decided_by: string | null; note: string | null; outcome: string | null; tries: number; shown_at: string | null;
+  version: number; next_version: number; decided_by: string | null; note: string | null; outcome: string | null; tries: number; shown_at: string | null;
 }
 interface ReplyRow { id: string; message_id: string | null; about_type: "inbox_roundup" | "inbox_offer"; about_id: string; from_address: string; subject: string; words: string; lines_json: string; question: string | null; tries: number; created_at: string }
 
@@ -141,8 +141,9 @@ async function gather(env: Env, row: Day, now: Date, hour: number, fetchImpl: ty
     if (before !== "UNREAD") await letter(env, { ...note, objectType: KIND, objectId: row.central_day });
     return "told him it is unread";
   }
-  const shown = new Map(((await db.prepare("SELECT from_address, COUNT(*) AS times FROM inbox_offer WHERE shown_at IS NOT NULL GROUP BY from_address").all<{ from_address: string; times: number }>()).results ?? []).map((r) => [r.from_address, r.times]));
-  const fresh = people.filter((p) => (shown.get(p.from) ?? 0) < MAX_SHOWINGS);
+  // `ids` are this person's emails since our last answer, so an answered exchange never counts against the next one.
+  const shown = new Map(((await db.prepare("SELECT message_id, thread_id FROM inbox_offer WHERE shown_at IS NOT NULL").all<{ message_id: string; thread_id: string }>()).results ?? []).map((r) => [r.message_id, r.thread_id]));
+  const fresh = people.filter((p) => p.ids.filter((id) => shown.get(id) === p.threadId).length < MAX_SHOWINGS);
   for (let i = 0; i < fresh.length; i += 50) {
     await db.batch(fresh.slice(i, i + 50).flatMap((p) => [
       // Their newest email stands for all of them: an older one not shown yet is set aside.
@@ -180,25 +181,27 @@ async function readOffer(env: Env, o: OfferRow, day: string, now: Date, fetchImp
   await env.WP_OS_DB.prepare("UPDATE inbox_offer SET tries = CASE WHEN central_day IS ?2 THEN tries + 1 ELSE 1 END, central_day = ?2 WHERE id = ?1").bind(o.id, day).run();
   try {
     const { hasAskedToStop } = await import("./outsideStop");
-    if (await hasAskedToStop(env, o.from_address)) return void (await set("NOT_AN_OFFER", { note: "asked us to stop" }));
+    if (await hasAskedToStop(env, o.from_address)) return void (await set("NOT_AN_OFFER", { note: "asked_to_stop" }));
     const lps = await committedLps(env, HOME_FIRM_SCOPE);
     // Not known is not "no": an LP's email is never put in front of him because a list could not be read.
     if (!lps.readable) return;
-    const mail = waitingMail(o, await infoWords(env, JSON.parse(o.message_ids) as string[], fetchImpl));
-    if (committedLpNamedIn([`${mail.name}\n${mail.from}\n${mail.subject}\n${mail.words}`], lps.names) !== null) return void (await set("NOT_AN_OFFER", { note: "about an LP" }));
+    const { written, whole } = await infoWords(env, JSON.parse(o.message_ids) as string[], fetchImpl);
+    const mail = waitingMail(o, written);
+    // The whole email, quotes included, is checked here; only what they typed is read by a model.
+    if (committedLpNamedIn([`${mail.name}\n${mail.from}\n${mail.subject}\n${whole}`], lps.names) !== null) return void (await set("NOT_AN_OFFER", { note: "lp_or_brokerage" }));
     const offer = await writeOffer(env, offerPrompt(mail));
     if (offer === null) return;
-    if (offer === "left") return void (await set("NOT_AN_OFFER", { note: "not one for a reply from Scooter" }));
-    const subject = `Re: ${o.their_subject.replace(/^(?:\s*(?:re|fwd?)\s*:)+\s*/i, "").replace(/[\r\n]+/g, " ").trim() || "your email"}`.slice(0, 160);
+    if ("left" in offer) return void (await set("NOT_AN_OFFER", { note: offer.left }));
+    const subject = `Re: ${(LINK.test(o.their_subject) ? "" : o.their_subject).replace(/^(?:\s*(?:re|fwd?)\s*:)+\s*/i, "").replace(/[\r\n]+/g, " ").trim() || "your email"}`.slice(0, 160);
     const gate = await readGate(env, o.from_address, subject, offer.reply);
-    if (gate.lp) return void (await set("NOT_AN_OFFER", { note: "about an LP or a brokerage" }));
+    if (gate.lp) return void (await set("NOT_AN_OFFER", { note: "lp_or_brokerage" }));
     await set("READY", { offer, subject, body: await exactBody(env, o.from_address, offer.reply), both: offer.money || gate.both });
   } catch (err) {
     console.error("inbox round-up: an email was not read this time", o.id, err);
   }
 }
 
-async function writeOffer(env: Env, prompt: string): Promise<Offer | "left" | null> {
+async function writeOffer(env: Env, prompt: string): Promise<ReturnType<typeof parseOffer>> {
   const { confidentialSeatRead } = await import("./partnerUnderstood");
   const read = await confidentialSeatRead(env, { prompt, firmScope: HOME_FIRM_SCOPE, employeeId: WREN, purpose: "one reply to offer Scooter from the firm inbox", output: OFFER_OUTPUT, expectedOutputTokens: 600 });
   return read.ok ? parseOffer(read.text) : null;
@@ -240,9 +243,9 @@ async function send(env: Env, row: Day, now: Date, fetchImpl: typeof fetch): Pro
     await setDay(env, day, "NOTHING", now);
     return "nobody is waiting";
   }
-  const before = new Set(((await db.prepare("SELECT DISTINCT from_address FROM inbox_offer WHERE shown_at IS NOT NULL").all<{ from_address: string }>()).results ?? []).map((r) => r.from_address));
-  const left = await db.prepare("SELECT COUNT(*) AS n FROM inbox_offer WHERE state = 'NOT_AN_OFFER' AND central_day = ?1").bind(day).first<number>("n") ?? 0;
-  const shown = picked.map((o, i) => shownOf({ ...o, n: i + 1 }, before.has(o.from_address)));
+  const before = new Set(((await db.prepare("SELECT message_id FROM inbox_offer WHERE shown_at IS NOT NULL").all<{ message_id: string }>()).results ?? []).map((r) => r.message_id));
+  const left = await db.prepare("SELECT COUNT(*) AS n FROM inbox_offer WHERE state = 'NOT_AN_OFFER' AND central_day = ?1 AND note IN (SELECT value FROM json_each(?2))").bind(day, JSON.stringify(NO_ANSWER_KINDS)).first<number>("n") ?? 0;
+  const shown = picked.map((o, i) => shownOf({ ...o, n: i + 1 }, (JSON.parse(o.message_ids) as string[]).some((id) => before.has(id))));
   const mail = roundupEmail({ shown, more: more + unread, leftAlone: left, from: infoMailbox(env)! });
   const card = `wc_inbox_roundup_${day}`;
   await db.batch([
@@ -305,8 +308,12 @@ async function workReplies(env: Env, now: Date, fetchImpl: typeof fetch): Promis
   for (const r of (await db.prepare("SELECT * FROM inbox_roundup_reply WHERE state = 'APPLIED' ORDER BY created_at LIMIT 5").all<ReplyRow>()).results ?? []) await confirm(env, r, now);
 }
 
+/** Each email that showed a reply's words carries their version; the round-up always shows the first. */
+const versionThread = (o: OfferRow, version: number) => `${o.id}:v${version}`;
+const versionShown = (r: ReplyRow) => r.about_type === "inbox_offer" ? Number(/:v(\d+)$/.exec(r.about_id)?.[1] ?? 0) : 1;
+
 const shownIn = async (env: Env, r: ReplyRow): Promise<OfferRow[]> =>
-  (await env.WP_OS_DB.prepare(`SELECT * FROM inbox_offer WHERE ${r.about_type === "inbox_offer" ? "id" : "central_day"} = ?1 AND shown_at IS NOT NULL ORDER BY n`).bind(r.about_id).all<OfferRow>()).results ?? [];
+  (await env.WP_OS_DB.prepare(`SELECT * FROM inbox_offer WHERE ${r.about_type === "inbox_offer" ? "id" : "central_day"} = ?1 AND shown_at IS NOT NULL ORDER BY n`).bind(r.about_id.replace(/:v\d+$/, "")).all<OfferRow>()).results ?? [];
 
 async function readReply(env: Env, r: ReplyRow, now: Date): Promise<void> {
   const db = env.WP_OS_DB;
@@ -316,13 +323,13 @@ async function readReply(env: Env, r: ReplyRow, now: Date): Promise<void> {
   const one = /^(stop|start)[\s.!]*$/i.exec(words)?.[1]?.toLowerCase();
   const offers = await shownIn(env, r);
   const open = offers.filter((o) => o.state === "SHOWN");
-  const say = async (on: boolean) => {
+  const flip = async (on: boolean) => {
     await turn(env, on, r.from_address, words, now);
     const who = partnerByEmail(r.from_address)?.firstName ?? "A partner";
     await tellSequoia(env, `${who} turned Wren's inbox round-up ${on ? "back on" : "off"}`, `${who} replied "${words.slice(0, 200)}". ${on ? "The next one goes on the next working day somebody is waiting." : "Nobody is offered replies from info@ until it is turned back on. Mail still goes to its desk as before."}`, `switch:${r.id}`);
-    await applied([on ? "The round-up is back on." : "The round-up is off. Reply \"start\" here to bring it back."], null);
+    return on ? "The round-up is back on." : "The round-up is off. Reply \"start\" here to bring it back.";
   };
-  if (one) return say(one === "start");
+  if (one) return void (await applied([await flip(one === "start")], null));
   const { readInbound } = await import("./inboundRead");
   const { read } = await readInbound(env, { context: answerContext((open.length ? open : offers).map((o) => shownOf(o))), from: r.from_address, subject: r.subject, words, firmScope: HOME_FIRM_SCOPE, employeeId: WREN, now });
   if (!read) {
@@ -331,8 +338,10 @@ async function readReply(env: Env, r: ReplyRow, now: Date): Promise<void> {
     return;
   }
   const said = saidPer(offers.map((o) => o.n!), read);
-  if (read.wantsStop && !said.size) return say(false);
+  if (read.wantsStop && !said.size) return void (await applied([await flip(false)], null));
   const lines: string[] = [], unclear: OfferRow[] = [];
+  // "Yes to 1, and stop sending me these" is both.
+  if (read.wantsStop) lines.push(await flip(false));
   for (const o of offers) {
     const s = said.get(o.n!);
     // Already recorded from this same reply: the last try stopped part way.
@@ -341,6 +350,11 @@ async function readReply(env: Env, r: ReplyRow, now: Date): Promise<void> {
       (await db.prepare("UPDATE inbox_offer SET state = ?2, decided_by = ?3, note = ?4, reply_id = ?5, outcome = ?6, tries = 0, next_at = ?7, updated_at = ?7 WHERE id = ?1 AND state = 'SHOWN'")
         .bind(o.id, state, r.from_address, s.note, r.id, outcome, iso(now)).run()).meta.changes === 1;
     if (s.said === "ask" && o.state === "SHOWN") { unclear.push(o); continue; }
+    // A yes counts only on the email that showed the words it would send.
+    if (s.said === "send" && o.state === "SHOWN" && versionShown(r) !== o.version) {
+      lines.push(`${o.n}. Not sent: I changed the reply to ${personOf(o)} after that email. The exact new words are in their own email, and a yes there sends them.`);
+      continue;
+    }
     const state = { send: "YES", decline: "DECLINE", change: "CHANGE", first: "FIRST", leave: "LEFT", ask: "SHOWN" }[s.said];
     // The first answer on a number stands; the next one is told what was already done.
     if (!(await taken(state, s.said === "leave" ? `Left ${personOf(o)} alone.` : null)) && s.said !== "leave") {
@@ -362,28 +376,36 @@ async function carryOut(env: Env, o: OfferRow, now: Date, fetchImpl: typeof fetc
 
   if (o.state === "FIRST") {
     const { openReplySession } = await import("./partnerSession");
+    // Only what he typed is given as his words. Who wrote to us is a stranger's text, and goes in as information.
+    const typed = await db.prepare("SELECT words FROM inbox_roundup_reply WHERE id = ?1").bind(o.reply_id).first<string>("words");
     await openReplySession(env, { from: { id: day, title: "Replies ready for info@", firm_scope: HOME_FIRM_SCOPE, owner_id: WREN }, partner, thread: `inbox_roundup:${o.central_day}`, messageKey: `${o.reply_id}:${o.id}`,
-      words: `About ${who} (${o.from_address}), who wrote to info@: ${o.note}\n\nDo that and reply to me with what you find. Send them nothing: I will say yes on the round-up when I am ready.` });
+      words: partnersOwnWords(typed ?? "").trim(),
+      about: { says: `This is about number ${o.n} on the round-up of info@: a person who wrote to the firm. Do what the partner asks about them and write back with what you find. Send that person nothing: the partner says yes on the round-up when ready.`,
+        data: `They wrote from: ${o.from_address}\nThe name on their email: ${o.from_name.replace(/\s+/g, " ").slice(0, 80)}` } });
     return void (await done("SHOWN", `On it, and I will write back. Nothing goes to ${who} until you say so.`));
   }
 
   if (o.state === "CHANGE") {
     const was = offerOf(o);
-    const mail = waitingMail(o, await infoWords(env, JSON.parse(o.message_ids) as string[], fetchImpl));
+    const mail = waitingMail(o, (await infoWords(env, JSON.parse(o.message_ids) as string[], fetchImpl)).written);
     const offer = await writeOffer(env, rewritePrompt(mail, was.reply, o.note ?? ""));
-    if (!offer || offer === "left") {
-      if (o.tries + 1 >= READ_TRIES) await done("SHOWN", `I could not make that change to the reply to ${who}, so nothing was sent. The first version still stands if you say yes to it.`);
+    if (!offer || "left" in offer) {
+      if (o.tries + 1 >= READ_TRIES) await done("SHOWN", `I could not make that change to the reply to ${who}, so nothing was sent. The words you last saw still stand if you say yes to them.`);
       return;
     }
     const gate = await readGate(env, o.from_address, o.subject!, offer.reply);
     const body = await exactBody(env, o.from_address, offer.reply);
     const exact = { from: infoMailbox(env)!, to: o.from_address, subject: o.subject!, body };
     const shown = formatExternalEmailApproval(exact);
-    // The new words are the row's words before they are shown, so a yes can only ever send what was last written down.
-    await db.prepare("UPDATE inbox_offer SET offer_json = ?2, body = ?3, both_partners = ?4 WHERE id = ?1").bind(o.id, JSON.stringify({ ...was, reply: offer.reply }), body, was.money || offer.money || gate.both || gate.lp ? 1 : 0).run();
-    const out = await letter(env, { to: partner.email, subject: shown.subject, objectType: "inbox_offer", objectId: o.id, approval: exact,
+    // A new number for every letter: one that left before a crash names words nobody will send.
+    const version = (await db.prepare("UPDATE inbox_offer SET next_version = next_version + 1 WHERE id = ?1 RETURNING next_version").bind(o.id).first<number>("next_version"))!;
+    const out = await letter(env, { to: partner.email, subject: shown.subject, objectType: "inbox_offer", objectId: versionThread(o, version), approval: exact,
       text: `${partner.firstName}, here is the reply to ${who} with your change. Reply "yes" and it goes. Nothing goes until you do.\n\n${shown.block}\n\nWren` });
-    return void (await done("SHOWN", out.sent || out.unknown ? `Changed. The exact new words to ${who} are in their own email, and it waits for your yes.` : `I changed the reply to ${who} but could not email it to you, so nothing was sent.`));
+    const went = out.sent || out.unknown;
+    // The old words stay the row's words until the new ones have left for him.
+    if (went) await db.prepare("UPDATE inbox_offer SET offer_json = ?2, body = ?3, both_partners = ?4, version = ?5 WHERE id = ?1")
+      .bind(o.id, JSON.stringify({ ...was, reply: offer.reply }), body, o.both_partners || offer.money || gate.both || gate.lp ? 1 : 0, version).run();
+    return void (await done("SHOWN", went ? `Changed. The exact new words to ${who} are in their own email, and it waits for your yes.` : `I changed the reply to ${who} but could not email it to you, so nothing was sent. The words you last saw still stand if you say yes to them.`));
   }
 
   // Read again at the last moment: somebody may have answered by hand, or they may have written again.
@@ -396,10 +418,10 @@ async function carryOut(env: Env, o: OfferRow, now: Date, fetchImpl: typeof fetc
   if (is === "wrote_again") return void (await done("CLOSED", `${who} has written again since, so I held this. The new one comes in the next round-up.`));
   const no = o.state === "DECLINE";
   const words = no ? DECLINE_WORDS : offerOf(o).reply;
-  const out = await fileRoundupReply(env, { key, chief: WREN, card: day, to: o.from_address, subject: o.subject!, text: no ? await exactBody(env, o.from_address, DECLINE_WORDS) : o.body!, words: `${o.from_address}\n${words}`, messageId: o.message_id, approver: partner.email, both: !no && o.both_partners === 1 });
+  const out = await fileRoundupReply(env, { key, chief: WREN, card: day, to: o.from_address, subject: o.subject!, text: no ? await exactBody(env, o.from_address, DECLINE_WORDS) : o.body!, words: `${o.from_address}\n${words}`, messageId: o.message_id, approver: partner.email, both: o.both_partners === 1 });
   if (out.sent) return void (await done("SENT", no ? `Told ${who} no thanks at ${clock(now)}.` : `Sent to ${who} at ${clock(now)}.`));
   const other = partner.email === SCOOTER.email ? SEQUOIA.firstName : SCOOTER.firstName;
-  if (out.waiting) return void (await done("WAITING_BOTH", `You said yes. It waits for ${other}, because it is about money or terms.`));
+  if (out.waiting) return void (await done("WAITING_BOTH", `You said yes. It waits for ${other}, who has to say yes to this one too.`));
   await done("FAILED", `Not sent to ${who}: ${WHY_NOT[out.code] ?? "the send did not go through, and Sequoia has been told"}.`);
 }
 

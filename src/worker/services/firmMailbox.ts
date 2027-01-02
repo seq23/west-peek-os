@@ -1,3 +1,4 @@
+import { splitQuoted } from "../../shared/intake/replyBody";
 import { PARTNERS, isPartnerEmail } from "../../shared/registry/partners";
 import { messageReference } from "../../shared/email/thread";
 import { strippedSubject } from "../../shared/intake/emailTriggers";
@@ -188,12 +189,16 @@ export async function infoStillWaiting(env: Env, o: { threadId: string; messageI
   return mails[0]!.id === o.messageId ? "waiting" : "wrote_again";
 }
 
-/** What they wrote, newest first, as plain text. */
-export async function infoWords(env: Env, ids: readonly string[], fetchImpl: typeof fetch = fetch): Promise<string> {
+/**
+ * What they wrote, newest first, as plain text. `written` is only what they typed: history quoted under it can hold a
+ * partner's own mail, so it is never given to a model. `whole` is for code's own checks.
+ */
+export async function infoWords(env: Env, ids: readonly string[], fetchImpl: typeof fetch = fetch): Promise<{ written: string; whole: string }> {
   const token = await firmMailToken(env, infoMailbox(env), fetchImpl);
   if (!token) throw new Error("the info mailbox is not set up here");
-  const mails = await Promise.all(ids.slice(0, 3).map(async (id) => (await readMail(await rawOf(token, id, fetchImpl))).text.slice(0, 3000)));
-  return redactInputs([mails.join("\n\n--- their earlier email ---\n\n")]).inputs[0]!;
+  const mails = await Promise.all(ids.slice(0, 3).map(async (id) => (await readMail(await rawOf(token, id, fetchImpl))).text));
+  const typed = mails.map((m) => splitQuoted(m).written.trim().slice(0, 3000) || "(They typed nothing above an older or forwarded message, which is not shown here.)");
+  return { written: redactInputs([typed.join("\n\n--- their earlier email ---\n\n")]).inputs[0]!, whole: mails.join("\n") };
 }
 
 /**
