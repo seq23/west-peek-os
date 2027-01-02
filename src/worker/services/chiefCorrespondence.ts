@@ -68,7 +68,7 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
     const said = aiMemberLine(name);
     // Only a chief can ask Scooter for his yes, so anyone else writes under their own name, told before a card is made.
     if (!seat && (await needsScooter(env, { from, to: [args.to], text: args.text }))) {
-      return { ok: false, code: SCOOTER_HOLD, why: `It is signed as Scooter. Sign it as ${name}, or ask Wren to send it in his name.` };
+      return { ok: false, code: SCOOTER_HOLD, why: `It is signed as Scooter. Sign it as ${name}, or leave it on the card for a partner.` };
     }
     // One AI line either way, as on replies: the unapproved line says it on mail no partner saw.
     const body = (line: string | null) => outsideBody(env, { words: args.text, to: [args.to], said: line ? null : said, unapproved: line });
