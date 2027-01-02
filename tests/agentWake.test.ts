@@ -339,6 +339,13 @@ describe("the four-hour look", () => {
     expect(await looksFiled()).toBe(6);
   });
 
+  it("is not filed for a chief whose partner stopped its reminders", async () => {
+    await setChiefSwitch(env, "aie_wren", "reminders_off", true, "test");
+    expect((await sweepAgentWake(env, at(0))).looks).toEqual([]);
+    await setChiefSwitch(env, "aie_wren", "reminders_off", false, "test");
+    expect((await sweepAgentWake(env, at(60))).looks).toEqual(["Wren"]);
+  });
+
   it("is not filed with looks switched off or the seat not active", async () => {
     await setChiefSwitch(env, "aie_wren", "looks_off", true, "test");
     expect((await sweepAgentWake(env, at(0))).looks).toEqual([]);

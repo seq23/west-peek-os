@@ -18,7 +18,7 @@
  * Walker acts only on Scooter's own asks (the caller binds each action to Scooter's message).
  *
  *   reminders  "we should also make it so that scooter or I can tell them to stop reminders and they just stop" (the
- *              owner, 17 Dec 2026). The `reminders_off` switch stops a chief's chases, reminders, daily session and
+ *              owner, 17 Dec 2026). The `reminders_off` switch stops a chief's chases, reminders, daily session, looks and
  *              own recurring notes to its partner. The chief sets it itself the moment its partner or the owner says
  *              stop, by email or on its page; only its own partner can turn reminders back on. Walker's starts off.
  */

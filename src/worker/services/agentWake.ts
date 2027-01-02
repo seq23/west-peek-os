@@ -101,15 +101,18 @@ async function lookIfDue(env: Env, chief: (typeof LOOK_CHIEFS)[number], now: Dat
   const s = await env.WP_OS_DB.prepare(`SELECT
       (SELECT status FROM ai_employee WHERE id = ?1) AS seat,
       (SELECT value FROM agent_wake_setting WHERE chief_id = ?1 AND key = 'looks_off') AS looks_off,
+      (SELECT value FROM chief_setting WHERE chief_id = ?1 AND key = 'reminders_off') AS reminders_off,
       EXISTS (SELECT 1 FROM subscription_seat_run WHERE ai_employee_id = ?1 AND status IN ('QUEUED', 'CLAIMED')) AS waiting,
       EXISTS (SELECT 1 FROM work_card WHERE owner_id = ?1 AND title = ?2 AND state NOT IN ('DONE', 'CANCELLED')) AS open_look,
       (SELECT MAX(reported_at) FROM subscription_seat_run WHERE ai_employee_id = ?1 AND ${TURN_FINISHED}) AS finished,
       (SELECT COUNT(*) FROM event_record WHERE event_type = 'agent.look' AND object_id = ?1 AND json_extract(payload_json, '$.at') > ?3) AS today,
       (SELECT MAX(json_extract(payload_json, '$.at')) FROM event_record WHERE event_type = 'agent.look' AND object_id = ?1) AS last_look`)
     .bind(chief.id, title, ago(now, 24 * 3600))
-    .first<{ seat: string | null; looks_off: string | null; waiting: number; open_look: number; finished: string | null; today: number; last_look: string | null }>();
+    .first<{ seat: string | null; looks_off: string | null; reminders_off: string | null; waiting: number; open_look: number; finished: string | null; today: number; last_look: string | null }>();
   if (!s) throw new Error("the look's state could not be read");
   if (s.seat !== "ACTIVE" || s.looks_off === "1" || s.waiting || s.open_look) return false;
+  // A look is unasked work: a partner who said stop gets none, as with every scheduled turn but Walker's daily check (0340, 0346).
+  if (s.reminders_off === "1") return false;
   // A look is routine: it waits for Claude.
   if (await claudeOutUntil(env, now)) return false;
   if (s.finished && s.finished > ago(now, WAKE.lookAfterSeconds)) return false;

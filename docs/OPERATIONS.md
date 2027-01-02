@@ -434,7 +434,8 @@ Every number is in `WAKE` (`src/shared/work/agentWake.ts`).
   10 minutes until a runner is heard, three times at most; the silent-lane alarm has emailed the developer at 20
   minutes, and the run stays queued for the Mac. Cloudflare as a third place would plug in above `startForSession`.
 - **The look**: Wren or Walker with no finished turn for 4 hours, day or night, gets one short turn from a digest of
-  ids and titles (at most 6 a day each, never two waiting, claimed last, not retried within the hour). It ends DONE
+  ids and titles (at most 6 a day each, never two waiting, claimed last, not retried within the hour). A chief whose
+  reminders are off gets none (Walker, until Scooter turns them back on; his daily check still runs). It ends DONE
   or CANCELLED: no retry, no block, no email to a partner.
 - **Alarm**: the minute check silent 15 minutes, or looks filed and no finished turn for 8 hours, files the chief
   health card "is not being woken". It is read by the hourly check, so it can be up to an hour later than those.

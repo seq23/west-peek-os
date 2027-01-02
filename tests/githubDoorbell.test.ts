@@ -203,9 +203,10 @@ describe("the doorbell", () => {
     await run("INSERT OR REPLACE INTO subscription_seat_device (seat, device_id, last_seen_at) VALUES ('claude_code', ?1, ?2)", GITHUB_DEVICE, later.toISOString());
     expect((await sweepGithubDoorbell(env(), later)).alarmed).toBe(0);
     await run("DELETE FROM subscription_seat_device WHERE device_id = ?1", GITHUB_DEVICE);
-    expect(await sweepGithubDoorbell(env(), later)).toEqual({ rung: 0, alarmed: 1 });
+    // Nothing ever checked in, so it is started once more (1 Jan 2027) and the silent lane is still told.
+    expect(await sweepGithubDoorbell(env(), later)).toEqual({ rung: 1, alarmed: 1 });
     expect(vi.mocked(emailDeveloperStuck).mock.calls[0]![2].detail).toContain("silent");
-    expect(rings()).toBe(1);
+    expect(rings()).toBe(2);
   });
 });
 
