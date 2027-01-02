@@ -97,9 +97,11 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   nothing for ten days (14 Dec 2026).
 - **Once an LP signs on, that LP and their records belong to West Peek.** LP search runs in Boss OS, and Boss OS jobs,
   code and agents never move into this repo. Today nothing hands a signed LP from Boss OS to West Peek OS.
-- **Goal, not built: Wren is to take over the West Peek Ventures inbox** ("westpeek ventures - B (wren should takeover
-  there)"). Until then Boss OS's Simone leaves that inbox's mail alone unless Sequoia gives her a direct,
-  time-limited OK.
+- **Wren has the West Peek Ventures inbox** ("westpeek ventures - B (wren should takeover there)", 17 Dec 2026; checked
+  live 1 Jan 2027). She reads Sequoia's mailbox every day through Sequoia's own sign-in (`chiefDailyMail.ts`, each read
+  recorded in `chief_mail_read`), drafts, and replies on Sequoia's tap or by herself where Sequoia has switched that on
+  (`chiefReplies.ts`; LP and brokerage mail always waits). The firm's info mailbox is worked as it arrives
+  (`firmMailbox.ts`). Boss OS's Simone leaves both alone unless Sequoia gives her a direct, time-limited OK.
 
 ## Layout
 
