@@ -1,4 +1,8 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { DepartmentAnswer, SeatAnswer } from "../src/client/components/WhoAnswers";
 import { AI_EMPLOYEE_ROSTER } from "../src/shared/registry/aiEmployees";
 import { FIRM_DEPARTMENTS, firmDepartmentOf } from "../src/shared/registry/departments";
 
@@ -26,5 +30,18 @@ describe("the firm's department map", () => {
 
   it("names no department for a seat that does not exist", () => {
     expect(firmDepartmentOf("aie_nobody")).toBeNull();
+  });
+
+  it("shows one name for each result: the owner answers, everyone else works in it", () => {
+    const seat = (id: string) => renderToStaticMarkup(createElement(SeatAnswer, { id }));
+    for (const d of FIRM_DEPARTMENTS) {
+      expect(renderToStaticMarkup(createElement(DepartmentAnswer, { name: d.name }))).toContain(" answers for: ");
+      for (const s of d.seats) expect(seat(s).includes(">Answers for: "), s).toBe(s === d.owner);
+    }
+    expect(seat("aie_wynn")).toContain("Works in Events &amp; Commercial Partnerships. Parker answers for it.");
+    expect(renderToStaticMarkup(createElement(DepartmentAnswer, { name: "Events & Commercial Partnerships" }))).toContain("Parker answers for: ");
+    const page = readFileSync("src/client/pages/EmployeesPage.tsx", "utf8");
+    expect(page).toContain("<DepartmentAnswer name={team} />");
+    expect(page).toContain("<SeatAnswer id={id} />");
   });
 });

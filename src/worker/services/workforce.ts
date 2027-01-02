@@ -252,6 +252,11 @@ export async function handleUpdateProfile(ctx: RouteContext): Promise<Response> 
     avatar_initials: parsed.data.avatar_initials ?? current?.avatar_initials ?? employee.name.slice(0, 2).toUpperCase(),
     brief: parsed.data.brief ?? current?.brief ?? employee.role,
   };
+  // The stored label only places a seat in its chat room. Departments come from the map in code, so a change here would
+  // move the seat's room and nothing anyone reads.
+  if (current && next.department !== current.department) {
+    return json({ error: "invalid_input", detail: "Departments are set in the department map (src/shared/registry/departments.ts), not on a profile." }, { status: 400 });
+  }
   if (next.manager_employee_id === employee.id) {
     return json({ error: "invalid_input", detail: "an employee cannot manage itself" }, { status: 400 });
   }

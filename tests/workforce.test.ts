@@ -223,6 +223,12 @@ describe("profile and machine assignment are human acts", () => {
     expect(res.body.brief).toContain("secondaries");
   });
 
+  it("refuses a new department on a profile, and points to the map", async () => {
+    const res = await call<{ detail: string }>("/api/workforce/employees/aie_pierce/profile", MP, "PATCH", { department: "Watchtower Intelligence" });
+    expect(res.status).toBe(400);
+    expect(res.body.detail).toContain("department map");
+  });
+
   it("refuses to let an employee manage itself", async () => {
     const res = await call("/api/workforce/employees/aie_pierce/profile", MP, "PATCH", { manager_employee_id: "aie_pierce" });
     expect(res.status).toBe(400);
