@@ -75,7 +75,10 @@ export function ArtifactShelf({
   emptyNote,
   showObject = true,
   testId = "artifact-shelf",
+  keepOnFailure = false,
 }: {
+  /** For a host page that says it could not refresh: keep the last read on screen when a refetch fails. */
+  keepOnFailure?: boolean;
   /** An object id (company, deal, meeting, fund, LP): only what is about it. */
   about?: string | null;
   /** A work card id: only what that card built. */
@@ -90,7 +93,7 @@ export function ArtifactShelf({
   if (card) params.set("card", card);
   if (query.trim()) params.set("q", query.trim());
   const path = `/api/artifacts${params.toString() ? `?${params}` : ""}`;
-  const shelf = useApi<{ artifacts: ShelfRow[]; note: string | null }>(path, [path]);
+  const shelf = useApi<{ artifacts: ShelfRow[]; note: string | null }>(path, [path], { keepOnFailure });
   const rows = shelf.data?.artifacts ?? [];
   const moving = rows.some((r) => !isTerminal(r.state));
   usePoll(moving, shelf.reload);

@@ -55,9 +55,9 @@ const askWords = (s: SponsorRow): string =>
   s.committed_usd ? `${usd(s.committed_usd)} committed` : s.ask_low_usd !== null && s.ask_high_usd !== null && s.ask_low_usd !== s.ask_high_usd ? `${usd(s.ask_low_usd)}–${usd(s.ask_high_usd)}` : s.ask_low_usd ?? s.ask_high_usd ? usd(s.ask_low_usd ?? s.ask_high_usd) : "no ask yet";
 
 export function RoomSponsorsPage(): JSX.Element {
-  const sponsors = useApi<{ sponsors: SponsorRow[]; committedUsd: number }>("/api/sponsors");
-  const packets = useApi<{ packets: PacketRow[] }>("/api/rooms/packets");
-  const events = useApi<{ events: EventRow[] }>("/api/events");
+  const sponsors = useApi<{ sponsors: SponsorRow[]; committedUsd: number }>("/api/sponsors", [], { keepOnFailure: true });
+  const packets = useApi<{ packets: PacketRow[] }>("/api/rooms/packets", [], { keepOnFailure: true });
+  const events = useApi<{ events: EventRow[] }>("/api/events", [], { keepOnFailure: true });
   const [error, setError] = useState<string | null>(null);
 
   const rows = sponsors.data?.sponsors ?? [];
@@ -78,13 +78,16 @@ export function RoomSponsorsPage(): JSX.Element {
       <p className="muted">
         Sponsors sit under their Room. They go live only when the Room gets a date. One presenting partner, one
         supporting, one in kind. Sponsors never get the guest list, and there is no export that would give it to
-        them. <strong data-testid="sponsors-committed">{usd(sponsors.data?.committedUsd ?? 0)} committed so far.</strong>
+        them. {sponsors.data && <strong data-testid="sponsors-committed">{usd(sponsors.data.committedUsd)} committed so far.</strong>}
       </p>
       {error && <p className="notice notice-gate small" data-testid="sponsor-error" role="status">{error}</p>}
-      {(sponsors.loading || packets.loading) && <p className="state-empty">Reading the sponsors…</p>}
+      {(sponsors.waiting || packets.waiting) && <p className="state-empty">Reading the sponsors…</p>}
+      {!sponsors.waiting && !packets.waiting && (!sponsors.data || !packets.data) && (
+        <p className="state-empty" data-testid="sponsors-unread">The sponsors could not be read just now.</p>
+      )}
 
       <div data-testid="sponsor-table">
-        {!sponsors.loading && !packets.loading && rows.length === 0 && rooms.length === 0 && (
+        {sponsors.data && packets.data && rows.length === 0 && rooms.length === 0 && (
           <p className="state-empty" data-testid="sponsors-empty">
             Nobody is being approached. Add the first sponsor below — a Room without a sponsor is spend the fund
             carries on its own.

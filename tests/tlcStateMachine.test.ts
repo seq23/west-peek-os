@@ -460,20 +460,34 @@ describe("Named-person, role-inbox, max-10 prospect cap, opt-out, and DRIP_STEP_
     expect(afterKill?.decision_note).toContain("KILLED: Not a fit");
 
     // Lock, unlock, and cancel via v2 HTTP routes
-    const lockRes = await handleRequest(
-      new Request("https://test.local/api/tlc/v2/events/tlc_2028-02/lock", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          venue_name: "Spring Loft",
-          venue_address: "42 Spring St, New York, NY",
-          confirmed_date: "2028-02-17T18:00:00-05:00",
-          rsvp_url: "https://lu.ma/tlc-feb-2028",
+    const saved = (): Promise<{ updated_at: string; venue_name: string | null } | null> =>
+      env.WP_OS_DB.prepare("SELECT updated_at, venue_name FROM tlc_event WHERE id = 'tlc_2028-02'").first();
+    const lock = (seen: Record<string, string>): Promise<Response> =>
+      handleRequest(
+        new Request("https://test.local/api/tlc/v2/events/tlc_2028-02/lock", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            venue_name: "Spring Loft",
+            venue_address: "42 Spring St, New York, NY",
+            confirmed_date: "2028-02-17T18:00:00-05:00",
+            rsvp_url: "https://lu.ma/tlc-feb-2028",
+            ...seen,
+          }),
         }),
-      }),
-      env,
-    );
+        env,
+      );
+    // A screen showing an older version, or sending none, writes nothing.
+    const before = await saved();
+    for (const seen of [{ seen_updated_at: "2020-01-01T00:00:00.000Z" }, {}] as Array<Record<string, string>>) {
+      const refused = await lock(seen);
+      expect(refused.status).toBe(409);
+      expect((await refused.json()) as { error: string; detail: string }).toMatchObject({ error: "EVENT_CHANGED", detail: expect.stringContaining("Nothing was saved") });
+      expect(await saved()).toEqual(before);
+    }
+    const lockRes = await lock({ seen_updated_at: before!.updated_at });
     expect(lockRes.status).toBe(200);
+    expect((await saved())?.venue_name).toBe("Spring Loft");
 
     const unlockRes = await handleRequest(
       new Request("https://test.local/api/tlc/v2/events/tlc_2028-02/unlock", {

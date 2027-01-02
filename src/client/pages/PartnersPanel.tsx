@@ -40,8 +40,8 @@ const STEPS = ["said yes", "call", "agreed", "paid"];
  * page covers every club and every Room. A `source` narrows it, for a caller that needs one series.
  */
 export function PartnersPanel(props: { source?: "TLC" | "ROOMS" } = {}): JSX.Element {
-  const res = useApi<{ events: PanelEvent[] }>("/api/rooms/partners");
-  if (res.loading) return <p className="state-empty">Reading the partners…</p>;
+  const res = useApi<{ events: PanelEvent[] }>("/api/rooms/partners", [], { keepOnFailure: true });
+  if (res.waiting) return <p className="state-empty">Reading the partners…</p>;
   if (res.status === 403) return <></>;
   if (!res.data) return <p className="state-empty">The partners could not be read just now. Reload the page to try again.</p>;
   const events = res.data.events.filter((e) => (!props.source || e.source === props.source) && (e.source === "TLC" || e.partners.length > 0 || !!e.inKindWords));

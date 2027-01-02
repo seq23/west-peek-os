@@ -254,10 +254,11 @@ function whatSurvives(m: MeetingRow): string {
  * Rank 0. The one line a partner opens this page for, from the counts the rows already carry —
  * nothing here is a second count kept by the page.
  */
-function mastheadFor(upcoming: MeetingRow[], past: MeetingRow[], loading: boolean, now: Date): { eyebrow: string; answer: string; detail: string } {
+function mastheadFor(upcoming: MeetingRow[], past: MeetingRow[], loading: boolean, unread: boolean, now: Date): { eyebrow: string; answer: string; detail: string } {
   const date = now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const eyebrow = `${date} · ${upcoming.length} coming up · ${past.length} on the record`;
   if (loading) return { eyebrow: date, answer: "Reading the calendar…", detail: "" };
+  if (unread) return { eyebrow: date, answer: "The calendar could not be read just now.", detail: "" };
 
   const moves = past.reduce((s, m) => s + (m.stage_proposal_pending_count ?? 0), 0);
   const drafts = past.reduce((s, m) => s + (m.draft_waiting_count ?? 0), 0);
@@ -540,7 +541,7 @@ function MeetingRecord({ row, me, face, onFace, onBack, onChanged, onNavigate }:
   onNavigate: (key: string) => void;
 }): JSX.Element {
   const meetingId = row.id;
-  const meeting = useApi<MeetingDetailRow>(`/api/meetings/${meetingId}`, [meetingId]);
+  const meeting = useApi<MeetingDetailRow>(`/api/meetings/${meetingId}`, [meetingId], { keepOnFailure: true });
   const m = meeting.data;
   const type = meetingType(row.meeting_type);
   const changed = () => {
@@ -626,17 +627,17 @@ function MeetingRecord({ row, me, face, onFace, onBack, onChanged, onNavigate }:
 
 /** "What we need to find out" as a checklist beside the room: what is still open, from the record. */
 function QuestionChecklist({ meetingId }: { meetingId: string }): JSX.Element {
-  const after = useApi<{ open_questions: Array<{ id: string; question: string; state: string }> }>(`/api/meetings/${meetingId}/after`, [meetingId]);
+  const after = useApi<{ open_questions: Array<{ id: string; question: string; state: string }> }>(`/api/meetings/${meetingId}/after`, [meetingId], { keepOnFailure: true });
   const qs = after.data?.open_questions ?? [];
   const answered = qs.filter((q) => q.state === "ANSWERED").length;
   return (
     <section className="card" data-testid="room-questions">
       <div className="panel-head">
         <h3>What we need to find out</h3>
-        <span className="muted small">{qs.length === 0 ? "nothing open" : `${answered} of ${qs.length} answered`}</span>
+        <span className="muted small">{!after.data ? "" : qs.length === 0 ? "nothing open" : `${answered} of ${qs.length} answered`}</span>
       </div>
       {qs.length === 0 ? (
-        <p className="state-empty">{after.loading ? "Reading the record…" : "No open question is on this meeting. The brief carries them in; the After face records them."}</p>
+        <p className="state-empty">{after.waiting ? "Reading the record…" : !after.data ? "The record could not be read just now." : "No open question is on this meeting. The brief carries them in; the After face records them."}</p>
       ) : (
         <ul className="card-list">
           {qs.map((q) => (
@@ -654,8 +655,8 @@ function QuestionChecklist({ meetingId }: { meetingId: string }): JSX.Element {
 // ── The page ──────────────────────────────────────────────────────────────────
 
 export function MeetingsPage({ me, onNavigate }: { me: MeResponse; onNavigate: (key: string) => void }): JSX.Element {
-  const meetings = useApi<MeetingsResponse>("/api/meetings");
-  const companies = useApi<{ companies: Array<{ id: string; canonical_name: string }> }>("/api/companies");
+  const meetings = useApi<MeetingsResponse>("/api/meetings", [], { keepOnFailure: true });
+  const companies = useApi<{ companies: Array<{ id: string; canonical_name: string }> }>("/api/companies", [], { keepOnFailure: true });
   const [title, setTitle] = useState("");
   const [type, setType] = useState("FOUNDER");
   const [companyId, setCompanyId] = useState("");
@@ -689,7 +690,7 @@ export function MeetingsPage({ me, onNavigate }: { me: MeResponse; onNavigate: (
   const [archiving, setArchiving] = useState<string | null>(null);
   const [archiveReason, setArchiveReason] = useState("");
   const [showArchived, setShowArchived] = useState(false);
-  const archived = useApi<MeetingsResponse>(showArchived ? "/api/meetings?archived=1" : null, [showArchived]);
+  const archived = useApi<MeetingsResponse>(showArchived ? "/api/meetings?archived=1" : null, [showArchived], { keepOnFailure: true });
 
   const rows = meetings.data?.meetings ?? [];
   /*
@@ -705,7 +706,8 @@ export function MeetingsPage({ me, onNavigate }: { me: MeResponse; onNavigate: (
   const { upcoming, past } = useMemo(() => splitMeetings(rows, new Date()), [rows]);
   const chosen = meetingType(type);
   const openRow = open ? rows.find((m) => m.id === open) ?? null : null;
-  const masthead = mastheadFor(upcoming, past, meetings.loading && rows.length === 0, new Date());
+  const unread = !meetings.waiting && !meetings.data;
+  const masthead = mastheadFor(upcoming, past, meetings.waiting, unread, new Date());
 
   /** The name is a door, not a toggle: opening the record that is open keeps it open. */
   function openRecord(id: string, f: Face) {
@@ -831,9 +833,9 @@ export function MeetingsPage({ me, onNavigate }: { me: MeResponse; onNavigate: (
           ))}
           {upcoming.length === 0 && (
             <li className="state-empty" data-testid="no-upcoming">
-              {meetings.loading && rows.length === 0
+              {meetings.waiting
                 ? "Reading the calendar…"
-                : "Nothing is on the calendar. That is not a fault — put one here from “Start a meeting now” below by giving it a time instead of starting it."}
+                : unread ? "The calendar could not be read just now." : "Nothing is on the calendar. That is not a fault — put one here from “Start a meeting now” below by giving it a time instead of starting it."}
             </li>
           )}
         </ul>
@@ -904,9 +906,9 @@ export function MeetingsPage({ me, onNavigate }: { me: MeResponse; onNavigate: (
           ))}
           {past.length === 0 && (
             <li className="state-empty" data-testid="no-meetings">
-              {meetings.loading && rows.length === 0
+              {meetings.waiting
                 ? "Reading the record…"
-                : "No meeting has been held yet. Once one has, this is where what was decided, what is owed and what is still open live."}
+                : unread ? "The record could not be read just now." : "No meeting has been held yet. Once one has, this is where what was decided, what is owed and what is still open live."}
             </li>
           )}
         </ul>
@@ -942,9 +944,11 @@ export function MeetingsPage({ me, onNavigate }: { me: MeResponse; onNavigate: (
             ))}
             {(archived.data?.meetings ?? []).length === 0 && (
               <li className="state-empty" data-testid="no-archived-meetings">
-                {archived.loading
+                {archived.waiting
                   ? "Reading what was taken off…"
-                  : "Nothing has been taken off the record. When something is, it appears here with who removed it, when, and why."}
+                  : archived.data
+                    ? "Nothing has been taken off the record. When something is, it appears here with who removed it, when, and why."
+                    : "What was taken off could not be read just now."}
               </li>
             )}
           </ul>

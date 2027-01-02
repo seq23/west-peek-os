@@ -176,7 +176,7 @@ describe("no yes yet: the words change, the email says so, and an older yes appr
     expect((await row(s))!).toMatchObject({ state: "FAILED", version: 2 });
   });
 
-  it("the Drafts Queue: a yes on words that changed while she looked is refused, and a yes without them is not accepted", async () => {
+  it("the Drafts Queue: a yes on words that changed while she looked is refused, and a yes without them is told to reload", async () => {
     const s = await seed("Queue");
     const seen = await seenOf(s);
     await rewrite();
@@ -185,9 +185,13 @@ describe("no yes yet: the words change, the email says so, and an older yes appr
     expect(out).toMatchObject({ ok: false, status: 409 });
     expect(toBrand()).toHaveLength(0);
     const identity = { id: "fu_sequoia_taylor", email: "partner@example.test", fullName: "Partner", status: "ACTIVE", roles: ["MANAGING_PARTNER"], authorityScopes: [] };
-    const request = new Request("https://os.test/api", { method: "POST", body: JSON.stringify({ decision: "approve" }), headers: { "content-type": "application/json" } });
-    const res = await handleTlcV2ReplyDecide({ env, identity: identity as never, params: { id: s.id }, request } as never);
-    expect(res.status).toBe(400);
+    // A screen open since before the words and the version were sent, then one that sends the right version but no words.
+    for (const old of [{}, { version: (await row(s))!.version }]) {
+      const request = new Request("https://os.test/api", { method: "POST", body: JSON.stringify({ decision: "approve", ...old }), headers: { "content-type": "application/json" } });
+      const res = await handleTlcV2ReplyDecide({ env, identity: identity as never, params: { id: s.id }, request } as never);
+      expect(res.status).toBe(409);
+      expect(await res.text()).toContain("reload, read them and decide again. Nothing was sent.");
+    }
     expect((await row(s))!.state).not.toBe("SENT");
     expect(toBrand()).toHaveLength(0);
   });

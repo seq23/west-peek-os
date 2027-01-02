@@ -121,7 +121,7 @@ interface DiligenceResponse {
 
 /** The diligence framework as the checkbox list it always was, read off the packet when one exists. */
 function DiligenceScorecard({ packetId }: { packetId: string }): JSX.Element {
-  const d = useApi<DiligenceResponse>(`/api/ic/packets/${packetId}/diligence`, [packetId]);
+  const d = useApi<DiligenceResponse>(`/api/ic/packets/${packetId}/diligence`, [packetId], { keepOnFailure: true });
   const answers = new Map((d.data?.answers ?? []).map((a) => [a.section_id, a.state]));
   const sections = d.data?.framework.core ?? [];
   if (d.loading && sections.length === 0) return <p className="state-empty">Reading the framework…</p>;
@@ -152,10 +152,12 @@ export function BeforePanel({ meetingId, meetLink = null, onChanged, seating, on
   onOpenRoom: () => void;
   onNavigate: (key: string) => void;
 }): JSX.Element {
-  const state = useApi<BriefResponse>(`/api/meetings/${meetingId}/brief`, [meetingId]);
+  const state = useApi<BriefResponse>(`/api/meetings/${meetingId}/brief`, [meetingId], { keepOnFailure: true });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const b = state.data?.brief?.brief ?? null;
+  // No answer at all is not "no brief": one may well have been built.
+  const unread = !state.data && !state.waiting;
 
   async function build() {
     setBusy(true);
@@ -183,23 +185,27 @@ export function BeforePanel({ meetingId, meetLink = null, onChanged, seating, on
         <p className="masthead-date" data-testid="brief-coverage">
           {b
             ? `The brief · prepared by ${b.prepared_by}, ${whenInWords(state.data!.brief!.created_at)} · examined ${coverage || "nothing"}${b.unreadable.length > 0 ? ` · could not read: ${b.unreadable.join(", ")}` : ""}`
-            : state.loading && !state.data
-              ? "The brief"
-              : "No brief yet"}
+            : state.data
+              ? "No brief yet"
+              : "The brief"}
         </p>
         <h2 data-testid="brief-why">
           {b
             ? b.why ?? `No line could be written — ${b.why_unavailable ?? "no reason given"}.`
-            : state.loading && !state.data
+            : state.waiting
               ? "Reading the brief…"
-              : state.data?.note ?? "No brief has been built for this meeting."}
+              : unread
+                ? "The brief could not be read just now."
+                : state.data?.note ?? "No brief has been built for this meeting."}
         </h2>
         <p className="masthead-second">
           {b
             ? b.why
               ? `The one line above is ${b.prepared_by}'s; everything below is the record.`
               : `${b.prepared_by} read the record and could not say why this meeting exists. Everything below is the record.`
-            : "Build it and it says what it examined. It is built the night before on its own; this is the door for a meeting that cannot wait."}
+            : unread
+              ? ""
+              : "Build it and it says what it examined. It is built the night before on its own; this is the door for a meeting that cannot wait."}
         </p>
       </div>
 
@@ -376,8 +382,8 @@ function sentenceOf(decisions: number, commitments: number, questions: number, m
 
 /** AFTER: the four objects, the artifacts, who is holding what, and the draft with the partner's button on it. */
 export function AfterPanel({ meetingId, onChanged, closeout }: { meetingId: string; onChanged: () => void; closeout: ReactNode }): JSX.Element {
-  const state = useApi<AfterResponse>(`/api/meetings/${meetingId}/after`, [meetingId]);
-  const hearing = useApi<{ sources: MaterialSource[] }>(`/api/meetings/${meetingId}/hearing`, [meetingId]);
+  const state = useApi<AfterResponse>(`/api/meetings/${meetingId}/after`, [meetingId], { keepOnFailure: true });
+  const hearing = useApi<{ sources: MaterialSource[] }>(`/api/meetings/${meetingId}/hearing`, [meetingId], { keepOnFailure: true });
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [answering, setAnswering] = useState<string | null>(null);
@@ -412,7 +418,7 @@ export function AfterPanel({ meetingId, onChanged, closeout }: { meetingId: stri
 
   // Rank 0: the draft's own sentence while one waits; the record's sentence once it is the record.
   let eyebrow = "What came out of it";
-  let answerLine = "Reading the record…";
+  let answerLine = state.waiting ? "Reading the record…" : "The record could not be read just now.";
   let detail = "";
   if (a) {
     if (draft && a.latest_draft) {
@@ -610,7 +616,7 @@ export function AfterPanel({ meetingId, onChanged, closeout }: { meetingId: stri
         {/* What the room BUILT — dashboards, decks, documents — lives on the company or LP this
             meeting is about and under Documents; these are the link rows. */}
         <h4>Built from this meeting</h4>
-        <ArtifactShelf about={meetingId} showObject emptyNote="Nothing was built from this meeting. In the room, say “make this a dashboard” over a table, or ask for a deck or a one-pager." testId="after-built-rows" />
+        <ArtifactShelf keepOnFailure about={meetingId} showObject emptyNote="Nothing was built from this meeting. In the room, say “make this a dashboard” over a table, or ask for a deck or a one-pager." testId="after-built-rows" />
       </section>
 
       {closeout}

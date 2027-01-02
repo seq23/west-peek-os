@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, useApi } from "../lib/api";
+import { useRecordBox } from "../lib/recordBox";
 import { HowThisWorksFold, RoomsLinks, dayWords, monthWords } from "./RoomsLinks";
 import { joinReasons } from "@shared/tlc/approvalEmail";
 import type { RoomChoice } from "@shared/tlc/roomChoices";
@@ -93,6 +94,8 @@ interface TlcV2Event {
   venue_address: string | null;
   rsvp_url: string | null;
   locked_at: string | null;
+  /** The record's version: Lock sends it back, and an older one is refused. */
+  updated_at: string;
   active_named_sponsors: number;
   max_active_prospects: number;
   readiness: TlcV2Readiness;
@@ -271,7 +274,7 @@ export function RoomsMap(): JSX.Element {
 // ── The ideas card, first on Events & Rooms ───────────────────────────────────────────────────────
 
 export function IdeasCard(props: { meName: string | null }): JSX.Element {
-  const tlc = useApi<TlcOverview>("/api/tlc");
+  const tlc = useApi<TlcOverview>("/api/tlc", [], { keepOnFailure: true });
   const [filter, setFilter] = useState<IdeaFilter>("live");
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -314,7 +317,7 @@ export function IdeasCard(props: { meName: string | null }): JSX.Element {
           {live.length} idea{live.length === 1 ? "" : "s"} · {picked} picked
         </span>
       </div>
-      {tlc.loading ? (
+      {tlc.waiting ? (
         <p className="state-empty">Reading the ideas…</p>
       ) : !data ? (
         <p className="state-empty">The ideas could not be read just now. Reload the page to try again.</p>
@@ -524,7 +527,7 @@ function sponsorNextAction(s: TlcV2Sponsor): string {
 }
 
 export function LearningClubPage(): JSX.Element {
-  const overview = useApi<TlcV2Overview>("/api/tlc/v2/overview");
+  const overview = useApi<TlcV2Overview>("/api/tlc/v2/overview", [], { keepOnFailure: true });
   const [tab, setTab] = useState<TlcTab>("events");
   const [switchBusy, setSwitchBusy] = useState(false);
   const [switchMsg, setSwitchMsg] = useState<string | null>(null);
@@ -581,7 +584,7 @@ export function LearningClubPage(): JSX.Element {
     <section data-testid="learning-club-page">
       <RoomsLinks current="learning-club" />
 
-      {overview.loading ? (
+      {overview.waiting ? (
         <p className="state-empty">Loading The Learning Club…</p>
       ) : !data ? (
         <p className="state-empty">Could not load The Learning Club overview. Reload the page to try again.</p>
@@ -751,11 +754,20 @@ function EventsTab({ events, onChanged }: { events: readonly TlcV2Event[]; onCha
   );
 }
 
+/** The line under a box the other partner has changed since this one typed in it. Always there, so it is read out. */
+function ChangedNote({ to }: { to: string | null }): JSX.Element {
+  return (
+    <span className="small" aria-live="polite">
+      {to === null ? "" : `The other partner changed this to ${to ? `"${to}"` : "empty"}. Your words are still in the box.`}
+    </span>
+  );
+}
+
 function EventStageCard({ event, onChanged }: { event: TlcV2Event; onChanged: () => void }): JSX.Element {
-  const [venueName, setVenueName] = useState(event.venue_name ?? "");
-  const [venueAddress, setVenueAddress] = useState(event.venue_address ?? "");
-  const [confirmedDate, setConfirmedDate] = useState(event.confirmed_date ?? "");
-  const [rsvpUrl, setRsvpUrl] = useState(event.rsvp_url ?? "");
+  const venueName = useRecordBox(event.venue_name ?? "");
+  const venueAddress = useRecordBox(event.venue_address ?? "");
+  const confirmedDate = useRecordBox(event.confirmed_date ?? "");
+  const rsvpUrl = useRecordBox(event.rsvp_url ?? "");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState<null | "lock" | "unlock" | "cancel">(null);
   const [msg, setMsg] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
@@ -769,18 +781,22 @@ function EventStageCard({ event, onChanged }: { event: TlcV2Event; onChanged: ()
     const res = await api<{ detail?: string; error?: string }>(`/api/tlc/v2/events/${event.id}/lock`, {
       method: "POST",
       body: {
-        venue_name: venueName.trim(),
-        venue_address: venueAddress.trim(),
-        confirmed_date: confirmedDate.trim(),
-        rsvp_url: rsvpUrl.trim(),
+        venue_name: venueName.value.trim(),
+        venue_address: venueAddress.value.trim(),
+        confirmed_date: confirmedDate.value.trim(),
+        rsvp_url: rsvpUrl.value.trim(),
+        seen_updated_at: event.updated_at,
       },
     });
     setBusy(null);
     if (res.status === 200) {
       setMsg({ kind: "ok", text: "Event locked. Confirmed venue, date, and RSVP are saved." });
+      for (const box of [venueName, venueAddress, confirmedDate, rsvpUrl]) box.trim();
       onChanged();
     } else {
       setMsg({ kind: "bad", text: res.data?.detail ?? res.data?.error ?? "Could not lock event." });
+      // Refused as old: read the event again, so the boxes show what is saved now.
+      if (res.status === 409) onChanged();
     }
   };
 
@@ -849,8 +865,8 @@ function EventStageCard({ event, onChanged }: { event: TlcV2Event; onChanged: ()
                   onChange={(e) => {
                     const room = event.room_choices?.find((r) => r.name === e.target.value);
                     if (!room) return;
-                    setVenueName(room.name);
-                    setVenueAddress(room.address ?? "");
+                    venueName.type(room.name);
+                    venueAddress.type(room.address ?? "");
                     setMsg({ kind: "ok", text: `${room.name} filled in. ${room.address ? "Check the address, then" : "Add its address, then"} type the confirmed date and RSVP link and Lock. ${room.note}` });
                   }}
                   data-testid={`tlc-room-pick-${event.id}`}
@@ -871,21 +887,23 @@ function EventStageCard({ event, onChanged }: { event: TlcV2Event; onChanged: ()
               Venue name
               <input
                 type="text"
-                value={venueName}
-                onChange={(e) => setVenueName(e.target.value)}
+                value={venueName.value}
+                onChange={(e) => venueName.type(e.target.value)}
                 placeholder="e.g. The Ludlow Loft"
                 data-testid={`tlc-venue-name-${event.id}`}
               />
+              <ChangedNote to={venueName.changedTo} />
             </label>
             <label>
               Venue address
               <input
                 type="text"
-                value={venueAddress}
-                onChange={(e) => setVenueAddress(e.target.value)}
+                value={venueAddress.value}
+                onChange={(e) => venueAddress.type(e.target.value)}
                 placeholder="e.g. 180 Ludlow St, New York, NY 10002"
                 data-testid={`tlc-venue-address-${event.id}`}
               />
+              <ChangedNote to={venueAddress.changedTo} />
             </label>
           </div>
           <div className="form-row">
@@ -893,21 +911,23 @@ function EventStageCard({ event, onChanged }: { event: TlcV2Event; onChanged: ()
               Confirmed date &amp; time (ISO, America/New_York)
               <input
                 type="text"
-                value={confirmedDate}
-                onChange={(e) => setConfirmedDate(e.target.value)}
+                value={confirmedDate.value}
+                onChange={(e) => confirmedDate.type(e.target.value)}
                 placeholder="2027-02-11T18:00:00-05:00"
                 data-testid={`tlc-confirmed-date-${event.id}`}
               />
+              <ChangedNote to={confirmedDate.changedTo} />
             </label>
             <label>
               RSVP URL (https://)
               <input
                 type="url"
-                value={rsvpUrl}
-                onChange={(e) => setRsvpUrl(e.target.value)}
+                value={rsvpUrl.value}
+                onChange={(e) => rsvpUrl.type(e.target.value)}
                 placeholder="https://lu.ma/tlc-pilot"
                 data-testid={`tlc-rsvp-url-${event.id}`}
               />
+              <ChangedNote to={rsvpUrl.changedTo} />
             </label>
           </div>
           <div className="form-row">
@@ -1413,7 +1433,7 @@ const RESEARCH_SHOW: ReadonlyArray<{ key: ResearchShow; label: string }> = [
 ];
 
 export function ResearchLibraryPage(): JSX.Element {
-  const tlc = useApi<TlcOverview>("/api/tlc");
+  const tlc = useApi<TlcOverview>("/api/tlc", [], { keepOnFailure: true });
   const [show, setShow] = useState<ResearchShow>("everything");
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
@@ -1466,7 +1486,7 @@ export function ResearchLibraryPage(): JSX.Element {
         </label>
       </div>
       {message && <p className="notice" role="status">{message}</p>}
-      {tlc.loading ? (
+      {tlc.waiting ? (
         <p className="state-empty">Reading the library…</p>
       ) : !data ? (
         <p className="state-empty">The library could not be read just now. Reload the page to try again.</p>

@@ -137,7 +137,10 @@ describe("the emailed files of a merged job are read as Drive files are", () => 
     const drive = path.join(root, "package", "drive");
     for (const d of [repo, drive, path.join(root, "package", "attachments")]) mkdirSync(d, { recursive: true });
     for (const [name, body] of Object.entries(files)) writeFileSync(path.join(root, "package", "attachments", name), body);
-    for (const [name, body] of Object.entries(more.drive ?? {})) writeFileSync(path.join(drive, name), body);
+    for (const [name, body] of Object.entries(more.drive ?? {})) {
+      mkdirSync(path.dirname(path.join(drive, name)), { recursive: true }); // a Drive file may sit in a folder
+      writeFileSync(path.join(drive, name), body);
+    }
     writeFileSync(path.join(drive, "DRIVE_MANIFEST.json"), JSON.stringify({ files: Object.keys(more.drive ?? {}).map((p) => ({ path: p })) }));
     const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
     git("init", "-q");
@@ -166,14 +169,39 @@ describe("the emailed files of a merged job are read as Drive files are", () => 
     expect(await proof({ "image0.jpeg": PHOTO }, [merged("image0.jpeg")], CLEAN, { reading: DINNER })).toMatchObject({ ok: true, checked: 0 });
   });
 
-  it("a named picture stops the build when it is all there is to read, or when the PR adds that same picture", async () => {
-    const drive = { "dinner hero.jpg": PHOTO };
-    const alone = await proof({}, [], CLEAN, { reading: OWN, drive });
+  it("a named picture stops the build when it is all there is to read", async () => {
+    const alone = await proof({}, [], CLEAN, { reading: OWN, drive: { "dinner hero.jpg": PHOTO } });
     expect(alone.ok).toBe(false);
     expect(alone.reason).toContain("could not be read");
-    const shown = await proof({ "Dinner budget.txt": BUDGET }, [{ filename: "Dinner budget.txt" }], CLEAN, { reading: OWN, drive, added: { "hero.jpg": PHOTO } });
-    expect(shown.ok).toBe(false);
-    expect(shown.files).toEqual(["hero.jpg"]);
+  });
+
+  it("the job's own photo that shares a word with the sentence builds when the PR adds it unchanged", async () => {
+    const files = { "Dinner budget.txt": BUDGET };
+    const added = { "hero.jpg": PHOTO };
+    expect(await proof(files, [{ filename: "Dinner budget.txt" }], CLEAN, { reading: OWN, drive: { "dinner hero.jpg": PHOTO }, added })).toMatchObject({ ok: true, checked: 1 });
+    expect(await proof({ ...files, "dinner hero.jpg": PHOTO }, [{ filename: "Dinner budget.txt" }, { filename: "dinner hero.jpg" }], CLEAN, { reading: OWN, added })).toMatchObject({ ok: true, checked: 1 });
+  });
+
+  it("a picture the PR adds stops the build when it came over with a merged job, or its name says private or confidential", async () => {
+    const added = { "hero.jpg": PHOTO };
+    const came = await proof({ "Dinner budget.txt": BUDGET, "dinner hero.jpg": PHOTO }, [merged("Dinner budget.txt"), merged("dinner hero.jpg")], CLEAN, { reading: DINNER, added });
+    expect(came.ok).toBe(false);
+    expect(came.files).toEqual(["hero.jpg"]);
+    for (const name of ["private venue.jpg", "confidential-map.png"]) {
+      const own = await proof({ "Dinner budget.txt": BUDGET }, [{ filename: "Dinner budget.txt" }], CLEAN, { reading: OWN, drive: { [name]: PHOTO }, added });
+      expect(own.ok).toBe(false);
+      expect(own.files).toEqual(["hero.jpg"]);
+    }
+  });
+
+  it("a picture named after the private document stops the build, and one with a word of its own does not", async () => {
+    const added = { "hero.jpg": PHOTO };
+    const own = (name: string, doc = "Dinner budget.txt", reading = OWN) => proof({ [doc]: BUDGET }, [{ filename: doc }], CLEAN, { reading, drive: { [name]: PHOTO }, added });
+    const held = ["Dinner budget page 1.png", "dinner-budget.jpg", "Budget.PNG", "budget scan.heic", "Dinner budget.webp", "Dinner budget.pdf.png", "dinner_budget_p2.gif", "DinnerBudget2.png", "Dinner budget/page 1.png", "dinner budget final hero.jpg"];
+    for (const name of held) expect({ name, ok: (await own(name)).ok }).toEqual({ name, ok: false });
+    for (const name of ["dinner hero.jpg", "budget hero.jpg", "IMG_2041.jpg", "hero.jpg"]) expect({ name, ok: (await own(name)).ok }).toEqual({ name, ok: true });
+    // A picture no word of the sentence names is still matched to the document's own name.
+    expect((await own("venue-floor.png", "Private venue floor.txt", { privacy: "Keep the numbers to us.", live: "unstated" })).ok).toBe(false);
   });
 
   it("the job's own files need one named document read, no more", async () => {

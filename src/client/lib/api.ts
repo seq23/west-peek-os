@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 /**
  * Shared client plumbing. Extracted at P14 so the continuation's new surfaces can live in
@@ -191,10 +191,8 @@ function noteFetched(): void {
 /**
  * REVALIDATE ON FOCUS (Wave F). `visibilitychange` appears nowhere else in this client — a tab left
  * open overnight showed last night's numbers forever, because nothing ever asked again. Wired once,
- * module-wide, rather than once per mounted `useApi`: `Shell` (`App.tsx`) can legitimately mount and
- * unmount across a session (the room and Meet-panel routes render in its place), and a plain
- * `useEffect` here would re-register a listener on every remount. The guard makes calling this more
- * than once a no-op instead of a leak.
+ * module-wide, by `App` (`App.tsx`), so a room window or Meet panel opened directly refreshes too. The
+ * guard makes calling this more than once a no-op instead of a leak.
  */
 let focusWired = false;
 export function wireFocusRevalidation(): void {
@@ -266,6 +264,9 @@ export async function api<T = unknown>(
   let res: Response;
   try {
     res = await fetch(path, {
+      // No API call is ever meant to be redirected. Cloudflare Access redirects one whose sign-in has run out, and
+      // following that to another origin would look exactly like a dead connection (see `signedOut` below).
+      redirect: "manual",
       method: options.method ?? "GET",
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -273,6 +274,12 @@ export async function api<T = unknown>(
   } catch {
     return { status: 0, data: null };
   }
+  const redirected = res.type === "opaqueredirect";
+  if (redirected !== signedOut) {
+    signedOut = redirected;
+    behindWatchers.forEach((fn) => fn());
+  }
+  if (redirected) return { status: 0, data: null };
   const data = (await res.json().catch(() => null)) as T | null;
   const method = options.method ?? "GET";
   if (mutatedNotifications(path, method, res.status)) notificationsChanged();
@@ -281,15 +288,54 @@ export async function api<T = unknown>(
   return { status: res.status, data };
 }
 
+/*
+ * WHAT ON SCREEN IS BEHIND (2 Jan 2027). A `useApi` read that kept its last answer when a refetch failed puts the
+ * time of that answer here, and takes it out when it reads again or leaves the screen. One line reads it
+ * (components/StaleLine.tsx), so no page has to remember to pass its reads up, and a card inside a page counts
+ * as much as the page's own read.
+ */
+const behind = new Map<object, number>();
+const behindWatchers = new Set<() => void>();
+const watchBehind = (fn: () => void): (() => void) => {
+  behindWatchers.add(fn);
+  return () => void behindWatchers.delete(fn);
+};
+const oldestBehind = (): number | null => (behind.size === 0 ? null : Math.min(...behind.values()));
+
+// The sign-in has run out: the last call that got any answer got a redirect to the sign-in page.
+let signedOut = false;
+export const SIGNED_OUT_TEXT = "You are signed out. Copy anything you have typed, then reload the page to sign in again.";
+export function useSignedOut(): boolean {
+  return useSyncExternalStore(watchBehind, () => signedOut);
+}
+
+/** The time of the oldest earlier read now on screen because its newer one failed, or null when none is. */
+export function useStaleAt(): number | null {
+  return useSyncExternalStore(watchBehind, oldestBehind);
+}
+
 export function useApi<T>(
   path: string | null,
   deps: unknown[] = [],
-): { data: T | null; status: number | null; loading: boolean; reload: () => void } {
-  const [state, setState] = useState<{ data: T | null; status: number | null; loading: boolean }>({
-    data: null,
-    status: null,
-    loading: true,
-  });
+  options: { keepOnFailure?: boolean } = {},
+): {
+  data: T | null;
+  status: number | null;
+  loading: boolean;
+  /** This address has not answered yet and there is nothing of its own to show: the loading line's moment. */
+  waiting: boolean;
+  /** Set when the last refetch failed and the screen is still showing the read made at this time. */
+  staleAt: number | null;
+  reload: () => void;
+} {
+  const [state, setState] = useState<{
+    data: T | null;
+    status: number | null;
+    loading: boolean;
+    path: string | null;
+    readAt: number;
+    stale: boolean;
+  }>({ data: null, status: null, loading: true, path: null, readAt: 0, stale: false });
   const [nonce, setNonce] = useState(0);
   const reload = useCallback(() => setNonce((n) => n + 1), []);
   /*
@@ -306,11 +352,28 @@ export function useApi<T>(
   }, [path, reload]);
   useEffect(() => {
     if (!path) {
-      setState({ data: null, status: null, loading: false });
+      setState({ data: null, status: null, loading: false, path: null, readAt: 0, stale: false });
       return;
     }
     let cancelled = false;
-    setState((s) => ({ ...s, loading: true }));
+    setState((s) => ({ ...s, loading: true, stale: s.path === path && s.stale }));
+    const settle = (status: number, body: T | null): void => {
+      // DATA MEANS THE SHAPE THE PAGE ASKED FOR. A refusal (401, 403), a miss (404) or a
+      // fault (5xx) carries `{error, detail}`, and a page that read `data.deliverables.map`
+      // off one threw and unmounted the whole app (19 Sep 2026, the p42 sign-out race — see
+      // SurfaceBoundary.tsx). The status still says what happened; `data` is only ever a 2xx
+      // body, so `data ?` means "the read succeeded" on every page.
+      const data = status >= 200 && status < 300 ? body : null;
+      // A read that asked to `keepOnFailure` holds its last good answer when a REFETCH of the same
+      // address gets none: no connection, a server fault, too many requests, or an unreadable body.
+      // A refusal (401, 403) or a miss (404) is an answer, and what was shown goes.
+      const missed = status === 0 || status === 429 || status >= 500 || (status >= 200 && status < 300 && body === null);
+      setState((s) =>
+        options.keepOnFailure && missed && s.path === path && s.data !== null
+          ? { ...s, loading: false, stale: true }
+          : { data, status, loading: false, path, readAt: Date.now(), stale: false },
+      );
+    };
     // A DROPPED CONNECTION IS RETRIED BEFORE IT IS REPORTED. Status 0 is "the request never got an
     // answer" — a blip, a proxy that dropped the socket (wrangler dev does this under load; the
     // CI sweep read six lists as blank on 14 Sep for exactly that), a laptop waking up. One or two
@@ -324,15 +387,10 @@ export function useApi<T>(
             setTimeout(() => attempt(n + 1), 300 * (n + 1));
             return;
           }
-          // DATA MEANS THE SHAPE THE PAGE ASKED FOR. A refusal (401, 403), a miss (404) or a
-          // fault (5xx) carries `{error, detail}`, and a page that read `data.deliverables.map`
-          // off one threw and unmounted the whole app (19 Sep 2026, the p42 sign-out race — see
-          // SurfaceBoundary.tsx). The status still says what happened; `data` is only ever a 2xx
-          // body, so `data ?` means "the read succeeded" on every page.
-          setState({ data: status >= 200 && status < 300 ? data : null, status, loading: false });
+          settle(status, data);
         })
         .catch(() => {
-          if (!cancelled) setState({ data: null, status: 0, loading: false });
+          if (!cancelled) settle(0, null);
         });
     };
     attempt(0);
@@ -341,7 +399,25 @@ export function useApi<T>(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, nonce, ...deps]);
-  return { ...state, reload };
+  const staleAt = state.stale && state.path === path ? state.readAt : null;
+  const [holder] = useState(() => ({}));
+  useEffect(() => {
+    if (staleAt === null) return;
+    behind.set(holder, staleAt);
+    behindWatchers.forEach((fn) => fn());
+    return () => {
+      behind.delete(holder);
+      behindWatchers.forEach((fn) => fn());
+    };
+  }, [holder, staleAt]);
+  return {
+    data: state.data,
+    status: state.status,
+    loading: state.loading,
+    waiting: path !== null && (state.path !== path || (state.loading && state.data === null)),
+    staleAt,
+    reload,
+  };
 }
 
 export interface MeResponse {
@@ -369,7 +445,7 @@ export interface MeResponse {
  */
 export function stateMessage(loading: boolean, status: number | null, emptyText: string, isEmpty: boolean): string | null {
   if (loading) return "Loading…";
-  if (status === 0) return "Could not reach the server. Check your connection and try again.";
+  if (status === 0) return failureText(0);
   if (status !== null && status >= 400) return failureText(status);
   if (isEmpty) return emptyText;
   return null;
@@ -388,7 +464,7 @@ export function isFailure(loading: boolean, status: number | null): boolean {
  * one thing that makes a report to whoever maintains this useful.
  */
 export function failureText(status: number): string {
-  if (status === 0) return "Could not reach the server. Check your connection and try again.";
+  if (status === 0) return signedOut ? SIGNED_OUT_TEXT : "Could not reach the server. Check your connection and try again.";
   if (status === 401) return "You are not signed in any more. Reload the page to sign in again.";
   if (status === 403) return "You are not allowed to do that. If you expected to be, it needs an approval or a role you do not hold (HTTP 403).";
   if (status === 404) return "That is no longer there. It may have been removed or renamed (HTTP 404).";

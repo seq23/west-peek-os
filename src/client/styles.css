@@ -5578,6 +5578,16 @@ body {
 .room-seated { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; }
 .room-seated .help-tag { display: inline-flex; align-items: center; gap: var(--space-xs); }
 .room-standalone-shell { min-height: 100vh; background: var(--wp-surface); }
+.stale-line { margin: var(--space-xs) 0 0; }
+/* The room window and the Meet panel have no header to carry it, so the line holds the top itself. */
+.room-standalone-shell > .stale-line {
+  position: sticky;
+  top: 0;
+  z-index: 19;
+  margin: 0;
+  padding: var(--space-xs) var(--space-sm);
+  background: var(--wp-paper);
+}
 
 /* ── THE NARROW ROOM (owner, 19 Sep 2026: "if inside, it loads a new layout"). 320–400px, the width
    of Meet's side panel: one column; the hearing chip at the top; the head with the call's doors

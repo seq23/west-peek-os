@@ -55,8 +55,8 @@ interface ViolationRow {
 
 export function ScenariosBand({ fundId: fundIdProp, investableDefault }: { fundId: string | null; investableDefault: number | null }): JSX.Element {
   const [nonce, setNonce] = useState(0);
-  const funds = useApi<{ funds: FundRow[] }>("/api/funds");
-  const scenarios = useApi<{ scenarios: ScenarioRow[] }>("/api/allocation/scenarios", [nonce]);
+  const funds = useApi<{ funds: FundRow[] }>("/api/funds", [], { keepOnFailure: true });
+  const scenarios = useApi<{ scenarios: ScenarioRow[] }>("/api/allocation/scenarios", [nonce], { keepOnFailure: true });
   const [scenarioId, setScenarioId] = useState("");
   const detail = useApi<{
     name: string;
@@ -68,9 +68,9 @@ export function ScenariosBand({ fundId: fundIdProp, investableDefault }: { fundI
     concentration_version_id: string;
     options: AllocationOptionRow[];
     assumptions: Array<{ id: string; assumption_key: string; assumption_value: string; basis: string }>;
-  }>(scenarioId ? `/api/allocation/scenarios/${scenarioId}` : null, [scenarioId, nonce]);
+  }>(scenarioId ? `/api/allocation/scenarios/${scenarioId}` : null, [scenarioId, nonce], { keepOnFailure: true });
   const [runId, setRunId] = useState("");
-  const run = useApi<{ results: RunResultRow[]; violations: ViolationRow[]; breach_count: number }>(runId ? `/api/allocation/runs/${runId}` : null, [runId]);
+  const run = useApi<{ results: RunResultRow[]; violations: ViolationRow[]; breach_count: number }>(runId ? `/api/allocation/runs/${runId}` : null, [runId], { keepOnFailure: true });
   const [optionType, setOptionType] = useState("FOLLOW_ON");
   const [optionLabel, setOptionLabel] = useState("");
   const [capital, setCapital] = useState("");
@@ -255,6 +255,9 @@ export function ScenariosBand({ fundId: fundIdProp, investableDefault }: { fundI
         </button>
       </form>
 
+      {scenarioId && !detail.data && !detail.loading && detail.status !== null && (
+        <p className="state-empty" data-testid="scenario-unread">This scenario could not be read just now.</p>
+      )}
       {detail.data && (
         <div className="card" data-testid="scenario-detail">
           <p className="muted small" data-testid="scenario-pins">
@@ -393,7 +396,7 @@ export function ScenariosBand({ fundId: fundIdProp, investableDefault }: { fundI
             </div>
           </li>
         ))}
-        {(detail.data?.options ?? []).length === 0 && <li className="state-empty" data-testid="no-options">No options in this scenario.</li>}
+        {detail.data && detail.data.options.length === 0 && <li className="state-empty" data-testid="no-options">No options in this scenario.</li>}
       </ul>
       </>)}
     </section>

@@ -41,8 +41,8 @@ export function PlanVsReality({
   /** Bumped by the page when a version was saved, so the band re-reads the plan and the clock. */
   reloadKey?: number;
 }): JSX.Element | null {
-  const alloc = useApi<AllocationResponse>(fundId ? `/api/portfolio/allocation?fund_id=${encodeURIComponent(fundId)}` : null, [fundId, reloadKey]);
-  const reserves = useApi<{ reserve_allocations: Array<{ amount: number; status?: string }> }>(fundId ? "/api/allocation/reserve-allocations" : null, [fundId, reloadKey]);
+  const alloc = useApi<AllocationResponse>(fundId ? `/api/portfolio/allocation?fund_id=${encodeURIComponent(fundId)}` : null, [fundId, reloadKey], { keepOnFailure: true });
+  const reserves = useApi<{ reserve_allocations: Array<{ amount: number; status?: string }> }>(fundId ? "/api/allocation/reserve-allocations" : null, [fundId, reloadKey], { keepOnFailure: true });
 
   const today = new Date().toISOString().slice(0, 10);
   const series = useMemo(() => {

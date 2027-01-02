@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, useApi, type MeResponse } from "../lib/api";
+import { StaleLine } from "../components/StaleLine";
 import { RoomPanel } from "./RoomPanel";
 import { MEET_ADDON } from "@shared/meetings/meetAddon";
 
@@ -85,7 +86,7 @@ async function meetingCodeFromMeet(): Promise<{ code: string | null; detail: str
 }
 
 export function MeetPanel(): JSX.Element {
-  const me = useApi<MeResponse>("/api/me");
+  const me = useApi<MeResponse>("/api/me", [], { keepOnFailure: true });
   const [code, setCode] = useState<string | null>(() => codeFromHash());
   const [codeDetail, setCodeDetail] = useState<string>("");
   const [resolved, setResolved] = useState<Resolved | null>(null);
@@ -141,7 +142,8 @@ export function MeetPanel(): JSX.Element {
 
   return (
     <main className="surface-body room-standalone-shell meet-panel-shell" id="wp-surface" data-testid="meet-panel">
-      {me.loading ? (
+      <StaleLine />
+      {me.waiting ? (
         <p className="muted small">Signing you in…</p>
       ) : !authed ? (
         <section className="card" data-testid="meet-panel-signin">

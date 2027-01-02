@@ -14,6 +14,7 @@ import {
   wireFocusRevalidation,
   type MeResponse,
 } from "./lib/api";
+import { StaleLine } from "./components/StaleLine";
 import { DocumentsPage } from "./pages/DocumentsPage";
 import { LpPage } from "./pages/LpPage";
 import { PortfolioPage } from "./pages/PortfolioPage";
@@ -2410,7 +2411,7 @@ function NewWorkCardControl({ onNavigate }: { onNavigate: (key: string) => void 
  * has something it does not.
  */
 function StatusBar({ onNavigate, refreshNonce }: { onNavigate: (key: string) => void; refreshNonce: number }) {
-  const notifications = useApi<{ unread_count: number; critical_unread: number }>("/api/notifications?unread=1", [refreshNonce]);
+  const notifications = useApi<{ unread_count: number; critical_unread: number }>("/api/notifications?unread=1", [refreshNonce], { keepOnFailure: true });
   const [online, setOnline] = useState(isOnline());
   const [queued, setQueued] = useState(queuedCaptures().length);
   const [message, setMessage] = useState<string | null>(null);
@@ -2591,12 +2592,13 @@ function roomArrivedArmed(): boolean {
 }
 
 export function RoomStandalone({ meetingId }: { meetingId: string }): JSX.Element {
-  const me = useApi<MeResponse>("/api/me");
+  const me = useApi<MeResponse>("/api/me", [], { keepOnFailure: true });
   // A boolean, not the response body — see the note on `authed` in `Shell` below.
   const authed = me.status === 200 && me.data !== null;
   const armed = typeof window !== "undefined" && roomArrivedArmed();
   return (
     <main className="surface-body room-standalone-shell" id="wp-surface" data-testid="room-standalone">
+      <StaleLine />
       {authed ? (
         <RoomPanel meetingId={meetingId} standalone armLaptopMic={armed} />
       ) : me.loading ? (
@@ -2624,6 +2626,10 @@ export function App() {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+  // Revalidate-on-focus (Wave F), for all three things this can draw.
+  useEffect(() => {
+    wireFocusRevalidation();
+  }, []);
   if (meetPanel) return <MeetPanel />;
   if (roomId) return <RoomStandalone meetingId={roomId} />;
   return <Shell />;
@@ -2633,17 +2639,10 @@ function Shell() {
   const [active, setActive] = useState<string>(() => keyFromHash((k) => ALL_NAV_KEYS.has(k)));
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
-  // Revalidate-on-focus (Wave F). Wired here rather than inside `useApi` itself because `Shell` can
-  // mount and unmount across a session — the room and Meet-panel routes render in its place — and
-  // `wireFocusRevalidation` is guarded to attach its listeners at most once regardless of how many
-  // times that happens.
-  useEffect(() => {
-    wireFocusRevalidation();
-  }, []);
   // Open if the current destination lives there, so arriving at a system page by deep link or by
   // an in-app jump never leaves the operator looking at a collapsed region with no active item.
   const [systemOpen, setSystemOpen] = useState<boolean>(() => SECONDARY_KEYS.has("home"));
-  const me = useApi<MeResponse>("/api/me");
+  const me = useApi<MeResponse>("/api/me", [], { keepOnFailure: true });
 
   /*
    * The back button, and anyone arriving on a link. Without this, pressing back changed the URL and
@@ -2949,6 +2948,8 @@ function Shell() {
                 </div>
               )}
             </div>
+            {/* Inside the sticky header, so it is seen however far down the page somebody is typing. */}
+            <StaleLine />
           </header>
           <div className="surface-body" id="wp-surface">
           {/* A page that throws takes only itself (SurfaceBoundary.tsx). Keyed on the route AND

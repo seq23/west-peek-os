@@ -95,9 +95,9 @@ export function FundConstruction({
   onOpenChange: (next: boolean) => void;
   onSaved?: () => void;
 }): JSX.Element | null {
-  const mandate = useApi<PolicyResponse<MandateRow>>(fundId ? `/api/funds/${fundId}/policies/mandate` : null, [fundId]);
-  const sleeve = useApi<PolicyResponse<SleeveRow>>(fundId ? `/api/funds/${fundId}/policies/sleeve` : null, [fundId]);
-  const reserve = useApi<PolicyResponse<ReserveRow>>(fundId ? `/api/funds/${fundId}/policies/reserve` : null, [fundId]);
+  const mandate = useApi<PolicyResponse<MandateRow>>(fundId ? `/api/funds/${fundId}/policies/mandate` : null, [fundId], { keepOnFailure: true });
+  const sleeve = useApi<PolicyResponse<SleeveRow>>(fundId ? `/api/funds/${fundId}/policies/sleeve` : null, [fundId], { keepOnFailure: true });
+  const reserve = useApi<PolicyResponse<ReserveRow>>(fundId ? `/api/funds/${fundId}/policies/reserve` : null, [fundId], { keepOnFailure: true });
 
   const mandateDoc = parse<MandateDoc>(mandate.data?.current?.mandate_json);
   const sleeveDoc = parse<SleeveDoc>(sleeve.data?.current?.sleeve_json);

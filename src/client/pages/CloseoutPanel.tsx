@@ -60,7 +60,7 @@ function kindClass(kind: Commitment["assignee_kind"]): string {
 }
 
 export function CloseoutPanel({ meetingId }: { meetingId: string }): JSX.Element {
-  const state = useApi<CloseoutResponse>(`/api/meetings/${meetingId}/closeout`);
+  const state = useApi<CloseoutResponse>(`/api/meetings/${meetingId}/closeout`, [], { keepOnFailure: true });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -125,7 +125,11 @@ export function CloseoutPanel({ meetingId }: { meetingId: string }): JSX.Element
         </span>
       </div>
 
-      {!closeout && (
+      {!state.data && !state.waiting && (
+        <p className="muted small" data-testid="closeout-unread">The close-out could not be read just now.</p>
+      )}
+
+      {state.data && !closeout && (
         <p className="muted small" data-testid="closeout-none">
           No close-out yet. Walter can read the notes and turn what was agreed into assigned work.
         </p>
