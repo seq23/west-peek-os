@@ -54,8 +54,10 @@ export async function cardReading(
     }
     // A job merged into this one brings its privacy sentence with it, never its live word (#984 review).
     const merged = (await env.WP_OS_DB.prepare(
-      "WITH RECURSIVE m(id) AS (SELECT id FROM work_card WHERE merged_into_card_id = ?1 UNION SELECT w.id FROM work_card w JOIN m ON w.merged_into_card_id = m.id) " +
-        "SELECT brief_json FROM partner_understood WHERE work_card_id IN (SELECT id FROM m) AND brief_json IS NOT NULL ORDER BY rowid",
+      // One literal starting with SELECT, so the SQL schema scan checks all of it.
+      `SELECT brief_json FROM partner_understood WHERE brief_json IS NOT NULL AND work_card_id IN (
+         WITH RECURSIVE m(id) AS (SELECT id FROM work_card WHERE merged_into_card_id = ?1 UNION SELECT w.id FROM work_card w JOIN m ON w.merged_into_card_id = m.id)
+         SELECT id FROM m) ORDER BY rowid`,
     ).bind(card.id).all<{ brief_json: string }>()).results;
     for (const r of merged) {
       let privacy: string | null = null;
