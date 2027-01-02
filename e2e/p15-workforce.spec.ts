@@ -37,14 +37,14 @@ test("the lounge shows the governed roster and the activation cap it cannot bypa
   // name; "Scooter's Chief of Staff" is what he is. The card still has to carry WHO and WHICH
   // department, which is what this asserts.
   await expect(page.getByTestId("employee-card-aie_walker")).toContainText("Scooter's Chief of Staff");
-  await expect(page.getByTestId("employee-card-aie_walker")).toContainText("MP Support");
+  await expect(page.getByTestId("employee-card-aie_walker")).toContainText("MP Executive Operations");
   // A second seat from a different department. `aie_paige` is not on the roster any more — the
   // registry is the source of truth for who exists, and a spec that names somebody who was removed
   // fails as though the page were broken.
   await expect(page.getByTestId("employee-card-aie_wyatt")).toContainText("Analyst & Scout");
 
   // Filtering by department narrows the grid.
-  await page.getByTestId("lounge-department").selectOption("MP Support");
+  await page.getByTestId("lounge-department").selectOption("MP Executive Operations");
   await expect(page.getByTestId("employee-card-aie_walker")).toBeVisible();
   await expect(page.getByTestId("employee-card-aie_wyatt")).toHaveCount(0);
 });
