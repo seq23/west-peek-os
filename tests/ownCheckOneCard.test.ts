@@ -244,6 +244,28 @@ describe("nothing a partner said is lost, and the check never stops looking (1 J
     for (const c of (await env.WP_OS_DB.prepare("SELECT c.* FROM work_card c JOIN partner_session s ON s.work_card_id = c.id WHERE s.request_text = ?1 AND c.state NOT IN ('DONE','CANCELLED')").bind(REQ).all()).results) await runPartnerSessionCard(env, c as never, new Date(DAY(2)));
     expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM subscription_seat_run WHERE work_card_id = ?1 AND status = 'QUEUED'").bind(id).first<number>("n")).toBeGreaterThan(0);
   });
+  it("only a card that is open, in this scope and not waiting on a partner is carried on", async () => {
+    const carried = () => continueOwnCheck(env, "aie_wren", REQ, "west-peek", new Date(DAY(4)));
+    const id = await open(DAY(1));
+    expect(await carried()).toMatchObject({ id });
+    await run("UPDATE work_card SET firm_scope = 'other-firm' WHERE id = ?1", id);
+    expect(await carried(), "another scope's").toBeNull();
+    await run("UPDATE work_card SET firm_scope = 'west-peek' WHERE id = ?1", id);
+    await put(id, "BLOCKED");
+    expect(await carried(), "a blocked one").toBeNull();
+    await put(id, "IN_PROGRESS");
+    await run("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1", id, JSON.stringify({ asks: [{ words: "Which city", status: "QUESTION", why: "", options: ["Austin", "Dallas"] }] }));
+    expect(await carried(), "one that only asks a partner").toBeNull();
+  });
+  it("a newer copy is never closed into an older card, and a wait that moves is due now", async () => {
+    const older = await open(DAY(1));
+    const newer = await open(DAY(2));
+    await run("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1", older, wait(DAY(9), "Parking answer"));
+    expect(await closeOwnCheckCopies(env, older, new Date(DAY(3)))).toEqual([]);
+    expect(await state(newer)).toBe("IN_PROGRESS");
+    expect(await closeOwnCheckCopies(env, newer, new Date(DAY(3)))).toEqual([older]);
+    expect(JSON.parse((await col(newer, "report_json"))!).asks).toMatchObject([{ words: "Parking answer", wait: { until: DAY(3) } }]);
+  });
   it("two runs at once keep a partner's correction on an open card", async () => {
     const old = await open(DAY(1));
     await run("UPDATE work_card SET state = 'BLOCKED', block_reason = 'a_question_for_you', block_trying = 'the check', block_stopped = 'It needs an answer.', block_needed = 'An answer.', block_who = 'SEQUOIA', block_actions_json = '[\"answer\"]' WHERE id = ?1", old);
