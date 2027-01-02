@@ -202,7 +202,7 @@ export const PRIVATE_HELD_STOP = "NAMED STOP [PRIVATE_HELD]";
 
 /** What the check said, without the Mac's tag and its own advice: the wait says how to clear it. */
 export function privateHeldWhy(reason: string): string {
-  const said = reason.slice(reason.indexOf(PRIVATE_HELD_STOP) + PRIVATE_HELD_STOP.length).split(". What you can do:")[0];
+  const said = reason.slice(reason.indexOf(PRIVATE_HELD_STOP) + PRIVATE_HELD_STOP.length).split(". What you can do:")[0] ?? "";
   return said.replace("Nothing was pushed:", "").trim();
 }
 
