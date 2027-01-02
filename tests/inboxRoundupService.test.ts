@@ -406,6 +406,7 @@ describe("his answer", () => {
     const his1 = mail.filter((m) => m.to[0] === scooter.email);
     expect(his1.filter((m) => m.text.includes("could not confirm it reached Person 1"))).toHaveLength(1);
     expect(his1.filter((m) => m.text.includes("nothing went to Person 1"))).toEqual([]);
+    expect(await t.db.prepare("SELECT COUNT(*) AS n FROM notification WHERE title LIKE 'I could not confirm a reply reached Person 1%' AND body LIKE '%Sent mail%'").first<number>("n"), "Sequoia is told once").toBe(1);
     expect(out).toEqual([]);
   });
 
@@ -416,7 +417,7 @@ describe("his answer", () => {
     await answers("yes", MON, "09:40");
     await t.db.prepare("UPDATE chief_action_approval SET status = 'DECLINED', decided_at = ?1 WHERE status = 'PENDING'").bind(at(MON, "10:00").toISOString()).run();
     for (const m of ["10:30", "11:30", "12:30"]) await tick(MON, m);
-    expect(mail.filter((m) => m.to[0] === scooter.email && m.text.includes("Sequoia said no, so nothing went to Person 1"))).toHaveLength(1);
+    expect(mail.filter((m) => m.to[0] === scooter.email && m.text.includes("Sequoia said no, so I sent nothing to Person 1"))).toHaveLength(1);
     expect(await t.db.prepare("SELECT state FROM inbox_offer").first<string>("state")).toBe("CLOSED");
     expect(await t.db.prepare("SELECT failure FROM chief_correspondence").first<string>("failure")).toBeTruthy();
   });
