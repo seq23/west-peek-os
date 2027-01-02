@@ -99,7 +99,9 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   code and agents never move into this repo. Today nothing hands a signed LP from Boss OS to West Peek OS.
 - **Scooter leads the firm's info inbox; Wren works it for him** (owner, 1 Jan 2027: "wren needs to let scooter take the
   lead on that inbox ---only take direction and offer proactively to do things to scooter"). On that inbox Wren takes
-  direction from Scooter only and offers him what she can do, once per email and never as a reminder. LP mail still
+  direction from Scooter only and offers him what she can do in one
+  round-up a day at most, none on a day with nothing to offer ("the offers need to be like one round up per day or
+  less", Sequoia, 1 Jan 2027), each offer made once and never as a reminder. LP mail still
   needs Sequoia's yes; money, a lock-in or the fund deck still needs both. **Today:** new mail there is worked as it
   arrives by the desk it belongs to (`firmMailbox.ts`). **Not built yet:** Wren's offers to Scooter.
 - **Sequoia's own West Peek mailbox is private to Sequoia and Wren.** Wren reads it every day through Sequoia's sign-in
