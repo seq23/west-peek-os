@@ -184,8 +184,10 @@ describe("nothing a partner said is lost, and the check never stops looking (1 J
     expect(await continueOwnCheck(env, "aie_wren", REQ, "west-peek", new Date(DAY(4)))).toEqual({ id: keep, due: true });
     for (const s of newer) await run("UPDATE work_card SET state = 'IN_PROGRESS' WHERE id = ?1", s);
     expect(await closeOwnCheckCopies(env, keep, new Date(DAY(4)))).toEqual([]);
-    for (const s of newer) expect(await closeOwnCheckCopies(env, s, new Date(DAY(4)))).not.toContain(keep);
     for (const s of [...older, ...newer]) expect(await state(s)).toBe("IN_PROGRESS");
+    // Each newer one may close its own older copy, never this check's card.
+    for (const s of newer) expect(await closeOwnCheckCopies(env, s, new Date(DAY(4)))).not.toContain(keep);
+    expect(await state(keep)).not.toBe("CANCELLED");
   });
   it("a session already at work keeps its lease, and the run says so", async () => {
     const id = await open(DAY(1));
