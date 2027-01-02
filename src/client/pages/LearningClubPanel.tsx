@@ -188,6 +188,7 @@ interface TlcV2Reply {
   page_url: string | null;
   received_at: string;
   books_call: boolean;
+  version: number;
   /** No answer is written yet: nothing to approve, only to skip. */
   waiting?: boolean;
 }
@@ -1134,7 +1135,7 @@ function ReplyCard({ reply, canDecide, onChanged }: { reply: TlcV2Reply; canDeci
     setMsg(null);
     const res = await api<{ detail?: string; error?: string }>(`/api/tlc/v2/replies/${reply.id}/decide`, {
       method: "POST",
-      body: decision === "notes" ? { decision, note } : decision === "approve" ? { decision, seen: reply.body } : { decision },
+      body: decision === "notes" ? { decision, note } : decision === "approve" ? { decision, seen: reply.body, version: reply.version } : { decision },
     });
     setBusy(null);
     if (res.status === 200) {
