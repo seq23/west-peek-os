@@ -169,8 +169,6 @@ export function RoomPanel({ meetingId, standalone = false, aside, armLaptopMic =
   const ask = <AskBox meetingId={meetingId} hostName={state?.host?.name ?? "Walter"} revoked={state?.meeting.ai_access_state === "REVOKED"} onAsked={reload} onMessage={setMessage} compact={standalone} />;
   const stream = <ArtifactStream artifacts={state?.artifacts ?? []} tasks={state?.tasks ?? []} builds={state?.builds ?? {}} loading={room.waiting} unread={unread} />;
   const recording = <RecordingLine meetingId={meetingId} capture={state?.capture ?? null} onChange={reload} onLive={setLive} armed={armed} onDisarm={() => setArmed(false)} unread={unread} />;
-  // The page around the room may already say it could not refresh: one line, never two.
-
   if (standalone) {
     /*
      * THE NARROW ROOM — 320 to 400px, the width of Meet's side panel (owner, 19 Sep 2026: "if

@@ -47,11 +47,7 @@ export function PartnersPanel(props: { source?: "TLC" | "ROOMS" } = {}): JSX.Ele
   const events = res.data.events.filter((e) => (!props.source || e.source === props.source) && (e.source === "TLC" || e.partners.length > 0 || !!e.inKindWords));
   const key = props.source ?? "ALL";
   if (events.length === 0) {
-    return (
-      <>
-        <p className="state-empty" data-testid={`partners-empty-${key}`}>No brand has said yes yet. Stages, in order: {STEPS.join(" → ")}.</p>
-      </>
-    );
+    return <p className="state-empty" data-testid={`partners-empty-${key}`}>No brand has said yes yet. Stages, in order: {STEPS.join(" → ")}.</p>;
   }
   return (
     <div data-testid={`partners-${key}`}>

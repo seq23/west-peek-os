@@ -2626,6 +2626,10 @@ export function App() {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+  // Revalidate-on-focus (Wave F), for all three things this can draw.
+  useEffect(() => {
+    wireFocusRevalidation();
+  }, []);
   if (meetPanel) return <MeetPanel />;
   if (roomId) return <RoomStandalone meetingId={roomId} />;
   return <Shell />;
@@ -2635,13 +2639,6 @@ function Shell() {
   const [active, setActive] = useState<string>(() => keyFromHash((k) => ALL_NAV_KEYS.has(k)));
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
-  // Revalidate-on-focus (Wave F). Wired here rather than inside `useApi` itself because `Shell` can
-  // mount and unmount across a session — the room and Meet-panel routes render in its place — and
-  // `wireFocusRevalidation` is guarded to attach its listeners at most once regardless of how many
-  // times that happens.
-  useEffect(() => {
-    wireFocusRevalidation();
-  }, []);
   // Open if the current destination lives there, so arriving at a system page by deep link or by
   // an in-app jump never leaves the operator looking at a collapsed region with no active item.
   const [systemOpen, setSystemOpen] = useState<boolean>(() => SECONDARY_KEYS.has("home"));

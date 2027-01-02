@@ -4,7 +4,7 @@ import { act, createElement, Fragment, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../src/client/App";
 import { StaleLine } from "../src/client/components/StaleLine";
-import { invalidateAll, useApi } from "../src/client/lib/api";
+import { api, failureText, invalidateAll, mutationError, SIGNED_OUT_TEXT, useApi } from "../src/client/lib/api";
 import { FundStrategyPage } from "../src/client/pages/FundStrategyPage";
 import { MeetingsPage } from "../src/client/pages/MeetingsPage";
 import { RoomSponsorsPage } from "../src/client/pages/RoomSponsorsPage";
@@ -98,7 +98,7 @@ const ROOM_READS = {
 };
 
 /** When set, every read fails this way: "offline" is a request that never gets an answer. */
-let failing: "offline" | number | null = null;
+let failing: number | "offline" | "signedout" | null = null;
 
 /** One path that fails while every other read answers. */
 let only: string | null = null;
@@ -106,11 +106,23 @@ let only: string | null = null;
 /** While `holding`, a read stays unanswered, as it is in the moment after the tab comes back. */
 let holding = false;
 const held: Array<() => void> = [];
-vi.stubGlobal("fetch", (path: string) => {
+/** What the screen sent, and what the server answers to a save. */
+const posted: Array<Record<string, string>> = [];
+let saveAnswer: { status: number; body: unknown } = { status: 200, body: {} };
+vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+  if (init?.method === "POST" && path.endsWith("/lock")) {
+    posted.push(JSON.parse(String(init.body)) as Record<string, string>);
+    return Promise.resolve(new Response(JSON.stringify(saveAnswer.body), { status: saveAnswer.status }));
+  }
   // A room read nobody set is never answered: the panel draws its waiting state.
   if (path.startsWith("/api/meetings/") && !(path in rooms) && !(path === "/api/meetings/m1" && record !== null)) return new Promise<Response>(() => {});
   if (only === path) return Promise.reject(new TypeError("Failed to fetch"));
   if (failing === "offline") return Promise.reject(new TypeError("Failed to fetch"));
+  // Cloudflare Access redirects a call whose sign-in has run out. A browser hands that back as "opaqueredirect" only
+  // to a call that asked not to follow it; one that follows lands on another origin and fails like a dead connection.
+  if (failing === "signedout") {
+    return init?.redirect === "manual" ? Promise.resolve({ type: "opaqueredirect", status: 0 } as Response) : Promise.reject(new TypeError("Failed to fetch"));
+  }
   if (failing !== null) return Promise.resolve(new Response(JSON.stringify({ error: "x" }), { status: failing }));
   const body = path === "/api/meetings/m1" ? record : (rooms[path] ?? ANSWERS[path]);
   const answer = (): Response => new Response(JSON.stringify(body ?? {}), { status: 200 });
@@ -129,6 +141,8 @@ afterEach(() => {
   failing = null;
   only = null;
   record = null;
+  posted.length = 0;
+  saveAnswer = { status: 200, body: {} };
   vi.useRealTimers();
 });
 
@@ -175,6 +189,57 @@ async function comeBack(host: HTMLDivElement, field: HTMLInputElement | HTMLText
   expect(field.isConnected).toBe(true);
   expect(field.value).toBe(words);
 }
+
+// FIRST IN THE FILE: the focus wiring attaches once per module, so an app shell drawn earlier would hide a window
+// opened directly that never wires it itself.
+describe("a window opened straight onto a room", () => {
+  it("reads again when she comes back to it, and keeps what she typed", async () => {
+    rooms = ROOM_READS;
+    window.location.hash = "#/room/m1";
+    const host = await open(createElement(App));
+    await settle();
+    const field = find<HTMLInputElement>(host, "room-ask-input");
+    type(field, "What did they say about");
+    holding = true;
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(held.length).toBeGreaterThan(0);
+    holding = false;
+    held.splice(0).forEach((answer) => answer());
+    await settle();
+    expect(field.isConnected).toBe(true);
+    expect(field.value).toBe("What did they say about");
+  });
+});
+
+describe("a sign-in that has run out", () => {
+  function Probe(): ReactElement {
+    const read = useApi<{ funds?: unknown }>("/api/funds", [], { keepOnFailure: true });
+    return createElement("p", null, read.data ? "a card" : "nothing");
+  }
+
+  it("says to sign in again, in a region a screen reader already has, and stops once a read is answered", async () => {
+    at(READ_AT);
+    const host = await open(createElement(Probe));
+    const region = host.querySelector('p[role="status"]')!;
+    expect(region.textContent).toBe("");
+    failing = "offline";
+    act(() => invalidateAll());
+    await giveUp();
+    expect(region.isConnected).toBe(true);
+    expect(region.textContent).toBe(`Could not refresh. Showing what was read at ${clock}.`);
+    failing = "signedout";
+    act(() => invalidateAll());
+    await giveUp();
+    expect(region.textContent).toBe(`You are signed out, so this is what was read at ${clock}. Copy anything you have typed, then reload the page to sign in again.`);
+    expect(host.textContent).toContain("a card");
+    expect(mutationError(await api("/api/funds", { method: "POST", body: {} }))).toBe(SIGNED_OUT_TEXT);
+    failing = null;
+    act(() => invalidateAll());
+    await settle();
+    expect(region.textContent).toBe("");
+    expect(failureText(0)).toBe("Could not reach the server. Check your connection and try again.");
+  });
+});
 
 describe("coming back to the tab keeps what a partner was typing", () => {
   it("the notes for Wynn on a brand reply", async () => {
@@ -692,5 +757,63 @@ describe("the header lines of the plan, the calendar and the sponsors", () => {
     const sponsors = await open(createElement(RoomSponsorsPage));
     expect(find(sponsors, "sponsors-unread").textContent).toContain("could not be read");
     expect(sponsors.textContent).not.toMatch(/committed so far|Nobody is being approached/);
+  });
+});
+
+describe("Lock Event when the other partner changed the record while the card was open", () => {
+  const EVENT = {
+    id: "e1", month: "2027-02", event_date: "2027-02-11", topic: "Matcha", status: "PLANNING", stage: "IDEA", pilot: 0,
+    confirmed_date: "2027-02-11T18:00:00-05:00", venue_name: "OLD ROOM", venue_address: "1 Old St", rsvp_url: "https://example.com/a",
+    locked_at: null, updated_at: "v1", active_named_sponsors: 0, max_active_prospects: 10,
+    readiness: { venue: false, date: false, rsvp: false, sponsor: false },
+  };
+  const saved = (change: Partial<Record<keyof typeof EVENT, unknown>>): void => {
+    rooms = { "/api/tlc/v2/overview": { global_sending_on: false, sponsors: [], drafts: [], replies: [], is_partner: true, events: [{ ...EVENT, ...change }] } };
+  };
+  const reread = async (): Promise<void> => {
+    act(() => invalidateAll());
+    await settle();
+  };
+  const boxes = (host: HTMLDivElement) => ({
+    name: find<HTMLInputElement>(host, "tlc-venue-name-e1"),
+    address: find<HTMLInputElement>(host, "tlc-venue-address-e1"),
+    lock: find<HTMLElement>(host, "tlc-lock-btn-e1"),
+  });
+
+  it("an untouched box takes the new value; a typed one keeps the words and says what changed", async () => {
+    saved({});
+    const host = await open(createElement(LearningClubPage));
+    const { name, address, lock } = boxes(host);
+    type(address, "2 My St ");
+    saved({ venue_name: "NEW ROOM", venue_address: "3 Their Ave", updated_at: "v2" });
+    await reread();
+    expect(name.value).toBe("NEW ROOM");
+    expect(address.value).toBe("2 My St ");
+    expect(address.parentElement!.textContent).toContain('The other partner changed this to "3 Their Ave". Your words are still in the box.');
+    expect(name.parentElement!.textContent).not.toContain("The other partner");
+    press(lock);
+    await settle();
+    expect(posted).toEqual([expect.objectContaining({ venue_name: "NEW ROOM", venue_address: "2 My St", seen_updated_at: "v2" })]);
+    // Saved: the box is the record's again, so a later change reaches it with nothing said.
+    saved({ venue_name: "NEW ROOM", venue_address: "2 My St", updated_at: "v3" });
+    await reread();
+    saved({ venue_name: "NEW ROOM", venue_address: "4 Later Rd", updated_at: "v4" });
+    await reread();
+    expect(address.value).toBe("4 Later Rd");
+    expect(address.parentElement!.textContent).not.toContain("The other partner");
+  });
+
+  it("a save the server refuses as old says so and shows what is saved now", async () => {
+    saved({});
+    const host = await open(createElement(LearningClubPage));
+    const { name, lock } = boxes(host);
+    saved({ venue_name: "NEW ROOM", updated_at: "v2" });
+    saveAnswer = { status: 409, body: { error: "EVENT_CHANGED", detail: "Nothing was saved: this event changed." } };
+    press(lock);
+    await settle();
+    await settle();
+    expect(posted).toEqual([expect.objectContaining({ venue_name: "OLD ROOM", seen_updated_at: "v1" })]);
+    expect(host.textContent).toContain("Nothing was saved: this event changed.");
+    expect(name.value).toBe("NEW ROOM");
   });
 });

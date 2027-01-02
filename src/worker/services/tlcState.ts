@@ -269,6 +269,8 @@ export async function lockEvent(
   eventId: string,
   input: LockEventInput,
   now: Date = new Date(),
+  /** The version the screen was showing. A screen's save always sends it; an older one writes nothing. */
+  seenUpdatedAt: string | null = null,
 ): Promise<TlcEventStateRow> {
   const validated = validateLockInput(input);
   const existing = await loadEvent(db, eventId);
@@ -288,7 +290,7 @@ export async function lockEvent(
     );
   }
   const nowIso = now.toISOString();
-  await db
+  const written = await db
     .prepare(
       `UPDATE tlc_event
           SET stage = 'LOCKED',
@@ -300,7 +302,7 @@ export async function lockEvent(
               rsvp_url = ?5,
               locked_at = ?6,
               updated_at = ?6
-        WHERE id = ?1`,
+        WHERE id = ?1 AND (?8 IS NULL OR updated_at = ?8)`,
     )
     .bind(
       eventId,
@@ -310,8 +312,16 @@ export async function lockEvent(
       validated.rsvp_url,
       nowIso,
       newYorkDay(validated.confirmed_date),
+      seenUpdatedAt,
     )
     .run();
+  if (written.meta.changes === 0) {
+    throw new TlcStateError(
+      "EVENT_CHANGED",
+      "Nothing was saved: this event changed since your screen read it. Check the boxes (reload the page if they look old), then press Lock Event again.",
+      409,
+    );
+  }
   return loadEvent(db, eventId);
 }
 

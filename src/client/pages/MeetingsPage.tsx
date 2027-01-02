@@ -533,7 +533,6 @@ function WrittenRecord({ meetingId, m, onChanged }: { meetingId: string; m: Meet
  */
 function MeetingRecord({ row, me, face, onFace, onBack, onChanged, onNavigate }: {
   row: MeetingRow;
-  /** The list's read, which `row` came from: the open record is the whole screen, so its one line covers both. */
   me: MeResponse;
   face: Face;
   onFace: (f: Face) => void;
@@ -583,7 +582,6 @@ function MeetingRecord({ row, me, face, onFace, onBack, onChanged, onNavigate }:
           <CallDoors meeting={{ id: meetingId, meet_link: row.meet_link, meet_live_state: row.meet_live_state ?? null }} />
         </div>
       )}
-
 
       <Faces meetingId={meetingId} face={face} onFace={onFace} badges={badges} />
 

@@ -191,10 +191,8 @@ function noteFetched(): void {
 /**
  * REVALIDATE ON FOCUS (Wave F). `visibilitychange` appears nowhere else in this client — a tab left
  * open overnight showed last night's numbers forever, because nothing ever asked again. Wired once,
- * module-wide, rather than once per mounted `useApi`: `Shell` (`App.tsx`) can legitimately mount and
- * unmount across a session (the room and Meet-panel routes render in its place), and a plain
- * `useEffect` here would re-register a listener on every remount. The guard makes calling this more
- * than once a no-op instead of a leak.
+ * module-wide, by `App` (`App.tsx`), so a room window or Meet panel opened directly refreshes too. The
+ * guard makes calling this more than once a no-op instead of a leak.
  */
 let focusWired = false;
 export function wireFocusRevalidation(): void {
@@ -266,6 +264,9 @@ export async function api<T = unknown>(
   let res: Response;
   try {
     res = await fetch(path, {
+      // No API call is ever meant to be redirected. Cloudflare Access redirects one whose sign-in has run out, and
+      // following that to another origin would look exactly like a dead connection (see `signedOut` below).
+      redirect: "manual",
       method: options.method ?? "GET",
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -273,6 +274,12 @@ export async function api<T = unknown>(
   } catch {
     return { status: 0, data: null };
   }
+  const redirected = res.type === "opaqueredirect";
+  if (redirected !== signedOut) {
+    signedOut = redirected;
+    behindWatchers.forEach((fn) => fn());
+  }
+  if (redirected) return { status: 0, data: null };
   const data = (await res.json().catch(() => null)) as T | null;
   const method = options.method ?? "GET";
   if (mutatedNotifications(path, method, res.status)) notificationsChanged();
@@ -294,6 +301,13 @@ const watchBehind = (fn: () => void): (() => void) => {
   return () => void behindWatchers.delete(fn);
 };
 const oldestBehind = (): number | null => (behind.size === 0 ? null : Math.min(...behind.values()));
+
+// The sign-in has run out: the last call that got any answer got a redirect to the sign-in page.
+let signedOut = false;
+export const SIGNED_OUT_TEXT = "You are signed out. Copy anything you have typed, then reload the page to sign in again.";
+export function useSignedOut(): boolean {
+  return useSyncExternalStore(watchBehind, () => signedOut);
+}
 
 /** The time of the oldest earlier read now on screen because its newer one failed, or null when none is. */
 export function useStaleAt(): number | null {
@@ -431,7 +445,7 @@ export interface MeResponse {
  */
 export function stateMessage(loading: boolean, status: number | null, emptyText: string, isEmpty: boolean): string | null {
   if (loading) return "Loading…";
-  if (status === 0) return "Could not reach the server. Check your connection and try again.";
+  if (status === 0) return failureText(0);
   if (status !== null && status >= 400) return failureText(status);
   if (isEmpty) return emptyText;
   return null;
@@ -450,7 +464,7 @@ export function isFailure(loading: boolean, status: number | null): boolean {
  * one thing that makes a report to whoever maintains this useful.
  */
 export function failureText(status: number): string {
-  if (status === 0) return "Could not reach the server. Check your connection and try again.";
+  if (status === 0) return signedOut ? SIGNED_OUT_TEXT : "Could not reach the server. Check your connection and try again.";
   if (status === 401) return "You are not signed in any more. Reload the page to sign in again.";
   if (status === 403) return "You are not allowed to do that. If you expected to be, it needs an approval or a role you do not hold (HTTP 403).";
   if (status === 404) return "That is no longer there. It may have been removed or renamed (HTTP 404).";

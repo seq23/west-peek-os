@@ -813,6 +813,8 @@ const lockBodySchema = z.object({
   venue_address: z.string(),
   confirmed_date: z.string(),
   rsvp_url: z.string(),
+  // A screen from before this sends none, which matches no record: it is refused, not saved over a newer one.
+  seen_updated_at: z.string().default(""),
 });
 
 /** POST /api/tlc/v2/events/:id/lock */
@@ -827,7 +829,7 @@ export async function handleTlcV2Lock(ctx: RouteContext): Promise<Response> {
     );
   }
   try {
-    const event = await lockEvent(ctx.env.WP_OS_DB, ctx.params.id!, parsed.data);
+    const event = await lockEvent(ctx.env.WP_OS_DB, ctx.params.id!, parsed.data, new Date(), parsed.data.seen_updated_at);
     await appendEvent(ctx.env, {
       eventType: "tlc.event_locked",
       actorType: "firm_user",
