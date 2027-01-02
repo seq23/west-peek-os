@@ -65,6 +65,13 @@ import { companyFactsBlock } from "./chiefWrites";
 
 /** A session is parked again at most this many times before it reports what it has (a loop is not work). */
 export const MAX_SESSION_RUNS = 6;
+/*
+ * A WAIT ON OUR OWN WORK OR ON USAGE IS NOT A STUCK CARD (her words, 1 Jan 2027: "he should just hold the job until the
+ * credits renew"). Its check spends none of the session's runs and comes at most hourly. Bounded: after this many given
+ * back the ordinary run limit applies again, so a repair that never lands still surfaces (3 days at hourly checks).
+ */
+export const OUR_WAIT_MAX = 72;
+const OUR_WAIT_FLOOR_MS = 3_600_000;
 const SESSION_RUN_LIMIT_REASON = "it ran as many times as a session may";
 /** How many times a card's unfinished asks start a fresh continuation by themselves, two runs each. Then the ladder. */
 export const MAX_CONTINUATIONS = 2;
@@ -125,7 +132,7 @@ const list = (json: string | null | undefined): string[] => {
  * What the row keeps between runs: the last report, plus what the running session saved as it went (`saves_run`,
  * `saves`) and how many runs in a row finished nothing (`zero_runs`, reset by progress or by his new words).
  */
-type SavedSessionReport = Partial<PartnerSessionReport> & { fallback_draft?: string; free_tried?: boolean; saves_run?: string; saves?: number; zero_runs?: number; question_send_failures?: number; continuations?: number };
+type SavedSessionReport = Partial<PartnerSessionReport> & { our_waits?: number; fallback_draft?: string; free_tried?: boolean; saves_run?: string; saves?: number; zero_runs?: number; question_send_failures?: number; continuations?: number };
 
 function savedSessionReport(row: PartnerSessionRow): SavedSessionReport {
   try {
@@ -149,6 +156,12 @@ export function askKey(words: string): string {
  */
 export function unfinishedAsks(asks: readonly SessionAsk[]): SessionAsk[] {
   return asks.filter((a) => a.status !== "DONE" && !a.settled);
+}
+
+/** Something still waits, and every ask that can still move waits on our own work or on usage. Pure. */
+function onlyOurWaits(asks: readonly SessionAsk[]): boolean {
+  const open = unfinishedAsks(asks).filter((a) => a.status !== "NOT_DONE");
+  return open.length > 0 && open.every((a) => a.status === "WAITING" && a.wait?.on);
 }
 
 /** `newer` replaces an ask with the same words where it stands; a new ask joins the end. Pure. */
@@ -702,7 +715,7 @@ async function freshAfterSendBack(env: Env, cardId: string, row: PartnerSessionR
   const sentBack = await env.WP_OS_DB.prepare(`SELECT 1 AS yes FROM work_card c JOIN subscription_seat_run r ON r.id = ?2
       WHERE c.id = ?1 AND c.state <> 'BLOCKED' AND c.blocked_at >= COALESCE(r.reported_at, r.created_at)`).bind(cardId, row.current_run_id).first();
   if (!sentBack) return row;
-  const { zero_runs: _zero, continuations: _more, question_send_failures: _sends, ...report } = savedSessionReport(row);
+  const { zero_runs: _zero, continuations: _more, question_send_failures: _sends, our_waits: _ours, ...report } = savedSessionReport(row);
   const asked = list(row.asked_json);
   const asks = report.asks?.map((a) => (a.status === "NOT_DONE" && !a.settled) || (a.status === "QUESTION" && !asked.includes(a.words))
     ? { ...a, status: "IN_PROGRESS" as const, why: `Being tried again. Last time: ${a.why || "not finished"}`.slice(0, 900) }
@@ -911,6 +924,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   const savedThisRun = earlier.saves_run === run.id ? Number(earlier.saves ?? 0) : 0;
   let report: PartnerSessionReport;
   let partWay: string | null = null;
+  let ourWaits = Number(earlier.our_waits ?? 0);
   if (read.report?.status === "ok") {
     report = read.report;
     // THE RESULT FILE IS THE NEWEST WORD on each ask it names; an ask already DONE (saved this run or finished by an
@@ -926,7 +940,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
         routing.push("The text draft could not be prepared. The original request was kept.");
         return undefined;
       });
-      const saved = { ...failed, routing: routing.slice(-12), asks: earlier.asks ?? [], fallback_draft, free_tried: true, ...(earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}), ...(earlier.continuations ? { continuations: earlier.continuations } : {}) };
+      const saved = { ...failed, routing: routing.slice(-12), asks: earlier.asks ?? [], fallback_draft, free_tried: true, ...(earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}), ...(earlier.continuations ? { continuations: earlier.continuations } : {}), ...(earlier.our_waits ? { our_waits: earlier.our_waits } : {}) };
       await env.WP_OS_DB.prepare(`UPDATE partner_session SET report_json = ?3, run_count = MAX(0,run_count-1)
         WHERE work_card_id = ?1 AND current_run_id = ?2`).bind(card.id, run.id, JSON.stringify(saved)).run();
       const detail = fallback_draft ? "A draft is ready for subscription-seat review. The request is still open." : "No model finished the turn. The request is still open and will retry.";
@@ -947,6 +961,12 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     // ask stays done; an ask it saved as IN_PROGRESS is parked again below, so only the unfinished work runs again.
     const asks = earlier.asks ?? [];
     partWay = cause;
+    // Usage ran out under a run that had already saved progress: that is a wait, not one of its turns.
+    if ((failed?.model_unavailable || failed?.waits_seconds) && !onlyOurWaits(asks) && ourWaits < OUR_WAIT_MAX) {
+      ourWaits += 1;
+      await env.WP_OS_DB.prepare("UPDATE partner_session SET run_count = MAX(0,run_count-1) WHERE work_card_id = ?1 AND current_run_id = ?2")
+        .bind(card.id, run.id).run();
+    }
     report = { phase: PARTNER_SESSION_PHASE, status: "ok", asks, remember: [], reply: whereAsksStand(cause, asks),
       routing: [...routing, `The session stopped part way (${cause.slice(0, 80)}); the ${asks.length} ask(s) it saved were kept.`].slice(-12) };
   }
@@ -1038,8 +1058,16 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     report.reply = [report.reply?.trim(), `${n} more ask${n === 1 ? " was" : "s were"} not started: one session takes at most ${MAX_SESSION_ASKS}. Send ${n === 1 ? "it" : "them"} again and ${n === 1 ? "it runs" : "they run"} next.`].filter(Boolean).join("\n\n");
   }
   // Progress resets the zero count; a run that finished nothing keeps it for afterZeroRun.
+  // Our own repair or usage: the next check is at least an hour off, and its run is given back below while any remain.
+  const ours = onlyOurWaits(report.asks);
+  const giveBack = ours && ourWaits < OUR_WAIT_MAX;
+  if (ours) {
+    const floor = new Date(now.getTime() + OUR_WAIT_FLOOR_MS).toISOString();
+    report.asks = report.asks.map((a) => a.status === "WAITING" && a.wait && a.wait.until < floor ? { ...a, wait: { ...a.wait, until: floor } } : a);
+    if (giveBack) ourWaits += 1;
+  }
   await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1")
-    .bind(card.id, JSON.stringify({ ...report, ...(zero && earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}), ...(earlier.question_send_failures ? { question_send_failures: earlier.question_send_failures } : {}), ...(earlier.continuations ? { continuations: earlier.continuations } : {}) })).run();
+    .bind(card.id, JSON.stringify({ ...report, ...(ourWaits ? { our_waits: ourWaits } : {}), ...(zero && earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}), ...(earlier.question_send_failures ? { question_send_failures: earlier.question_send_failures } : {}), ...(earlier.continuations ? { continuations: earlier.continuations } : {}) })).run();
   // A DAILY LIMIT CANNOT CHANGE ON A RETRY: the card stops on the first try and tells him (stopOnDailyLimit). Never a hold
   // that re-runs by itself after midnight: a briefing is on demand only, and he must hear today that it will not happen.
   const limit = zero ? await dailyLimitHit(env, run.id, report.asks) : null;
@@ -1088,7 +1116,8 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   if (wait && !going.length) {
     const preview = await followPreviewWait(env, card, row, report, now, run.id);
     if (preview) return preview;
-    return holdSessionWait(env, card.id, wait, Date.parse(wait.until) - now.getTime() >= WAIT_REFUND_MIN_MS ? run.id : undefined);
+    const refund = ours ? giveBack : Date.parse(wait.until) - now.getTime() >= WAIT_REFUND_MIN_MS;
+    return holdSessionWait(env, card.id, wait, refund ? run.id : undefined);
   }
   if (wait) return { finished: false, blocked: false, progressed: true, held: true, detail: "Waiting to queue the runnable requests." };
   // Held for his answer only while a question he was actually sent is unanswered.

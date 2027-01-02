@@ -38,13 +38,15 @@ export function planLanes(kind: WorkClass): readonly LaneStep[] {
  * in a switch to flip manually if i want in the settings in the UX"). agy (both groups) and Codex run on HER plans, not
  * West Peek's: no kind uses them, the chiefs included, unless her switch is on (it is on until she flips it off, 18 Dec 2026);
  * then they come right after West Peek's own Claude (seat, then its API key while it has credit), Codex first, then
- * agy. Every other lane keeps the plan's kind and order.
+ * agy. A kind may name its own `backups_after` (repo work: the seat alone, so the API comes last, 1 Jan 2027).
+ * Every other lane keeps the plan's kind and order.
  */
 const BACKUP = (ORDER_TABLE as unknown as { backup: { lanes: string[]; seats: string[]; after: string[] } }).backup;
 export const BACKUP_LANES: readonly string[] = Object.freeze([...BACKUP.lanes]);
 /** The Worker seats (provider keys) that are her backup accounts (Codex). */
 export const BACKUP_SEATS: readonly string[] = Object.freeze([...BACKUP.seats]);
-const WEST_PEEK_CLAUDE = new Set(BACKUP.after);
+const backupsAfter = (kind: WorkClass): readonly string[] =>
+  (ORDER_TABLE.kinds as unknown as Record<string, { backups_after?: string[] }>)[kind]?.backups_after ?? BACKUP.after;
 
 /** A kind's lanes with her backup switch off or on (on until she flips it, 18 Dec 2026). Pure. */
 export function lanesFor(kind: WorkClass, backupOn: boolean): LaneStep[] {
@@ -53,7 +55,8 @@ export function lanesFor(kind: WorkClass, backupOn: boolean): LaneStep[] {
   if (!backupOn) return own;
   const backups = steps.filter((s) => BACKUP_LANES.includes(s.lane)).sort((a, b) => BACKUP_LANES.indexOf(a.lane) - BACKUP_LANES.indexOf(b.lane));
   let at = -1;
-  own.forEach((s, i) => { if (WEST_PEEK_CLAUDE.has(s.lane)) at = i; });
+  const after = backupsAfter(kind);
+  own.forEach((s, i) => { if (after.includes(s.lane)) at = i; });
   return [...own.slice(0, at + 1), ...backups, ...own.slice(at + 1)];
 }
 
@@ -147,6 +150,27 @@ export function workClassOf(m: ImportanceMarkers & { seatFirst?: boolean; interp
 
 /** The named stop for a kind the plan does not have. */
 export const UNKNOWN_KIND = "UNKNOWN_KIND";
+
+const NO_PAID_API = (ORDER_TABLE as unknown as { no_paid_api: { lanes: string[]; purposes: string[]; employees: string[]; card_kinds: string[] } }).no_paid_api;
+
+/**
+ * The same rule for a session job, read from its card at the claim. A card of a Learning Club kind is barred. Another
+ * card Wynn owns is barred too, unless a partner asked for it: that is answering their mail.
+ */
+export function cardPaidApiBarred(card: { kind: string | null; owner_id: string | null; partnerAsked: boolean }): boolean {
+  if (NO_PAID_API.card_kinds.some((p) => (card.kind ?? "").startsWith(p))) return true;
+  return !card.partnerAsked && NO_PAID_API.employees.includes(card.owner_id ?? "");
+}
+
+/**
+ * IS WEST PEEK'S PAID API CLOSED TO THIS CALL (owner, 1 Jan 2027)? Learning Club work, Wynn's included, waits for the
+ * Claude seat or its free lanes instead. A partner's own mail is never barred, whatever it is about: answering Scooter
+ * or her is important work. The list is `no_paid_api` in modelOrder.json.
+ */
+export function paidApiBarred(call: { purpose?: string | null; employeeId?: string | null; partnerMail?: boolean }): boolean {
+  if (call.partnerMail === true) return false;
+  return NO_PAID_API.purposes.some((p) => (call.purpose ?? "").startsWith(p)) || NO_PAID_API.employees.includes(call.employeeId ?? "");
+}
 
 /** Why a seat took no part in a call whose kind does not list it. */
 export const SEAT_NOT_IN_KIND = "this kind of work does not use this seat on the Worker (model plan draft 3), so it took no part in this call";

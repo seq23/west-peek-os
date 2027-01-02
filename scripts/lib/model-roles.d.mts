@@ -26,7 +26,7 @@ export declare const CLAUDE_CHECK_TAG: string;
 export declare function loadRoles(text?: string, orderText?: string): Roles;
 export declare function confidentialMarkerIn(text: string): string | null;
 export declare function lanesWithBackup(table: Roles["table"], workClass: string, backupOn?: boolean): Array<{ lane: string; model?: string; masked_only?: boolean }>;
-export declare function chiefSeats(table: Roles["table"], backupOn?: boolean): string[];
+export declare function chiefSeats(table: Roles["table"], backupOn?: boolean, noPaidApi?: boolean): string[];
 export declare function chiefApiModel(table: Roles["table"]): string;
 export declare function macLanes(workClass: string, roles?: Roles, backupOn?: boolean): { order: MacRoute[]; skipped: Array<{ lane: string; reason: string }>; models: { claude?: string } };
 export declare function agyGroupOf(model: string): string;
