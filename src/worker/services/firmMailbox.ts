@@ -166,12 +166,14 @@ export async function waitingOnInfo(env: Env, now: Date, days: number, fetchImpl
   for (let i = 0; i < all.length; i += 20) {
     const read = await Promise.all(all.slice(i, i + 20).map(async (id) => ({ id, mails: waitingIn(await threadMails(token, id, fetchImpl), own) })));
     for (const { id, mails } of read) {
-      const newest = mails[0];
-      if (!newest) continue;
-      const sender = newest.header("from"), from = addressIn(sender);
+      // Each person in the thread on their own, so a colleague's "thanks" never hides somebody's question.
+      for (const from of new Set(mails.map((m) => addressIn(m.header("from"))))) {
+      const theirs = mails.filter((m) => addressIn(m.header("from")) === from), newest = theirs[0]!;
+      const sender = newest.header("from");
       const had = people.get(from);
-      const entry = { messageId: newest.id, threadId: id, ids: mails.map((m) => m.id), from, name: sender.replace(/<[^>]*>/, "").replace(/"/g, "").trim() || from, subject: newest.header("subject"), at: newest.at };
+      const entry = { messageId: newest.id, threadId: id, ids: theirs.map((m) => m.id), from, name: sender.replace(/<[^>]*>/, "").replace(/"/g, "").trim() || from, subject: newest.header("subject"), at: newest.at };
       people.set(from, !had ? entry : had.at >= entry.at ? { ...had, ids: [...had.ids, ...entry.ids] } : { ...entry, ids: [...entry.ids, ...had.ids] });
+      }
     }
   }
   const out: InfoWaiting[] = [];
@@ -184,21 +186,29 @@ export async function infoStillWaiting(env: Env, o: { threadId: string; messageI
   const own = infoMailbox(env);
   const token = own ? await firmMailToken(env, own, fetchImpl) : null;
   if (!own || !token) throw new Error("the info mailbox is not set up here");
-  const mails = waitingIn(await threadMails(token, o.threadId, fetchImpl), own);
+  const mails = waitingIn(await threadMails(token, o.threadId, fetchImpl), own).filter((m) => addressIn(m.header("from")) === o.from);
   if (!mails.length || (await writtenSince(token, o.from, o.at, fetchImpl))) return "answered";
   return mails[0]!.id === o.messageId ? "waiting" : "wrote_again";
+}
+
+/** Has this person written to the info mailbox lately? A chief writing to them is answering it, whatever the chief calls it. */
+export async function wroteToInfo(env: Env, address: string, now = new Date(), fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  const token = await firmMailToken(env, infoMailbox(env), fetchImpl);
+  if (!token) throw new Error("the info mailbox is not set up here");
+  const q = encodeURIComponent(`from:${address} after:${Math.floor(now.getTime() / 1000) - 60 * 86_400}`);
+  return Boolean((await gmail<{ messages?: unknown[] }>(token, `messages?maxResults=1&q=${q}`, fetchImpl)).messages?.length);
 }
 
 /**
  * What they wrote, newest first, as plain text. `written` is only what they typed: history quoted under it can hold a
  * partner's own mail, so it is never given to a model. `whole` is for code's own checks.
  */
-export async function infoWords(env: Env, ids: readonly string[], fetchImpl: typeof fetch = fetch): Promise<{ written: string; whole: string }> {
+export async function infoWords(env: Env, ids: readonly string[], fetchImpl: typeof fetch = fetch): Promise<{ written: string; whole: string; typed: boolean }> {
   const token = await firmMailToken(env, infoMailbox(env), fetchImpl);
   if (!token) throw new Error("the info mailbox is not set up here");
   const mails = await Promise.all(ids.slice(0, 3).map(async (id) => (await readMail(await rawOf(token, id, fetchImpl))).text));
-  const typed = mails.map((m) => splitQuoted(m).written.trim().slice(0, 3000) || "(They typed nothing above an older or forwarded message, which is not shown here.)");
-  return { written: redactInputs([typed.join("\n\n--- their earlier email ---\n\n")]).inputs[0]!, whole: mails.join("\n") };
+  const typed = mails.map((m) => splitQuoted(m).written.trim().slice(0, 3000));
+  return { written: redactInputs([typed.filter(Boolean).join("\n\n--- their earlier email ---\n\n")]).inputs[0]!, whole: mails.join("\n"), typed: typed.some(Boolean) };
 }
 
 /**
@@ -365,7 +375,7 @@ export async function sweepInfoInbox(env: Env, now: Date, fetchImpl: typeof fetc
         out.push({ id: meta.id, did: `could not be worked: ${err instanceof Error ? err.message.slice(0, 120) : "unknown"}` });
       }
     } else out.push({ id: meta.id, did: "a notice, left in the inbox" });
-    // The ids first: a stop between the two writes repeats nothing and skips nothing.
+    // The ids first: a stop between the two writes works nothing twice; one before both works that one email again. None is skipped.
     at = at.second === second(meta.at) ? { ...at, ids: [...at.ids, meta.id] } : { second: second(meta.at), ids: [meta.id] };
     await env.WP_OS_KV.put(HANDLED, JSON.stringify(at));
     await env.WP_OS_KV.put(CURSOR, String(meta.at));

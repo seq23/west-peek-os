@@ -4,7 +4,7 @@ import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { employeeSenderAddress } from "../../shared/registry/employeeMail";
 import { INFO_INBOX_JOB } from "../../shared/policy/outsideEmail";
 import { formatExternalEmailApproval } from "../../shared/email/execEmail";
-import { infoMailbox, infoThread } from "./firmMailbox";
+import { infoMailbox, infoThread, wroteToInfo } from "./firmMailbox";
 import { sendPartnerEmail } from "./execEmail";
 import { APPROVED_SEND_ENV_KEY, type ApprovedSendMarker } from "../effects/emailTransport";
 import { EffectError, executeExternalEffect } from "../effects/executor";
@@ -88,7 +88,9 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
       && (!before.auto_effect_id || (await autoSendOn(env, chief)));
     const gate = seat && !same && (!before || before.state === "PREPARED") ? await readNewMail(env, chief, args.to, args.subject, text) : null;
     // An answer to the firm inbox never goes on its own, whoever asked for it: Scooter leads that inbox (owner, 1 Jan 2027).
-    const read = gate && thread && info ? { ...gate, auto: false, needs: gate.needs ?? [LEADS_THE_INBOX] } : gate;
+    // Not named as an answer, it still is one when this person wrote to the firm; one that would have gone on its own is held when that cannot be read.
+    const answersFirm = Boolean(gate && info) && (Boolean(thread) || await wroteToInfo(env, args.to).catch(() => gate!.auto));
+    const read = gate && answersFirm ? { ...gate, auto: false, needs: gate.needs ?? [LEADS_THE_INBOX] } : gate;
     const payload = same ? before.payload_json : build(read?.auto ? unapproved : text);
     const cleared = { auto: Boolean(read?.auto), needs: read?.needs ? JSON.stringify(read.needs) : null, words: await wordsKey(args.text) };
     // The atomic insert enforces both the daily limit and one immutable message per task/recipient.

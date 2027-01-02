@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerContext, confirmation, DECLINE_WORDS, inOrder, offerPrompt, parseOffer, roundupEmail, saidPer, unreadNote, type Shown } from "../src/shared/work/inboxRoundup";
+import { answerContext, confirmation, DECLINE_WORDS, inOrder, LINK, offerPrompt, parseOffer, roundupEmail, saidPer, unreadNote, type Shown } from "../src/shared/work/inboxRoundup";
 
 const offer = { kind: "founder", who: "Maya Ortiz, founder of Lantern Freight", wants: "sent her deck on Monday", would: "I would tell her we have it", reply: "Hi Maya, thank you for sending the Lantern Freight deck. We have it.", money_or_lock_in: false, fund_deck: false, deadline: null };
 const shown = (n: number, more: Partial<Shown> = {}): Shown => ({ n, to: `p${n}@acme.test`, subject: `Re: Hello ${n}`, text: `Hi ${n}.\n\nWren, West Peek Ventures\nI am Wren, an AI member of the West Peek team.`, who: `Person ${n}, Acme`, wants: "asked a question", would: "answer it", money: false, again: false, ...more });
@@ -16,7 +16,7 @@ describe("what becomes an offer", () => {
   });
   it("nothing a stranger supplies can become a link in his email, in any field; a company named by its address loses the ending", () => {
     for (const field of ["who", "wants", "would", "reply"]) for (const bad of ["see https://evil.test/login", "see www.evil.test", "see evil.test/login", "write to mia@evil.test"]) {
-      expect(parseOffer(JSON.stringify({ ...offer, [field]: `${offer.reply} ${bad}` })), `${field}: ${bad}`).toBeNull();
+      expect(parseOffer(JSON.stringify({ ...offer, [field]: `${offer.reply} ${bad}` })), `${field}: ${bad}`).toSatisfy((o: unknown) => (field === "reply" ? o === null : o !== null && !LINK.test(JSON.stringify(o))));
     }
     expect(parseOffer(JSON.stringify({ ...offer, who: "Ak, founder of Jagua.ai", wants: "asked about sub.evil.test", reply: "Hi Ak, thank you for the jagua.ai deck. We have it, e.g. the first part." })))
       .toMatchObject({ who: "Ak, founder of Jagua", wants: "asked about sub.evil", reply: "Hi Ak, thank you for the jagua deck. We have it, e.g. the first part." });
@@ -39,7 +39,7 @@ describe("the email", () => {
   it("shows who, what, the one action and every word that would leave, and says what silence does", () => {
     const { subject, text } = roundupEmail({ shown: [shown(1), shown(2, { money: true, again: true })], more: 2, leftAlone: 1, from: "info@firm.test" });
     expect(subject).toBe("ACTION REQUIRED: 2 replies ready for info@");
-    for (const words of ["A) NOT LIVE UNTIL YOU REPLY", "B) YOUR TO-DO", "1. Person 1, Acme, asked a question.", "2. Person 2, Acme (wrote again)", "needs Sequoia's yes too", "I will not ask again", "To: p2@acme.test", "Subject: Re: Hello 1", "   Hi 1.", DECLINE_WORDS, "2 more tomorrow.", "Left alone: 1 email that needs no answer.", "Reply \"stop\""]) expect(text).toContain(words);
+    for (const words of ["A) NOT LIVE UNTIL YOU REPLY", "B) YOUR TO-DO", "1. Person 1, Acme, asked a question.", "2. Person 2, Acme (wrote again)", "needs Sequoia's yes too", "I will not ask again", "To: p2@acme.test", "Subject: Re: Hello 1", "   Hi 1.", DECLINE_WORDS, "2 more on the next working day.", "Left alone: 1 email that needs no answer.", "Reply \"stop\""]) expect(text).toContain(words);
     expect(text.indexOf("2. Person 2")).toBeLessThan(text.indexOf("THE EXACT EMAILS"));
     expect(text.match(/needs Sequoia's yes/g)).toHaveLength(1);
   });

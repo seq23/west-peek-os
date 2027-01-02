@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS inbox_roundup (
   body         TEXT,
   reason       TEXT,
   sent_at      TEXT,
+  send_to      TEXT,                        -- set on a TEST round-up only: the partner who asked for it
+  only_from    TEXT,                        -- JSON: the addresses a TEST may answer; the real one never offers them
   updated_at   TEXT NOT NULL
 );
 
@@ -36,6 +38,7 @@ CREATE TABLE IF NOT EXISTS inbox_offer (
   decided_by       TEXT,
   note             TEXT,
   outcome          TEXT,
+  told             TEXT,                    -- the outcome he was last told; a later one is written to him once
   tries            INTEGER NOT NULL DEFAULT 0,
   next_at          TEXT NOT NULL,
   shown_at         TEXT,

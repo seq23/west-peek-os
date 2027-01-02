@@ -5,7 +5,7 @@ import { parseInboundRead } from "../src/shared/intake/inboundRead";
 import type { Env } from "../src/worker/env";
 import { chiefCorrespondence } from "../src/worker/services/chiefCorrespondence";
 import { steerFromReply } from "../src/worker/services/emailThread";
-import { runInboxRoundup } from "../src/worker/services/inboxRoundup";
+import { handleTestRoundup, runInboxRoundup } from "../src/worker/services/inboxRoundup";
 import { setBothReader } from "../src/worker/services/bothPartners";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
@@ -64,6 +64,7 @@ beforeEach(async () => {
     WP_OS_INFO_MAILBOX: front, WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@joinwestpeek.com", WP_OS_AI_EMAIL_PARTNERS: "enabled", RESEND_API_KEY: "re_test_fixture",
     WP_OS_KV: { get: async (k: string) => kv.get(k) ?? null, put: async (k: string, v: unknown) => void kv.set(k, String(v)), delete: async (k: string) => void kv.delete(k) } as unknown as KVNamespace } as Partial<Env>);
   await t.db.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_wren','aie_walker')").run();
+  await t.db.prepare("INSERT INTO inbox_roundup (central_day, state, reason, next_at, updated_at, send_to, only_from) VALUES ('TEST-done', 'SENT', 'passed', 'x', 'x', ?1, '[\"side@mine.test\"]')").bind(owner.email).run();
   setBothReader(async () => false);
   Object.assign(model, { offers: {}, his: null, prompts: [], gate: { quality_ok: true, buyer_ok: true, legal_ok: true, kind: "other", money_or_lock_in: false, fund_deck: false, lp_or_brokerage: false, why: "plain" } });
   box = []; out = []; mail = []; googleDown = false; hostUp = true;
@@ -87,7 +88,7 @@ beforeEach(async () => {
     const meta = (m: Fake) => ({ id: m.id, threadId: threadOf(m), internalDate: String(m.at), labelIds: m.sent ? ["SENT"] : ["INBOX"], payload: { headers: Object.entries(headers(m)).map(([name, value]) => ({ name, value })) } });
     if (path === "messages") {
       const q = url.searchParams.get("q") ?? "", after = Number(/after:(\d+)/.exec(q)?.[1] ?? 0) * 1000, to = /\bto:(\S+)/.exec(q)?.[1];
-      const hits = box.filter((m) => m.at >= after && (q.startsWith("-in:sent") ? !m.sent : q.startsWith("in:sent") ? m.sent && m.to === to : false)).sort((a, b) => b.at - a.at);
+      const hits = box.filter((m) => m.at >= after && (q.startsWith("-in:sent") ? !m.sent : q.startsWith("from:") ? !m.sent && m.from.includes(/from:(\S+)/.exec(q)![1]!) : q.startsWith("in:sent") ? m.sent && m.to === to : false)).sort((a, b) => b.at - a.at);
       return Response.json({ messages: hits.map((m) => ({ id: m.id, threadId: threadOf(m) })) });
     }
     if (path.startsWith("threads/")) return Response.json({ messages: box.filter((m) => `threads/${threadOf(m)}` === path).sort((a, b) => a.at - b.at).map(meta) });
@@ -123,7 +124,7 @@ describe("the one email", () => {
   it("nobody waiting: no email, all day", async () => {
     await morning(MON);
     expect(mail).toEqual([]);
-    expect(await t.db.prepare("SELECT state FROM inbox_roundup").first<string>("state")).toBe("NOTHING");
+    expect(await t.db.prepare("SELECT state FROM inbox_roundup WHERE send_to IS NULL").first<string>("state")).toBe("NOTHING");
   });
 
   it("goes once, to Scooter alone, at eight, with every word that would leave", async () => {
@@ -154,7 +155,7 @@ describe("the one email", () => {
     model.offers["p7@acme.test"] = offer(7, { deadline: "2027-01-08" });
     await morning(MON);
     expect(mail[0]!.text).toContain("1. Person 7, Acme");
-    expect(mail[0]!.text).toContain("2 more tomorrow.");
+    expect(mail[0]!.text).toContain("2 more on the next working day.");
     await morning(TUE);
     expect(roundups()[1]!.subject).toContain("2 replies");
     await morning(WED);
@@ -479,6 +480,143 @@ describe("his answer", () => {
     await answers("yes", "2027-01-19", "09:40");
     expect(out).toEqual([]);
   });
+});
+
+describe("nothing is lost and nothing is said twice", () => {
+  const told = () => mail.filter((m) => m.to[0] === scooter.email).slice(1);
+  const yes = () => { model.his = his([[1, "approve"]], { answer: "yes" }); };
+
+  it("a link in their name or what they want is dropped and the person is still shown; one that can never be read is told to Sequoia and never promised", async () => {
+    waiting(person(1), person(2));
+    model.offers["p1@acme.test"] = offer(1, { wants: "asked you to open https://evil.test/x now" });
+    model.offers["p2@acme.test"] = offer(2, { reply: "Hi, see https://evil.test/x for more." });
+    await morning(MON);
+    const r = roundups()[0]!;
+    expect(r.text).toContain("Person 1");
+    expect(r.text).not.toContain("evil.test");
+    expect(r.text).not.toMatch(/more on the next working day/);
+    const noted = async () => JSON.stringify((await t.db.prepare("SELECT body FROM notification").all()).results);
+    expect(await noted()).toContain("p2@acme.test");
+  });
+
+  it("an email that only forwards an older one is counted as that, never as needing no answer", async () => {
+    waiting(person(1), person(2, { body: "---------- Forwarded message ---------\r\nFrom: X <x@y.test>\r\nDate: Mon\r\nSubject: Old\r\nTo: z@y.test\r\n\r\nOld words" }));
+    await morning(MON);
+    expect(roundups()[0]!.text).toContain("1 only forwarded an older message");
+  });
+
+  it("two people in one thread are two entries", async () => {
+    waiting(person(1, { thread: "shared" }), person(2, { thread: "shared" })); await morning(MON);
+    expect(await states()).toEqual({ p1: "SHOWN", p2: "SHOWN" });
+    yes(); await answers("yes to 1", MON, "09:40");
+    expect(out).toHaveLength(1);
+  });
+
+  it("an out-of-office to the round-up gets no email back and sends nothing", async () => {
+    waiting(person(1)); await morning(MON);
+    model.his = his([[1, "approve"]], { sender_kind: "auto_reply" });
+    await answers("I am away", MON, "09:40");
+    expect(out).toEqual([]);
+    expect(told()).toEqual([]);
+  });
+
+  it("today's limit is full when he says yes: it is tried again and goes once", async () => {
+    waiting(person(1)); await morning(MON); yes();
+    await t.db.prepare("INSERT INTO work_card (id, title, created_by, owner_type, owner_id, state, firm_scope) VALUES ('wc_full', 'x', 'test', 'AI', 'aie_wren', 'DONE', 'west-peek')").run();
+    await t.db.prepare(`WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < 200)
+      INSERT INTO chief_correspondence (id, chief_id, work_card_id, recipient, effect_id) SELECT 'full_' || n, 'aie_wren', 'wc_full', 'q' || n || '@acme.test', 'eff_' || n FROM k`).run();
+    await answers("yes", MON, "09:40");
+    expect(out).toEqual([]);
+    expect(await states()).toEqual({ p1: "YES" });
+    await t.db.prepare("DELETE FROM chief_correspondence WHERE id LIKE 'full_%'").run();
+    await tick(MON, "10:15"); await tick(MON, "10:50");
+    expect(out).toHaveLength(1);
+    expect(await states()).toEqual({ p1: "SENT" });
+  });
+
+  it("a hold after it went says it is too late; a yes after leaving it still works", async () => {
+    waiting(person(1), person(2)); await morning(MON);
+    model.his = his([[1, "approve"], [2, "skip"]]); await answers("1 yes, leave 2", MON, "09:40");
+    model.his = his([[1, "skip"], [2, "approve"]]); await answers("hold 1, and yes to 2 after all", MON, "09:50");
+    expect(told().at(-1)!.text).toContain("1. Too late to hold it: Sent to Person 1");
+    expect(out).toHaveLength(2);
+  });
+
+  it("one waiting for Sequoia: he is told once when it goes, and once when somebody answered by hand first", async () => {
+    waiting(person(1), person(2));
+    for (const n of [1, 2]) model.offers[`p${n}@acme.test`] = offer(n, { money_or_lock_in: true });
+    await morning(MON);
+    model.his = his([], { all_items: "approve", answer: "yes" }); await answers("yes to both", MON, "09:40");
+    expect(await states()).toEqual({ p1: "WAITING_BOTH", p2: "WAITING_BOTH" });
+    const before = told().length;
+    await t.db.prepare("UPDATE chief_correspondence SET state = 'SENT' WHERE recipient = 'p1@acme.test'").run();
+    box.push({ id: "msg-hand", thread: "thread-msg-person-2", at: at(MON, "09:45").getTime(), from: front, to: "p2@acme.test", subject: "Re", body: "Hi", sent: true });
+    await tick(MON, "10:00"); await tick(MON, "10:15"); await tick(MON, "10:30");
+    expect(await states()).toEqual({ p1: "SENT", p2: "CLOSED" });
+    const later = told().slice(before).map((m) => m.text).join("\n");
+    expect(later.match(/Sequoia said yes too, and it went to Person 1/g)).toHaveLength(1);
+    expect(later.match(/Somebody already answered Person 2/g)).toHaveLength(1);
+    expect(await t.db.prepare("SELECT failure FROM chief_correspondence WHERE recipient = 'p2@acme.test'").first("failure")).toBe("DECLINED_BY_PARTNER");
+  });
+
+  it("people are waiting and nothing could be written by eleven: he is told once an outage", async () => {
+    waiting(person(1)); model.offers = {};
+    for (const day of [MON, TUE]) { await morning(day); await tick(day, "11:05"); await tick(day, "11:30"); }
+    expect(mail.filter((m) => m.to[0] === scooter.email).map((m) => m.subject)).toEqual(["I could not get the info@ replies ready today"]);
+  });
+});
+
+describe("the TEST to Sequoia", () => {
+  const ask = async (who: typeof scooter, from: unknown) => handleTestRoundup({ env, identity: { id: who.firmUserId, roles: ["MANAGING_PARTNER"] }, request: new Request("https://x.test", { method: "POST", body: JSON.stringify({ from }) }) } as never);
+  beforeEach(async () => { await t.db.prepare("DELETE FROM inbox_roundup").run(); });
+
+  it("nothing goes to Scooter until a TEST has sent, and the TEST touches only the address it names", async () => {
+    waiting(person(1), person(2, { from: "Me <p2@side.test>", subject: "TEST hello" }));
+    model.offers["p2@side.test"] = offer(2);
+    await morning(MON);
+    expect(roundups()).toEqual([]);
+    expect((await ask(scooter, ["p2@side.test"])).status).toBe(404);
+    expect((await ask(owner, [scooter.email])).status).toBe(400);
+    expect((await ask(owner, ["p2@side.test"])).status).toBe(200);
+    await t.db.prepare("UPDATE inbox_roundup SET next_at = ?1, central_day = 'TEST-2027-01-04-1' WHERE send_to IS NOT NULL").bind(at(MON, "10:00").toISOString()).run();
+    for (const m of ["10:00", "10:01", "10:02", "10:03", "10:12"]) await tick(MON, m);
+    const r = roundups();
+    expect(r.map((m) => m.to)).toEqual([[owner.email]]);
+    expect(r[0]!.subject).toMatch(/^TEST: /);
+    expect(r[0]!.text).not.toContain("Person 1");
+    expect(out).toEqual([]);
+    model.his = his([[1, "approve"]], { answer: "yes" });
+    await answers("yes", MON, "10:20", { from: owner });
+    expect(out).toHaveLength(1);
+    await morning(TUE);
+    const his1 = roundups().filter((m) => m.to[0] === scooter.email);
+    expect(his1).toHaveLength(1);
+    expect(his1[0]!.text).toContain("Person 1");
+    expect(his1[0]!.text).not.toContain("Person 2");
+  });
+});
+
+it("a chief writing afresh to somebody who wrote to the firm inbox is held for Scooter too, and so is one that cannot be checked", async () => {
+  const { setChiefSwitch } = await import("../src/worker/services/chiefReplies");
+  await setChiefSwitch(env, "aie_wren", "auto_send", true, "test");
+  await t.db.prepare("INSERT INTO work_card (id, title, created_by, owner_type, owner_id, state, firm_scope) VALUES ('wc_own', 'Answer', 'test', 'AI', 'aie_wren', 'IN_PROGRESS', 'west-peek')").run();
+  await t.db.prepare("INSERT INTO partner_session (work_card_id, firm_scope, requested_by, request_text, source) VALUES ('wc_own', 'west-peek', ?1, 'x', 'EMAIL')").bind(owner.email).run();
+  // Sequoia has said yes to a thank-you before, so the next one goes on its own to anybody who never wrote here.
+  model.gate = { ...model.gate, kind: "thank_you" };
+  await t.db.prepare("INSERT INTO chief_correspondence (id, chief_id, work_card_id, recipient, effect_id, state) VALUES ('ccr_old', 'aie_wren', 'wc_own', 'old@acme.test', 'eff_old', 'SENT')").run();
+  await t.db.prepare("INSERT INTO chief_gate (id, chief_id, surface, kind, passed) VALUES ('ccr_old', 'aie_wren', 'new', 'thank_you', 1)").run();
+  await t.db.prepare("INSERT INTO chief_action_approval (id, chief_id, kind, action_hash, action_json, what, token_hash, expires_at, status) VALUES ('cap_old', 'aie_wren', 'send', 'h', '{\"correspondence\":\"ccr_old\"}', 'x', 'h', '2028', 'USED')").run();
+  waiting(person(1));
+  await chiefCorrespondence(env, "aie_wren", "wc_own", { op: "prepare", to: "p8@acme.test", subject: "Hello", text: "Thank you for coming." });
+  expect(await t.db.prepare("SELECT auto_effect_id FROM chief_correspondence WHERE recipient = 'p8@acme.test'").first("auto_effect_id")).toBeTruthy();
+  out = [];
+  for (const [to, down] of [["p1@acme.test", false], ["p9@acme.test", true]] as const) {
+    googleDown = down;
+    await chiefCorrespondence(env, "aie_wren", "wc_own", { op: "prepare", to, subject: "Hello", text: "Thank you for writing." });
+    googleDown = false;
+    expect(out, to).toEqual([]);
+    expect(JSON.parse((await t.db.prepare("SELECT needs_yes FROM chief_correspondence WHERE recipient = ?1").bind(to).first<string>("needs_yes"))!), to).toEqual([scooter.email.toLowerCase()]);
+  }
 });
 
 it("a chief's own answer to a firm inbox email waits for Scooter even with auto-send on", async () => {

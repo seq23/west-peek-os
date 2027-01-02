@@ -94,7 +94,7 @@ import { handleEmergencyKey } from "./services/emergencyKey";
 import { handleChiefTool } from "./services/chiefTools";
 import { runMailBundle } from "./services/chiefMailBundle";
 import { runLookAheads } from "./services/chiefLookAhead";
-import { runInboxRoundup } from "./services/inboxRoundup";
+import { handleTestRoundup, runInboxRoundup } from "./services/inboxRoundup";
 import { handleChiefSignInDone, handleChiefSites, handlePendingChiefSignIns } from "./services/chiefSites";
 import { handleDecideChiefApproval, handleOpenChiefApproval } from "./services/chiefApprovals";
 import { handleChiefMessages } from "./services/partnerSession";
@@ -1490,6 +1490,7 @@ const router = new Router()
   .get("/api/workforce/operating-control", handleOperatingControl)
   .post("/api/workforce/operating-control", handleOperatingControl)
   .get("/api/workforce/employees/:id", handleEmployeeDetail)
+  .post("/api/inbox-roundup/test", handleTestRoundup)
   .get("/api/workforce/employees/:id/messages", handleChiefMessages)
   .post("/api/workforce/employees/:id/messages", handleChiefMessages)
   .get("/api/workforce/employees/:id/google-accounts", handleChiefAccounts)

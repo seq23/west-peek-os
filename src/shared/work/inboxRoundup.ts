@@ -42,10 +42,13 @@ export interface Offer { kind: (typeof OFFER_KINDS)[number]; who: string; wants:
 /** The ones he is told were left alone. LP mail, The Learning Club and a stop are not his news here. */
 export const NO_ANSWER_KINDS: readonly (typeof LEFT_KINDS)[number][] = ["sales", "notice", "no_reply_needed"];
 
+/** Their own unsubscribe link still goes to them; in his copy it is plain words, so he cannot open it by mistake. */
+const noLiveLink = (text: string) => text.replace(/^Unsubscribe: https?:\S+$/gm, "Unsubscribe: (their own link)");
+
 /** An address a mail app would make clickable: a link, a path or an email address. */
 export const LINK = /https?:|www\.|[\p{L}\p{N}-]\.[\p{L}]{2,24}\/|@[\p{L}\p{N}-]+\.\p{L}/iu;
 /** A company named by its web address loses the ending ("Jagua.ai" is "Jagua"), so nothing in his email is clickable. */
-const unlinked = (s: string) => s.replace(/(?<![\p{L}\p{N}.-])([\p{L}\p{N}][\p{L}\p{N}-]*(?:\.[\p{L}\p{N}-]+)*)\.\p{L}{2,24}(?![\p{L}\p{N}])/gu, "$1");
+const unlinked = (s: string) => s.replace(/\S*(?:https?:|www\.)\S*|\S+@\S+/giu, "").replace(/([\p{L}\p{N}-]\.\p{L}{2,24})\/\S*/gu, "$1").replace(/(?<![\p{L}\p{N}.-])([\p{L}\p{N}][\p{L}\p{N}-]*(?:\.[\p{L}\p{N}-]+)*)\.\p{L}{2,24}(?![\p{L}\p{N}])/gu, "$1");
 
 const one = (s: string, max: number) => s.replace(/\s+/g, " ").trim().slice(0, max);
 
@@ -77,7 +80,7 @@ export function offerPrompt(mail: Waiting): string {
   ].filter((l, i, all) => l !== "" || all[i - 1] !== "").join("\n");
 }
 
-/** null = not read (try again); `left` = read, and not an offer. Words carrying a link are not read: they are never shown or sent. */
+/** null = not read (try again); `left` = read, and not an offer. A reply carrying a link is not read; the other lines lose it. */
 export function parseOffer(raw: string): Offer | { left: (typeof LEFT_KINDS)[number] } | null {
   const m = /\{[\s\S]*\}/.exec(raw);
   if (!m) return null;
@@ -88,7 +91,7 @@ export function parseOffer(raw: string): Offer | { left: (typeof LEFT_KINDS)[num
   const o = checked.data;
   const kind = OFFER_KINDS.find((k) => k === o.kind);
   if (!kind) return { left: o.kind as (typeof LEFT_KINDS)[number] };
-  if ([o.who, o.wants, o.would, o.reply].some((s) => LINK.test(s))) return null;
+  if (LINK.test(o.reply)) return null;
   const reply = unlinked(o.reply.replace(/\r/g, "").trim());
   if (reply.length < 20 || reply.length > 1500) return null;
   const who = one(unlinked(o.who), 90), wants = one(unlinked(o.wants), 120), would = one(unlinked(o.would), 160).replace(/^I would\s+/i, "");
@@ -109,14 +112,14 @@ export interface Shown { n: number; to: string; subject: string; text: string; w
 const sentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
 
 /** The day's email. `from` is the firm inbox: every reply leaves from it. */
-export function roundupEmail(input: { shown: readonly Shown[]; more: number; leftAlone: number; from: string }): { subject: string; text: string } {
+export function roundupEmail(input: { shown: readonly Shown[]; more: number; leftAlone: number; forwarded?: number; from: string; name?: string }): { subject: string; text: string } {
   const { shown } = input;
   const n = shown.length;
   const single = n === 1;
   return {
     subject: `ACTION REQUIRED: ${n} ${single ? "reply" : "replies"} ready for info@`,
     text: [
-      `Scooter, ${single ? "one person" : `${n} people`} wrote to info@ and ${single ? "is" : "are"} waiting.`,
+      `${input.name ?? "Scooter"}, ${single ? "one person" : `${n} people`} wrote to info@ and ${single ? "is" : "are"} waiting.`,
       "",
       "A) NOT LIVE UNTIL YOU REPLY",
       ...shown.flatMap((o) => [
@@ -130,11 +133,12 @@ export function roundupEmail(input: { shown: readonly Shown[]; more: number; lef
       ...(single ? [] : ["Anything you skip, I leave alone. I will not ask again."]),
       "",
       single ? "THE EXACT EMAIL" : "THE EXACT EMAILS",
-      ...shown.flatMap((o) => [`${o.n}. From: ${input.from}`, `   To: ${o.to}`, "   Cc: none", `   Subject: ${o.subject}`, "", ...o.text.split("\n").map((l) => (l ? `   ${l}` : "")), ""]),
+      ...shown.flatMap((o) => [`${o.n}. From: ${input.from}`, `   To: ${o.to}`, "   Cc: none", `   Subject: ${o.subject}`, "", ...noLiveLink(o.text).split("\n").map((l) => (l ? `   ${l}` : "")), ""]),
       `If you say "no thanks" to someone, I send: "${DECLINE_WORDS}" with the same sign-off.`,
       "",
-      ...(input.more ? [`${input.more} more tomorrow.`] : []),
+      ...(input.more ? [`${input.more} more on the next working day.`] : []),
       ...(input.leftAlone ? [`Left alone: ${input.leftAlone} ${input.leftAlone === 1 ? "email that needs" : "emails that need"} no answer.`] : []),
+      ...(input.forwarded ? [`${input.forwarded} only forwarded an older message, so I wrote no reply. ${input.forwarded === 1 ? "It is" : "They are"} in info@ for you to read.`] : []),
       "Reply \"stop\" to end this round-up.",
       "",
       "Wren",
@@ -146,6 +150,16 @@ export function unreadNote(since: string): { subject: string; text: string } {
   return { subject: "I could not read info@ this morning", text: [
     `Scooter, I have not been able to read info@ since ${since}. So this is not "nothing today": I do not know.`,
     "It is being fixed and you have nothing to do. Whatever came in will be in the next round-up.",
+    "",
+    "Wren",
+  ].join("\n") };
+}
+
+/** People are waiting and the replies could not be made ready by 11. */
+export function notReadyNote(): { subject: string; text: string } {
+  return { subject: "I could not get the info@ replies ready today", text: [
+    "Scooter, I could not read everyone waiting on info@ this morning, so there is no round-up today. This is not \"nobody is waiting\".",
+    "You have nothing to do. Whoever is waiting comes first on the next working day.",
     "",
     "Wren",
   ].join("\n") };
