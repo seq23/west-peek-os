@@ -29,6 +29,8 @@ import { readMail, requestAttachments } from "../src/worker/effects/mail";
 import { handleGetRequestAttachment, handleReingestStoredEmail, sendReceived, stuckWindowOpen } from "../src/worker/services/webPropertyChange";
 import { readFileSync } from "node:fs";
 import { SECRET_BY_EMAIL, waitDetail } from "../src/shared/work/porterWaits";
+import { shownPreviewHead } from "../src/worker/services/previewStamp";
+import { recordNotice } from "../src/worker/services/requestReply";
 
 /**
  * PORTER CHANGES A WEB PROPERTY FROM HER MAC (20 Sep 2026, Plan A).
@@ -1281,7 +1283,7 @@ describe("the developer may direct any job with a work instruction, and with not
   const door = (id: string, changes: string, identity: typeof MAC = MAC) =>
     handleDeveloperChanges({ request: new Request(`https://os.joinwestpeek.com/api/work-cards/${id}/developer-changes`, { method: "POST", body: JSON.stringify({ changes }) }), env, identity, params: { id } } as never);
 
-  async function atPreview(tag: string, partnerAddress: string, asked = false): Promise<string> {
+  async function atPreview(tag: string, partnerAddress: string, asked = false, head?: string): Promise<string> {
     const chiefId = await openAssignmentCard(env, { subject: `ventures refresh ${tag}`, partnerAddress, chiefOfStaff: "Walker", raw: `Hey Porter! Please refresh westpeek.ventures — package: https://drive.google.com/drive/folders/${FOLDER}${tag}`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
     const id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
     // The partner asked to see it first: his approval releases the notice (the approval lane).
@@ -1289,7 +1291,7 @@ describe("the developer may direct any job with a work instruction, and with not
     await tickFor(id);
     await macReports(id, { phase: "PLAN", status: "ok", accounting: [{ ask: "refresh the ventures site", how: "build", done_when: ["it works on the preview"] }], document: "# Plan\n\nnothing to ask", decided: ["as asked"], asks: [], publish_ready: true });
     await tickFor(id);
-    await macReports(id, { phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }], pr_url: "https://github.com/seq23/join-west-peek-main/pull/89", pr_number: 89, branch: `work/wpc-${tag}`, check_state: "GREEN", preview_url: `https://${tag}.west-peek-ventures.pages.dev`, proof: "validate green" });
+    await macReports(id, { phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }], pr_url: "https://github.com/seq23/join-west-peek-main/pull/89", pr_number: 89, branch: `work/wpc-${tag}`, check_state: "GREEN", ...(head ? { head_sha: head } : {}), preview_url: `https://${tag}.west-peek-ventures.pages.dev`, proof: "validate green" });
     await tickFor(id);
     expect((await card(id)).state, "waiting on the requester's word on the preview").toBe("BLOCKED");
     return id;
@@ -1473,6 +1475,26 @@ describe("the developer may direct any job with a work instruction, and with not
       expect(notice?.sent).toBe(1);
       expect((await readWebPropertyChange(env, id))!.preview_emailed_at, "recorded send, so it is stamped").toBeTruthy();
     });
+  });
+
+  it("a rebuild carries the head of the last preview he holds, not the build's latest report", async () => {
+    const SHOWN = "1111111aaaaaaa2222222bbbbbbb3333333ccccc";
+    const id = await atPreview("shown1", SCOOTER, false, SHOWN);
+    await answerBlock(env, id, "fu_scooter_taylor", { action: "ANSWER", text: "changes: put the founders photo on the home page" });
+    // A round that was never shown to him moves the row's head, never what the next rebuild is measured from.
+    await env.WP_OS_DB.prepare("UPDATE web_property_change SET head_sha = ?2 WHERE work_card_id = ?1").bind(id, "9999999fffffff").run();
+    await tickFor(id);
+    expect((await rebuildOf(id))?.rebuild).toMatchObject({ intent: "CHANGES", shown_head: SHOWN });
+  });
+
+  it("an email that never left is not a preview he holds; a note kept back because his link shows it is", async () => {
+    const SHOWN = "1111111aaaaaaa2222222bbbbbbb3333333ccccc";
+    const id = await atPreview("shown2", SCOOTER, false, SHOWN);
+    const notice = (head: string, detail: string) => recordNotice(env, { cardId: id, kind: "PREVIEW", cause: `head:${head}`, to: SCOOTER, messageId: null, sent: false, detail, firmScope: "westpeek" });
+    await notice("8888888eeeeeee", "send failed: no route");
+    expect(await shownPreviewHead(env, id), "an email that never left shows him nothing").toBe(SHOWN);
+    await notice("7777777ddddddd", "not mailed: he already holds the link, which shows this build");
+    expect(await shownPreviewHead(env, id), "kept back because his link already shows it").toBe("7777777ddddddd");
   });
 
   /**

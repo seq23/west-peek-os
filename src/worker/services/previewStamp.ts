@@ -35,6 +35,20 @@ export async function previewSendOnRecord(env: Env, cardId: string, cause: strin
 }
 
 /**
+ * THE HEAD OF THE LAST PREVIEW HE HOLDS (2 Jan 2027, #1005 review). A CHANGES rebuild is measured from here, so a
+ * stopped round's commits count for its retry and an earlier round's work never counts for new words. "Holds" as
+ * above: an email sent, or one kept back because he already has an email. Several repos: `repo@sha,repo@sha`.
+ */
+export async function shownPreviewHead(env: Env, cardId: string): Promise<string | null> {
+  const last = await env.WP_OS_DB.prepare(
+    `SELECT n.cause FROM work_card_notice n WHERE n.work_card_id = ?1 AND n.kind = 'PREVIEW' AND instr(n.cause, 'head:') > 0
+        AND (n.sent = 1 OR n.detail LIKE ?2 OR n.detail LIKE 'held from the partner:%')
+      ORDER BY n.sent_at DESC LIMIT 1`,
+  ).bind(cardId, `${QUIET_PREVIEW}:%`).first<{ cause: string }>();
+  return last ? last.cause.slice(last.cause.indexOf("head:") + "head:".length) : null;
+}
+
+/**
  * STAMP THE CARD "PREVIEW EMAILED" AFTER A SEND, if one is on record for the build the card holds now. Moves the stamp
  * only forward to a build it does not yet cover: a resend or a reminder for the same build leaves it, so a partner's
  * answer to the first email still counts.

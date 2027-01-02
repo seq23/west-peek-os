@@ -14,7 +14,7 @@
  *      https://git-scm.com/docs/git-config (url.<base>.pushInsteadOf, include.path, GIT_CONFIG_GLOBAL)
  */
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -24,9 +24,9 @@ export const CHECK_NOT_RUN = "NAMED STOP [PRIVACY_CHECK_NOT_RUN]";
 const PROTECTED = new Set(["", "main", "master", "HEAD"]);
 
 /** git with optional stdin; resolves with stdout, rejects with git's own words. */
-function git(cwd, args, input = null) {
+function git(cwd, args, input = null, env = null) {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", ["--no-replace-objects", "-c", "core.quotepath=false", ...args], { cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn("git", ["--no-replace-objects", "-c", "core.quotepath=false", ...args], { cwd, stdio: ["pipe", "pipe", "pipe"], env: env ? { ...process.env, ...env } : process.env });
     const out = [];
     const err = [];
     let size = 0;
@@ -129,6 +129,23 @@ export async function pushChecked({ cwd, branch, check, extraText = [] }) {
 }
 
 /**
+ * THE WORKING FOLDER AS ONE COMMIT, UNTRACKED FILES TOO (`stash create` leaves them out, and `reset --hard` then
+ * writes over one the older commit tracks). Through its own index: nothing is moved or taken out of the folder.
+ */
+async function snapshot(cwd) {
+  const index = path.join((await git(cwd, ["rev-parse", "--absolute-git-dir"])).trim(), "held-index");
+  const own = { GIT_INDEX_FILE: index };
+  try {
+    await git(cwd, ["read-tree", "HEAD"], null, own);
+    await git(cwd, ["add", "-A"], null, own);
+    const tree = (await git(cwd, ["write-tree"], null, own)).trim();
+    return (await git(cwd, ["commit-tree", tree, "-p", "HEAD", "-m", "uncommitted work, held"])).trim();
+  } finally {
+    rmSync(index, { force: true });
+  }
+}
+
+/**
  * AFTER A PRIVATE STOP THE WORK STAYS HERE. The commits are kept under refs/held/, which no push sends, and the
  * branch goes back to before them: left on the branch they would be in the history of every later push, so no
  * rebuild could ever pass. Answers the ref, or null when the branch could not be moved back (`HELD_STUCK`).
@@ -146,8 +163,7 @@ export async function holdBack(cwd, branch, head) {
       } catch {
         // --keep refuses over an uncommitted edit of the same file. The edit is saved beside the held commits first,
         // then the branch moves, or every later rebuild would stop on the same commits.
-        const wip = (await git(cwd, ["stash", "create"])).trim();
-        if (wip) await git(cwd, ["update-ref", `${ref}-uncommitted`, wip]);
+        await git(cwd, ["update-ref", `${ref}-uncommitted`, await snapshot(cwd)]);
         await git(cwd, ["reset", "-q", "--hard", base]);
       }
     }
