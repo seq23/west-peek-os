@@ -69,7 +69,7 @@ import { promisify } from "node:util";
 import { askNow, landEnv, landWithTheYes, mergeFact, withMergedFacts } from "./lib/merge-gate.mjs";
 import { CLOUDFLARE_ACCOUNT_ID, PAGES_ENVIRONMENTS, classify, proofLine, readRequests } from "./lib/pages-delivery.mjs";
 import { SEAT_TOKEN_MISSING_WHY, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, envForRepoRun, seatAccountNote, seatTokenPresent, strippedNote, vaultLookup } from "../lib/vault-env.mjs";
-import { plainText, privateDocsIn, privateProof, privateSentenceOf } from "../lib/private-proof.mjs";
+import { isPicture, plainText, privateDocsIn, privateProof, privateSentenceOf } from "../lib/private-proof.mjs";
 import { admittedScripts, keysReallyMissing, visiblePlaceholders, constraintsIn, generateRunbook, hostFromRoutes, isProductionRun, productionAsked, withPorterMayRun, likelySecrets, porterMayRun, readWranglerJson, readWranglerToml, runbookSecretNames, secretNamesInSource, vendorPageFor } from "./lib/runbook.mjs";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
 import { AGY_BUILD_NOTE, CODEX_BUILD_NOTE, codexExecArgs, codexSeatUsable, finishCodexBuild, soonestReset } from "../lib/codex-seat.mjs";
@@ -1595,7 +1595,7 @@ export async function privateProofFor(job, driveDir, worktree, ctx, jobDir, prog
   } catch {
     paths = [];
   }
-  // EMAILED FILES are checked as Drive files are: by name, then by text. Those a merge brought over are counted.
+  // EMAILED FILES are checked as Drive files are: by name, then by text. Those a merge brought over are marked.
   const emailed = new Map();
   for (const a of job.attachments ?? []) {
     const name = String(a.filename).replace(/[\\/]/g, "_");
@@ -1612,6 +1612,16 @@ export async function privateProofFor(job, driveDir, worktree, ctx, jobDir, prog
     // The branch against the base it was cut from (`worktree add … origin/main`), read from git itself: the whole
     // of what the PR adds, at any size, with no API call to be refused or rate-limited.
     diff = (await sh("git", ["-C", worktree, "diff", "origin/main...HEAD"], { maxBuffer: 256 * 1024 * 1024 })).stdout;
+    // A named picture has no words to compare, so it is looked for whole: the same bytes, added anywhere by this PR.
+    const raw = (await sh("git", ["-C", worktree, "diff", "--raw", "--no-abbrev", "--no-renames", "origin/main...HEAD"], { maxBuffer: 64 * 1024 * 1024 })).stdout;
+    const added = new Map(raw.split("\n").flatMap((l) => {
+      const m = /^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) \S+\t(.+)$/.exec(l);
+      return m ? [[m[1], m[2]]] : [];
+    }));
+    for (const d of docs.filter((x) => isPicture(x.path))) {
+      const file = emailed.get(d.path)?.file ?? path.join(driveDir, d.path);
+      if (existsSync(file)) d.inPr = added.get((await sh("git", ["-C", worktree, "hash-object", "--no-filters", file])).stdout.trim()) ?? null;
+    }
   } catch {
     diff = null;
   }
@@ -1625,7 +1635,7 @@ export async function privateProofFor(job, driveDir, worktree, ctx, jobDir, prog
     }
   }
   progress(`private-document check over ${docs.filter((d) => d.text).length} document(s)`);
-  return privateProof({ reading: job.reading, paths: [...paths, ...emailed.keys()], docs, diff, publicTexts, cameOver: [...emailed.values()].filter((f) => f.merged).length });
+  return privateProof({ reading: job.reading, paths: [...paths, ...emailed.keys()], docs, diff, publicTexts, cameOver: [...emailed].filter(([, f]) => f.merged).map(([p]) => p) });
 }
 
 /**
