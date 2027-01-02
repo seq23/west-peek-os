@@ -362,6 +362,38 @@ describe("route 2 · email — a hashtag routes and never authorises, and the co
     expect(card.prompt).toContain("confident wrong route");
   });
 
+  it("gives Porter a close-with-a-note path only for a test-only body", async () => {
+    async function routingCardFor(subject: string, raw: string) {
+      const cardId = await openRoutingCard(env, {
+        subject,
+        from: "founder@example.com",
+        raw,
+        triggers: [],
+        why: "No recognised tag.",
+        emlKey: "inbound-email/synthetic.eml",
+      });
+      return cardOf(cardId);
+    }
+
+    const testBody = "This is a test reply, not a real pitch.";
+    const testCard = await routingCardFor("Re: Pitch", testBody);
+    expect(testCard.description).toContain(testBody);
+    expect(testCard.description).toContain("Stored message: inbound-email/synthetic.eml");
+    expect(testCard.prompt).toMatch(/read the whole message/i);
+    expect(testCard.prompt).toMatch(/body plainly says .* only a test .* no real request/i);
+    expect(testCard.prompt).toMatch(/\bdone\b.*finding.*without asking a partner/i);
+    expect(testCard.prompt).toMatch(/leave .* stored .* mailbox copies untouched/i);
+
+    const founderRequest = "Could we share our seed deck with your investment team?";
+    const founderCard = await routingCardFor("TEST results from our pilot", founderRequest);
+    expect(founderCard.state).toBe("OPEN");
+    expect(founderCard.description).toContain(founderRequest);
+    expect(founderCard.prompt).toBe(testCard.prompt);
+    expect(founderCard.prompt).toMatch(/subject alone .* never enough/i);
+    expect(founderCard.prompt).toMatch(/route .* real request/i);
+    expect(founderCard.next_action).toContain("BLOCKED");
+  });
+
   it("says WHY it could not be handled, and does not call a clear email unclear", async () => {
     /*
      * A 14MB deck from a named founder is not unclear. It is clear and too large, and those two

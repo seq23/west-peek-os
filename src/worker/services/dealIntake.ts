@@ -964,8 +964,8 @@ export function storedMessageLine(emlKey: string | null | undefined, storeNote?:
  * something unclear belongs is the one part of this that is judgement rather than arithmetic —
  * everything else is a name lookup a query answers exactly.
  *
- * It is a CARD and not a silent record. Porter can work it, and if he cannot he marks it BLOCKED,
- * which is what puts it in front of a partner. Nothing here is allowed to end in "held quietly".
+ * Porter records a finding when the message is only a test. If he cannot determine how to handle
+ * it, he marks it BLOCKED so a partner can help.
  */
 export async function openRoutingCard(
   env: Env,
@@ -1012,8 +1012,13 @@ export async function openRoutingCard(
     machine_id: CAPTURE_ROUTING_MACHINE,
     priority: "NORMAL",
     firm_scope: FIRM_SCOPE,
-    next_action: "Work out where this belongs and route it. If you cannot, mark this BLOCKED so a partner sees it.",
+    next_action: "Read the message and decide whether it needs routing. If you are unsure, mark this BLOCKED so a partner sees it.",
     prompt:
+      "Read the whole message, using the stored original when available. " +
+      "If the body plainly says it is only a test and there is no real request, return done with a brief finding " +
+      "that records why, without asking a partner or replying. Leave the stored and mailbox copies untouched. " +
+      "The word test in the subject alone is never enough. Route any real request as usual. " +
+      "If you cannot read the whole message, do not conclude that it is only a test. " +
       "A confident wrong route is worse than an unrouted item. If two readings are equally plausible, " +
       "say so and block rather than picking one.",
   });
