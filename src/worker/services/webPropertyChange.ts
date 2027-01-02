@@ -35,7 +35,7 @@ import { defaultReadReplyIntent, readReplyIntent, type ReplyIntent, type ReplyIn
 import { isReplyToOurs } from "./emailThread";
 import { abandonRun, withdrawUntouchedRun } from "../ai/subscriptionSeats";
 import { alreadyTold, noteAlreadyTold, recordNotice, routedByFor, SEND_FAILED, threadRootFor, type NoticeKind, noticeMailKind } from "./requestReply";
-import { noticeDetail, previewCause, previewSendOnRecord, PREVIEW_FYI_PREFIX, QUIET_PREVIEW, stampPreviewEmailed } from "./previewStamp";
+import { noticeDetail, previewCause, previewSendOnRecord, PREVIEW_FYI_PREFIX, QUIET_PREVIEW, stampPreviewEmailed, shownPreviewHead } from "./previewStamp";
 import handSentPreviews from "../../shared/hand-sent-previews.json";
 import { isEmailSendEnabled } from "../effects/resendClient";
 import { doneReplyLaneFor, isOn, previewAllPartnerEmailsIsOn, rulesFor, ON_OFF_RULE_KEYS, type KindRule } from "./kindRules";
@@ -1285,6 +1285,8 @@ export async function parkPhase(
             intent: row.refresh_intent,
             changes: row.refresh_intent === "CHANGES" ? (row.rebuilt_for ?? list(row.answers_json).at(-1) ?? null) : null,
             since: row.preview_emailed_at ?? null,
+            // 2 Jan 2027: where the Mac measures a CHANGES rebuild from (`rebuildHead`).
+            ...(row.refresh_intent === "CHANGES" ? { shown_head: await shownPreviewHead(env, card.id) } : {}),
             // 14 Nov 2026: the developer's rebuild while the partner holds a preview is STAGED on its own branch and
             // preview (the Mac's `stagedBranchFor`), so the link he holds never shows a half-built change.
             ...(row.refresh_intent === "CHANGES" && (await rebuildWords(env, card.id, row).then((w) => w.developer && w.partnerHoldsPreview, () => false)) ? { stage: true } : {}),

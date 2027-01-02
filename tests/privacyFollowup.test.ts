@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { landLinesFirst, privateProofFor, publishedHeadOf, shipBuildTurn } from "../scripts/duties/web-property-change.mjs";
+import { inertRebuild, landLinesFirst, privateProofFor, publishedHeadOf, rebuildHead, shipBuildTurn, shownHeadFor } from "../scripts/duties/web-property-change.mjs";
 import { freshReview } from "../scripts/lib/pr-fresh-review.mjs";
 import { parseLandCheck } from "../scripts/lib/pr-land-lines.mjs";
 import { HELD_STUCK, holdBack, holdLeftOver, pushChecked } from "../scripts/lib/push-checked.mjs";
@@ -133,7 +133,7 @@ describe("no model-written line reaches a public PR unread", () => {
   it("the runner's own steps use the three guards", () => {
     const src = readFileSync(path.join(__dirname, "../scripts/duties/web-property-change.mjs"), "utf8");
     expect(src).toContain("mayPublish: publicWords({ job, names, jobDir, packageDir, ctx, progress }),");
-    expect(src).toContain('const headBefore = phase === "BUILD" ? await publishedHeadOf(names.worktree, [names.branch, names.stagedFrom]) : null;');
+    expect(src).toContain('const headBefore = phase === "BUILD" ? await rebuildHead(names.worktree, job, [names.branch, names.stagedFrom]) : null;');
     expect(src).toContain('if (phase === "BUILD") await holdLeftOver(names.worktree, names.branch);');
   });
 });
@@ -171,7 +171,61 @@ describe("a retry counts work that was committed and never pushed", () => {
   });
 });
 
+describe("a rebuild is measured from the preview he holds", () => {
+  const job = (shown_head: string | null) => ({ phase: "BUILD", target_repo: "join-site", rebuild: { intent: "CHANGES", changes: "Move the plums up.", shown_head } });
+
+  it("a retry counts commits a stopped round already pushed", async () => {
+    const r = repo();
+    const shown = r.commit("index.html", "<main>Plums</main>\n");
+    git(r.wt, "push", "-q", "origin", "work/job");
+    const pushed = r.commit("index.html", "<main>Plums first</main>\n");
+    git(r.wt, "push", "-q", "origin", "work/job");
+    const before = await rebuildHead(r.wt, job(shown), ["work/job", null]);
+    expect(before).toBe(shown);
+    expect(inertRebuild(job(shown), before, pushed)).toBe(false);
+  });
+
+  it("a run that did nothing fails, whatever an earlier round left unpushed", async () => {
+    const r = repo();
+    r.commit("index.html", "<main>Plums</main>\n");
+    git(r.wt, "push", "-q", "origin", "work/job");
+    const heldSinceShown = r.commit("notes.md", "left by an earlier round\n");
+    const before = await rebuildHead(r.wt, job(heldSinceShown), ["work/job", null]);
+    expect(inertRebuild(job(heldSinceShown), before, git(r.wt, "rev-parse", "HEAD"))).toBe(true);
+  });
+
+  it("falls back to the branch on GitHub when the shown head is not this branch's, or is already on main", async () => {
+    const r = repo();
+    const onMain = git(r.wt, "rev-parse", "origin/main");
+    const pushed = r.commit("index.html", "<main>Plums</main>\n");
+    git(r.wt, "push", "-q", "origin", "work/job");
+    expect(await rebuildHead(r.wt, job(onMain), ["work/job", null])).toBe(pushed);
+    expect(await rebuildHead(r.wt, job("0123456789abcdef0123456789abcdef01234567"), ["work/job", null])).toBe(pushed);
+    expect(await rebuildHead(r.wt, job(null), ["work/job", null])).toBe(pushed);
+  });
+
+  it("takes this repo's head from a job of several repos, and nothing else that is not a commit", () => {
+    expect(shownHeadFor(job("os-site@aaaaaaa1,join-site@bbbbbbb2"))).toBe("bbbbbbb2");
+    expect(shownHeadFor(job("os-site@aaaaaaa1"))).toBeNull();
+    expect(shownHeadFor(job("join-site@2027-01-02T10:00:00.000Z"))).toBeNull();
+    expect(shownHeadFor(job("--upload-pack=x"))).toBeNull();
+  });
+});
+
 describe("holding work back", () => {
+  it("saves a file written again after the held commit deleted it", async () => {
+    const r = repo();
+    git(r.wt, "rm", "-q", "index.html");
+    git(r.wt, "commit", "-qm", "drop the page");
+    const head = git(r.wt, "rev-parse", "HEAD");
+    writeFileSync(path.join(r.wt, "index.html"), "<main>written again, never added</main>\n");
+    writeFileSync(path.join(r.wt, "scratch.txt"), "also never added\n");
+    const ref = await holdBack(r.wt, "work/job", head);
+    expect(git(r.wt, "show", `${ref}-uncommitted:index.html`)).toContain("written again");
+    expect(git(r.wt, "rev-parse", "HEAD")).toBe(git(r.wt, "rev-parse", "origin/main"));
+    expect(readFileSync(path.join(r.wt, "scratch.txt"), "utf8"), "a file nothing writes over stays").toContain("never added");
+  });
+
   it("saves an uncommitted edit of the same file and still moves the branch", async () => {
     const r = repo();
     const head = r.commit("notes.md", "one\n");

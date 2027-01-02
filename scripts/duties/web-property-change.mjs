@@ -1424,6 +1424,27 @@ export async function publishedHeadOf(worktree, branches) {
   return headOf(worktree);
 }
 
+/** The head of the last preview he holds, for this turn's repo, as the job carries it; null when none is on record. */
+export function shownHeadFor(job) {
+  const raw = String(job?.rebuild?.shown_head ?? "");
+  const mine = raw.includes("@") ? raw.split(",").find((x) => x.startsWith(`${job.target_repo}@`))?.split("@")[1] : raw;
+  return /^[0-9a-f]{7,40}$/i.test(mine ?? "") ? mine : null;
+}
+
+/**
+ * WHERE A REBUILD IS MEASURED FROM (2 Jan 2027, #1005 review): the head of the last preview he holds. A round stopped
+ * after its commits reached GitHub counts them on its retry, and commits left for other words never pass a run that
+ * did nothing. Not in this branch's history, or already on main (the branch was restarted): as GitHub has the branch.
+ */
+export async function rebuildHead(worktree, job, branches) {
+  const shown = job?.rebuild?.intent === "CHANGES" ? shownHeadFor(job) : null;
+  const holds = (ref) => sh("git", ["-C", worktree, "merge-base", "--is-ancestor", shown, ref]).then(() => true, () => false);
+  if (shown && (await holds("HEAD")) && !(await holds("refs/remotes/origin/main"))) {
+    return (await sh("git", ["-C", worktree, "rev-parse", `${shown}^{commit}`])).stdout.trim();
+  }
+  return publishedHeadOf(worktree, branches);
+}
+
 /** Fetch one attached file from the Worker with the Mac's own Access token. Returns the byte count. */
 async function fetchAttachment(routePath, target, env) {
   const base = env?.WP_OS_BASE_URL ?? "https://os.joinwestpeek.com";
@@ -2501,8 +2522,8 @@ async function runPhase(job, ctx) {
   // so a BUILD on a machine that never ran the PLAN still has it.
   const planText = job.plan?.text ?? null;
   // 28 Sep 2026: where the branch stands before the model's turn — a CHANGES rebuild must move it.
-  // 2 Jan 2027 (#1004 review): as GitHub has it, so work a stopped round committed and never pushed counts for its retry.
-  const headBefore = phase === "BUILD" ? await publishedHeadOf(names.worktree, [names.branch, names.stagedFrom]) : null;
+  // 2 Jan 2027: from the preview he holds (`rebuildHead`), so a stopped round's work counts for its retry.
+  const headBefore = phase === "BUILD" ? await rebuildHead(names.worktree, job, [names.branch, names.stagedFrom]) : null;
   const outDir = path.join(jobDir, "out");
   mkdirSync(outDir, { recursive: true });
   const runsDone = [];
