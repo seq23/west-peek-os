@@ -211,7 +211,15 @@ export function agyUsable(group, read = () => {
   if (!line) return { ok: false, why: `agy usage could not be read for ${group}, so the lane is skipped` };
   const left = Number(String(line[2] ?? "").replace("%", ""));
   if (!Number.isFinite(left)) return { ok: false, why: `agy usage for ${group} is unreadable (${line[2]}), so the lane is skipped` };
-  if (left <= 0) return { ok: false, why: `agy ${group} weekly allowance is at 0% until ${line[3] ?? "its reset"}` };
+  if (left <= 0) {
+    // Convert agy's local "9 Dec 07:08" to the reset format shared by the subscription runners.
+    const reset = /^(\d{1,2}) ([a-z]{3}) ([01]?\d|2[0-3]):([0-5]\d)$/i.exec(line[3]?.trim() ?? "");
+    const why = `agy ${group} weekly allowance is at 0% until ${line[3] ?? "its reset"}`;
+    if (!reset) return { ok: false, why };
+    const [, day, month, hour, minute] = reset;
+    const resetNotice = `resets ${month} ${day} at ${Number(hour) % 12 || 12}:${minute}${Number(hour) < 12 ? "am" : "pm"}`;
+    return { ok: false, why, resetNotice };
+  }
   return { ok: true, why: "" };
 }
 

@@ -23,7 +23,8 @@ export function run(
     backup_lanes_on?: boolean;
     /** Set by the Worker when the card carries alert words: read tools and hand_to_chief only, no web search. */
     alert_turn?: boolean;
-    /** True once the Worker's free lanes had their turn: only then may the capped Claude API lane run (her order, 14 Dec 2026). */
+    /** Set by the Worker when this session must skip paid API lanes. */
+    no_paid_api?: boolean;
   },
   ctx: { jobDir: string; workspace?: (tool: string, args: unknown, signal: AbortSignal) => Promise<unknown>; progress?: (line: string) => void },
   dependencies?: {
@@ -35,6 +36,7 @@ export function run(
     runAgy?: SeatAttempt;
     toolServerMissing?: () => string;
     probeTools?: (o: { socket: string; tools: readonly string[] }) => Promise<string>;
+    scooterWatch?: () => string | null;
     /** Where the partner tail watcher keeps its state on this Mac. */
     scooterWatchDir?: string;
     worker?: Record<string, unknown>;
