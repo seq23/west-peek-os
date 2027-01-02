@@ -183,7 +183,9 @@ export async function fileRoundupReply(env: Env, m: { key: string; chief: string
   const row = await find();
   if (!row) return { sent: false, code: "CORRESPONDENCE_DAILY_LIMIT" };
   if (!(await hasEveryYes(env, row))) {
-    const asked = await askPartners(env, row, { from: info, subject: m.subject, text: m.text }, approver);
+    // The partner is shown the letter that is stored, because that is the one a yes sends.
+    const kept = JSON.parse((await env.WP_OS_DB.prepare("SELECT payload_json FROM external_effect_request WHERE id = ?1").bind(effect).first<string>("payload_json"))!) as { subject: string; text: string };
+    const asked = await askPartners(env, row, { from: info, subject: kept.subject, text: kept.text }, approver);
     return asked.ok ? { sent: false, waiting: true } : { sent: false, code: asked.code };
   }
   // A card already on the row is a send that was refused before anything left: the same card goes again.

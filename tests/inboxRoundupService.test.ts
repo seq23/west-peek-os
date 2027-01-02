@@ -325,6 +325,39 @@ describe("his answer", () => {
     expect(out).toEqual([]);
   });
 
+  it.each(["a change", "no thanks"])("her link ran out, then he says %s: she is shown, and her yes sends, those words and never the old ones", async (what) => {
+    waiting(person(1)); model.offers["p1@acme.test"] = offer(1, { money_or_lock_in: true });
+    await morning(MON);
+    model.his = his([[1, "approve"]], { answer: "yes" });
+    await answers("yes", MON, "09:40");
+    await t.db.prepare("UPDATE chief_action_approval SET expires_at = '2027-01-01T00:00:00.000Z' WHERE status = 'PENDING'").run();
+    for (const m of ["10:30", "11:30"]) await tick(MON, m);
+    if (what === "a change") {
+      model.his = his([[1, "change", "say March instead"]]); await answers("say March instead", MON, "13:00");
+      model.his = his([], { answer: "yes" }); await answers("yes", MON, "13:10", { about: "inbox_offer" });
+    } else { model.his = his([[1, "change", "no thanks"]]); await answers("no thanks", MON, "13:00"); }
+    const words = what === "a change" ? "March suits us better" : "This is not one for us right now";
+    const ask = mail.filter((m) => m.to[0] === owner.email && m.subject.includes("WILL SEND EXTERNAL EMAIL")).at(-1)!;
+    expect(ask.text).toContain(words);
+    const stored = await t.db.prepare("SELECT e.payload_json AS p FROM chief_action_approval a JOIN external_effect_request e ON e.id = json_extract(a.action_json, '$.effect') WHERE a.status = 'PENDING' ORDER BY a.expires_at DESC LIMIT 1").first<string>("p");
+    expect(stored, "what her yes sends").toContain(words);
+    expect(out).toEqual([]);
+  });
+
+  it("an old link that ran out never says so once she has said yes to the newer one", async () => {
+    waiting(person(1)); model.offers["p1@acme.test"] = offer(1, { money_or_lock_in: true });
+    await morning(MON);
+    model.his = his([[1, "approve"]], { answer: "yes" });
+    await answers("yes", MON, "09:40");
+    await t.db.prepare("UPDATE chief_action_approval SET expires_at = '2027-01-01T00:00:00.000Z' WHERE status = 'PENDING'").run();
+    for (const m of ["10:30", "11:30"]) await tick(MON, m);
+    await answers("yes", MON, "13:00");
+    await t.db.prepare("UPDATE chief_action_approval SET status = 'APPROVED' WHERE status = 'PENDING' AND expires_at > '2027-01-02'").run();
+    for (const m of ["14:00", "15:00"]) await tick(MON, m);
+    expect(await t.db.prepare("SELECT COUNT(*) AS n FROM notification WHERE title LIKE '%your yes ran out'").first<number>("n")).toBe(1);
+    expect(await t.db.prepare("SELECT state FROM inbox_offer").first<string>("state")).toBe("WAITING_BOTH");
+  });
+
   it("both partners answer at once: one letter, and the second is told it is settled", async () => {
     waiting(person(1)); await morning(MON);
     model.his = his([[1, "approve"]], { answer: "yes" });

@@ -426,8 +426,9 @@ async function finish(env: Env, id: string, state: string, outcome: string, now:
   await db.prepare("UPDATE inbox_offer SET state = ?2, outcome = ?3, next_at = ?4, updated_at = ?4 WHERE id = ?1").bind(id, state, outcome, iso(now)).run();
 }
 const otherThan = (email: string | null) => (email?.toLowerCase() === SCOOTER.email.toLowerCase() ? SEQUOIA : SCOOTER).firstName;
-const key = (o: OfferRow) => `rnd_${o.id}`;
 const NO_THANKS = "You said no thanks.";
+/** One letter, one key: changed words and a no thanks are other letters, so a yes to one never sends another. */
+const key = (o: OfferRow, no = Boolean(o.outcome?.startsWith(NO_THANKS))) => `rnd_${o.id}_v${o.version}${no ? "_no" : ""}`;
 
 /** One waiting on the other partner's yes: what became of it, and a reply by hand meanwhile takes it off the table. */
 async function settleBoth(env: Env, o: OfferRow, now: Date, fetchImpl: typeof fetch): Promise<void> {
@@ -441,10 +442,12 @@ async function settleBoth(env: Env, o: OfferRow, now: Date, fetchImpl: typeof fe
   const is = await infoStillWaiting(env, { threadId: o.thread_id, messageId: o.message_id, from: o.from_address, at: Date.parse(o.arrived_at) }, fetchImpl);
   if (is === "waiting") {
     // The other partner's link works for 72 hours. Run out, it is said to both and stays his to say again.
-    const asked = await env.WP_OS_DB.prepare("SELECT MAX(expires_at) AS at FROM chief_action_approval WHERE status = 'PENDING' AND json_extract(action_json, '$.correspondence') = ?1").bind(`ccr_${key(o)}`).first<string>("at");
-    if (!asked || asked > iso(now)) return;
+    // Only the newest link counts: one she has said yes to is on its way out, whatever ran out before it.
+    const asked = await env.WP_OS_DB.prepare("SELECT status, expires_at FROM chief_action_approval WHERE json_extract(action_json, '$.correspondence') = ?1 AND lower(json_extract(action_json, '$.for')) <> ?2 ORDER BY expires_at DESC LIMIT 1")
+      .bind(`ccr_${key(o)}`, o.decided_by!.toLowerCase()).first<{ status: string; expires_at: string }>();
+    if (asked?.status !== "PENDING" || asked.expires_at > iso(now)) return;
     await finish(env, o.id, "SHOWN", `${other} did not answer in three days, so nothing went to ${who}. Say yes again and I will ask once more.`, now);
-    if (other === SEQUOIA.firstName) await tellSequoia(env, `Nothing went to ${who}: your yes ran out`, `${otherThan(SEQUOIA.email)} answered the reply to ${who} (${o.from_address}) and it needed your yes too. The link ran out after three days and nothing was sent. If it is asked again, you get a new link.`, `ran-out:${o.id}:${asked}`);
+    if (other === SEQUOIA.firstName) await tellSequoia(env, `Nothing went to ${who}: your yes ran out`, `${otherThan(SEQUOIA.email)} answered the reply to ${who} (${o.from_address}) and it needed your yes too. The link ran out after three days and nothing was sent. If it is asked again, you get a new link.`, `ran-out:${o.id}:${asked.expires_at}`);
     return;
   }
   const off = await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET failure = ?2 WHERE id = ?1 AND state = 'PREPARED'").bind(`ccr_${key(o)}`, DECLINED).run();
@@ -497,18 +500,18 @@ async function carryOut(env: Env, o: OfferRow, now: Date, fetchImpl: typeof fetc
   // Read again at the last moment: somebody may have answered by hand, or they may have written again.
   const is = await infoStillWaiting(env, { threadId: o.thread_id, messageId: o.message_id, from: o.from_address, at: Date.parse(o.arrived_at) }, fetchImpl);
   const { fileRoundupReply } = await import("./chiefCorrespondence");
-  const begun = await db.prepare("SELECT 1 AS x FROM chief_correspondence WHERE id = ?1 AND state <> 'PREPARED'").bind(`ccr_${key(o)}`).first();
+  const no = o.state === "DECLINE";
+  const begun = await db.prepare("SELECT 1 AS x FROM chief_correspondence WHERE id = ?1 AND state <> 'PREPARED'").bind(`ccr_${key(o, no)}`).first();
   // Once our own letter has begun, "answered" is most likely that letter: the send path says which, and never sends twice.
   if (is === "answered" && !begun) return void (await done("CLOSED", `Somebody already answered ${who}, so I sent nothing.`));
   if (is === "wrote_again") {
     const times = await db.prepare("SELECT COUNT(*) AS n FROM inbox_offer WHERE shown_at IS NOT NULL AND thread_id = ?1 AND message_id IN (SELECT value FROM json_each(?2))").bind(o.thread_id, o.message_ids).first<number>("n") ?? 0;
     return void (await done("CLOSED", `${who} has written again since, so I held this. ${times < MAX_SHOWINGS ? "The new one comes in the next round-up." : "I have offered this one twice, so the new one is in info@ for you to answer."}`));
   }
-  const no = o.state === "DECLINE";
   // Nothing of a TEST ever reaches the other partner.
   if (its.send_to && o.both_partners === 1) return void (await done("CLOSED", `This was a TEST, so I sent nothing. A real one like this waits for ${otherThan(partner.email)}'s yes too.`));
   const words = no ? DECLINE_WORDS : offerOf(o).reply;
-  const out = await fileRoundupReply(env, { key: key(o), chief: WREN, card: day, to: o.from_address, subject: o.subject!, text: no ? await exactBody(env, o.from_address, DECLINE_WORDS) : o.body!, words: `${o.from_address}\n${words}`, messageId: o.message_id, approver: partner.email, both: o.both_partners === 1 });
+  const out = await fileRoundupReply(env, { key: key(o, no), chief: WREN, card: day, to: o.from_address, subject: o.subject!, text: no ? await exactBody(env, o.from_address, DECLINE_WORDS) : o.body!, words: `${o.from_address}\n${words}`, messageId: o.message_id, approver: partner.email, both: o.both_partners === 1 });
   // A TEST whose yes really sent, never a "no thanks", is what lets the first one go to Scooter.
   if (out.sent && !no) await db.prepare("UPDATE inbox_roundup SET reason = 'passed' WHERE send_to IS NOT NULL AND central_day = ?1").bind(o.central_day).run();
   if (out.sent) return void (await done("SENT", no ? `Told ${who} no thanks at ${clock(now)}.` : `Sent to ${who} at ${clock(now)}.`));
