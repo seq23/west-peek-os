@@ -25,3 +25,20 @@
   do not run red on main: the sponsor terms read already held, and the two unusable-answer cases test the new rewrite.
   Vendors are fakes: no live model was called and nothing was sent. Live holding is UNPROVEN until a real job
   runs out of usage.
+
+## After the money review of #992: words under a yes never change
+- The rewrite of plain sample words leaves a page alone when its reply is sending, sent or failed and waiting to go,
+  has a recorded partner answer, has moved to both partners, or has a partner's note. The same test is asked again
+  inside the write, so a yes given while the model writes wins (`services/tlcSamples.ts`).
+- Page and draft change in one batch. One brand's failure is named in the pass and the next brand is still done.
+- New words are a new version: the email names what changed, and a yes to an older email approves nothing; the new
+  one is sent to approve. This is true of any redraft, not only this rewrite (`services/tlcBrandReply.ts`).
+- The Drafts Queue approve sends the words it showed; other words are refused (409).
+- A sheet remade after its email went out is a new version too.
+- `approved_by_json` is never written by the approval path, so the reminder no longer reads it as a yes.
+
+Proof: `tests/tlcHeldWords.test.ts` takes yeses through the real approval path. Live read on 1 Jan 2027 (SELECT only):
+no reply was waiting to go after a failed send and no open reply had a recorded answer.
+
+Found, not changed: a reply that attaches the old sample sheet PDF has been refused at the send since #818, as the
+2027 plan intends.
