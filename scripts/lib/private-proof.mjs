@@ -44,11 +44,12 @@ const NOT_A_NAME = new Set(
   "private privately confidential copy copied forward forwarded share shared publish post please dont never only keep kept this that these those them they with from have into your yours ours mine anyone anybody everyone nobody else also just here there about full final draft version doc docs document documents file files folder folders sheet deck package drive link".split(" "),
 );
 const nameWords = (p) => words(String(p).split("/").pop());
+const saysPrivate = (p) => nameWords(p).some((w) => w === "private" || w === "confidential");
 
 /** The package files the privacy rule is about: named private/confidential, or named by a word of the sentence. */
 export function privateDocsIn(paths, sentence) {
   const named = new Set(words(sentence).filter((w) => w.length >= 4 && !NOT_A_NAME.has(w)));
-  return (Array.isArray(paths) ? paths : []).filter((p) => nameWords(p).some((w) => w === "private" || w === "confidential" || named.has(w)));
+  return (Array.isArray(paths) ? paths : []).filter((p) => saysPrivate(p) || nameWords(p).some((w) => named.has(w)));
 }
 
 /** A picture, by its file type. It has no words to compare, so it is never a document that came over with a merged job. */
@@ -186,7 +187,9 @@ export function privateProof({ reading, paths, docs, diff, publicTexts = [], cam
   const readable = got.filter((d) => words(d.text).length >= PASSAGE_WORDS);
   if (unread.length || readable.length === 0) return { ok: false, checked: 0, reason: `the private document (${(unread.length ? unread : named).join(", ")}) could not be read, so nothing proves it stayed out of the PR` };
   if (typeof diff !== "string") return { ok: false, checked: 0, reason: "the PR's diff could not be read, so nothing proves the private document stayed out of it" };
-  const shown = (Array.isArray(docs) ? docs : []).filter((d) => named.includes(d.path) && isPicture(d.path) && d.inPr);
+  // The job's own photo is there for the site, so a shared word never keeps it off. A picture is held back only when it
+  // came over with a merged job, or its own name says private or confidential.
+  const shown = (Array.isArray(docs) ? docs : []).filter((d) => named.includes(d.path) && isPicture(d.path) && d.inPr && (cameOver.includes(d.path) || saysPrivate(d.path)));
   if (shown.length) return { ok: false, checked: readable.length, files: shown.map((d) => d.inPr), reason: `the picture "${shown.map((d) => d.path).join(", ")}", named like the private document, is in what this PR adds, at ${shown.map((d) => d.inPr).join(", ")}. Take it out, then rebuild` };
   const where = (ps) => {
     // Sources before built output: the line is fixed where it was written.

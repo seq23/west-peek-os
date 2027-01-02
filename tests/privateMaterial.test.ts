@@ -166,14 +166,29 @@ describe("the emailed files of a merged job are read as Drive files are", () => 
     expect(await proof({ "image0.jpeg": PHOTO }, [merged("image0.jpeg")], CLEAN, { reading: DINNER })).toMatchObject({ ok: true, checked: 0 });
   });
 
-  it("a named picture stops the build when it is all there is to read, or when the PR adds that same picture", async () => {
-    const drive = { "dinner hero.jpg": PHOTO };
-    const alone = await proof({}, [], CLEAN, { reading: OWN, drive });
+  it("a named picture stops the build when it is all there is to read", async () => {
+    const alone = await proof({}, [], CLEAN, { reading: OWN, drive: { "dinner hero.jpg": PHOTO } });
     expect(alone.ok).toBe(false);
     expect(alone.reason).toContain("could not be read");
-    const shown = await proof({ "Dinner budget.txt": BUDGET }, [{ filename: "Dinner budget.txt" }], CLEAN, { reading: OWN, drive, added: { "hero.jpg": PHOTO } });
-    expect(shown.ok).toBe(false);
-    expect(shown.files).toEqual(["hero.jpg"]);
+  });
+
+  it("the job's own photo that shares a word with the sentence builds when the PR adds it unchanged", async () => {
+    const files = { "Dinner budget.txt": BUDGET };
+    const added = { "hero.jpg": PHOTO };
+    expect(await proof(files, [{ filename: "Dinner budget.txt" }], CLEAN, { reading: OWN, drive: { "dinner hero.jpg": PHOTO }, added })).toMatchObject({ ok: true, checked: 1 });
+    expect(await proof({ ...files, "dinner hero.jpg": PHOTO }, [{ filename: "Dinner budget.txt" }, { filename: "dinner hero.jpg" }], CLEAN, { reading: OWN, added })).toMatchObject({ ok: true, checked: 1 });
+  });
+
+  it("a picture the PR adds stops the build when it came over with a merged job, or its name says private or confidential", async () => {
+    const added = { "hero.jpg": PHOTO };
+    const came = await proof({ "Dinner budget.txt": BUDGET, "dinner hero.jpg": PHOTO }, [merged("Dinner budget.txt"), merged("dinner hero.jpg")], CLEAN, { reading: DINNER, added });
+    expect(came.ok).toBe(false);
+    expect(came.files).toEqual(["hero.jpg"]);
+    for (const name of ["private venue.jpg", "confidential-map.png"]) {
+      const own = await proof({ "Dinner budget.txt": BUDGET }, [{ filename: "Dinner budget.txt" }], CLEAN, { reading: OWN, drive: { [name]: PHOTO }, added });
+      expect(own.ok).toBe(false);
+      expect(own.files).toEqual(["hero.jpg"]);
+    }
   });
 
   it("the job's own files need one named document read, no more", async () => {
