@@ -181,7 +181,10 @@ describe("nothing a partner said is lost, and the check never stops looking (1 J
     const older = await strangers(DAY(1));
     const keep = await open(DAY(2));
     const newer = await strangers(DAY(3));
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET partner_words = 1 WHERE work_card_id = ?1").bind(keep).run();
     expect(await continueOwnCheck(env, "aie_wren", REQ, "west-peek", new Date(DAY(4)))).toEqual({ id: keep, due: true });
+    // Its next repeat is the chief's own look again, not the partner's old words.
+    expect(await env.WP_OS_DB.prepare("SELECT partner_words FROM partner_session WHERE work_card_id = ?1").bind(keep).first("partner_words")).toBe(0);
     for (const s of newer) await run("UPDATE work_card SET state = 'IN_PROGRESS' WHERE id = ?1", s);
     expect(await closeOwnCheckCopies(env, keep, new Date(DAY(4)))).toEqual([]);
     for (const s of [...older, ...newer]) expect(await state(s)).toBe("IN_PROGRESS");

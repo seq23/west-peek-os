@@ -488,6 +488,14 @@ describe("while West Peek's Claude is out", () => {
     expect(await macTakes(id)).toBe(true);
   });
 
+  it("an Approve tapped while a session is running makes the next one the partner's, and never stops the one running", async () => {
+    const id = await dailyCheck();
+    await runPartnerSessionCard(env, await cardRow(id), at(0));
+    await run("UPDATE subscription_seat_run SET status = 'CLAIMED' WHERE work_card_id = ?1", id);
+    expect(await steerChiefAfterApproval(env, id, "apr_1")).toBeNull();
+    expect(await first("SELECT s.partner_words, r.status FROM partner_session s JOIN subscription_seat_run r ON r.id = s.current_run_id WHERE s.work_card_id = ?1", id)).toEqual({ partner_words: 1, status: "CLAIMED" });
+  });
+
   it("runs the rescue of a partner's own blocked ask, while the rescue of routine work waits", async () => {
     const rescueOf = async (asked: string | null, title: string) => {
       const blocked = await card({ state: "BLOCKED", blockedAt: iso(0), owner: "aie_porter", kind: "TASK", asked });
