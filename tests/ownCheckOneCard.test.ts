@@ -20,7 +20,7 @@ beforeAll(async () => {
   await run("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_walker', 'aie_wren')");
   const made = await scheduleWork(env, "aie_wren", { op: "add", words: WORDS, every: "day", at: "10:15" }, new Date(DAY(1)));
   expect(made.ok).toBe(true);
-  key = (made as { job_key: string }).job_key;
+  key = String((made as { job_key?: unknown }).job_key);
 });
 afterAll(async () => disposeTestDb(t));
 beforeEach(async () => { await run("UPDATE work_card SET state = 'CANCELLED'"); });
