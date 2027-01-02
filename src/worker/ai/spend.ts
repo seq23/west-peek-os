@@ -250,6 +250,8 @@ export async function firmBudgetStates(env: Env, firmScope: string, now: Date = 
     const row = await currentFirmBudget(env, firmScope, w.budget);
     const spend = await firmSpend(env, firmScope, w.spend, now);
     const cap = row ? centsToUsd(row.cap_cents) : null;
+    // A name, never a `fu_…` id: this is read on the Cockpit.
+    const by = row ? await env.WP_OS_DB.prepare("SELECT full_name FROM firm_user WHERE id = ?1").bind(row.set_by).first<{ full_name: string }>() : null;
     out.push({
       budget_window: w.budget,
       cap_usd: cap,
@@ -258,7 +260,7 @@ export async function firmBudgetStates(env: Env, firmScope: string, now: Date = 
       used_pct: cap === null || cap <= 0 ? null : Math.round((spend.total_usd / cap) * 1000) / 10,
       version_no: row?.version_no ?? null,
       reason: row?.reason ?? null,
-      set_by: row?.set_by ?? null,
+      set_by: row ? (by?.full_name ?? "a partner") : null,
       set_at: row?.created_at ?? null,
     });
   }

@@ -12,6 +12,7 @@ zero dollars, and a zero limit stops the firm's work.
   same statement that writes the new version and answers 409 `limit_changed`, naming the limit now in force, when the
   two differ. Nothing is written and no event is recorded. A caller that sends no version is not compared.
 - An empty box saves nothing and says so.
+- The card says who set the limit by name; it showed the person's record id.
 
 No migration: `firm_spend_budget` is already versioned (migration 0121).
 

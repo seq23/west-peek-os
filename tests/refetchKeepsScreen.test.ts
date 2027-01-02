@@ -111,7 +111,7 @@ const held: Array<() => void> = [];
 const posted: Array<Record<string, string>> = [];
 let saveAnswer: { status: number; body: unknown } = { status: 200, body: {} };
 vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
-  if (init?.method === "POST" && path.endsWith("/lock")) {
+  if (init?.method === "POST" && (path.endsWith("/lock") || path === "/api/ai/firm-budget")) {
     posted.push(JSON.parse(String(init.body)) as Record<string, string>);
     return Promise.resolve(new Response(JSON.stringify(saveAnswer.body), { status: saveAnswer.status }));
   }
