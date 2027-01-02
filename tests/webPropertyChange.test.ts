@@ -1481,11 +1481,15 @@ describe("the developer may direct any job with a work instruction, and with not
     const SHOWN = "1111111aaaaaaa2222222bbbbbbb3333333ccccc";
     const id = await atPreview("shown1", SCOOTER, false, SHOWN);
     await answerBlock(env, id, "fu_scooter_taylor", { action: "ANSWER", text: "changes: put the founders photo on the home page" });
-    await tickFor(id);
-    expect((await rebuildOf(id))?.rebuild).toMatchObject({ intent: "CHANGES", shown_head: SHOWN });
     // A round that was never shown to him moves the row's head, never what the next rebuild is measured from.
     await env.WP_OS_DB.prepare("UPDATE web_property_change SET head_sha = ?2 WHERE work_card_id = ?1").bind(id, "9999999fffffff").run();
-    expect(await shownPreviewHead(env, id)).toBe(SHOWN);
+    await tickFor(id);
+    expect((await rebuildOf(id))?.rebuild).toMatchObject({ intent: "CHANGES", shown_head: SHOWN });
+  });
+
+  it("an email that never left is not a preview he holds; a note kept back because his link shows it is", async () => {
+    const SHOWN = "1111111aaaaaaa2222222bbbbbbb3333333ccccc";
+    const id = await atPreview("shown2", SCOOTER, false, SHOWN);
     const notice = (head: string, detail: string) => recordNotice(env, { cardId: id, kind: "PREVIEW", cause: `head:${head}`, to: SCOOTER, messageId: null, sent: false, detail, firmScope: "westpeek" });
     await notice("8888888eeeeeee", "send failed: no route");
     expect(await shownPreviewHead(env, id), "an email that never left shows him nothing").toBe(SHOWN);
