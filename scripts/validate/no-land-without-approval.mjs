@@ -416,7 +416,7 @@ export function checkDoor(door, parser) {
      */
     // 0253: the parse may take the registry as its third argument — and when it does, that registry must
     // be the Worker's own table read (`loadRegistry(env)`), never something the email supplied.
-    const doorChain = /const written = (?:await )?readableMessage\(input\.raw[\s\S]*?parseWebPropertyAsk\(input\.subject,\s*written(?:,\s*registry)?\)/.test(door);
+    const doorChain = /const written = (?:fenceQuoted\()?(?:await )?readableMessage\(input\.raw[\s\S]*?parseWebPropertyAsk\(input\.subject,\s*written(?:,\s*registry)?\)/.test(door);
     if (!doorChain) violations.push("the door does not parse the web ask from the partner's own raw request (readableMessage(input.raw) → parseWebPropertyAsk) — pre-approval could come from elsewhere");
     if (/parseWebPropertyAsk\(input\.subject,\s*written,\s*registry\)/.test(door) && !/registry = await loadRegistry\(env\)/.test(door)) violations.push("the door hands parseWebPropertyAsk a registry that did not come from loadRegistry(env) — the list of repos must be the table, never the email");
     const readerChain = /function readableMessage\([^)]*\)[^{]*\{\s*const mail = await mailOf\(raw[\s\S]{0,600}?const text = mail\.text;[\s\S]*?splitQuoted\(text\)\.written/.test(door);
@@ -426,7 +426,7 @@ export function checkDoor(door, parser) {
   if (!parse) violations.push("parseWebPropertyAsk() is gone");
   else {
     examined += 1;
-    if (!/preApprovalIn\(written\)/.test(parse) || !/forcePhraseIn\(written\)/.test(parse)) violations.push("parseWebPropertyAsk() reads the pre-approval or force phrase from the whole text, not only what the partner wrote above a quote");
+    if (!/const typed = splitQuoted\(written\)\.written;/.test(parse) || !/preApprovalIn\(typed\)/.test(parse) || !/forcePhraseIn\(typed\)/.test(parse)) violations.push("parseWebPropertyAsk() reads the pre-approval or force phrase from the whole text, not only what the partner wrote above a quote");
   }
   return { violations, examined };
 }
@@ -719,8 +719,10 @@ async function selfTest() {
   say(checkWorker(noPhrase).violations.some((v) => /does not name the pre-approval phrase/.test(v)), "a finding that hides the phrase is caught");
   const doorFromElsewhere = door.replace("parseWebPropertyAsk(input.subject, written, registry)", "parseWebPropertyAsk(input.subject, laterReply, registry)");
   say(checkDoor(doorFromElsewhere, parser).violations.some((v) => /partner's own raw request/.test(v)), "a door that parses something other than the verified request is caught");
-  const quotedPreApproval = parser.replace("preApprovalIn(written)", "preApprovalIn(text)");
+  const quotedPreApproval = parser.replace("preApprovalIn(typed)", "preApprovalIn(text)");
   say(checkDoor(door, quotedPreApproval).violations.some((v) => /above a quote/.test(v)), "a parser that reads a quoted 'your call' is caught");
+  const forwardedPreApproval = parser.replace("const typed = splitQuoted(written).written;", "const typed = written;");
+  say(checkDoor(door, forwardedPreApproval).violations.some((v) => /above a quote/.test(v)), "a parser that reads a forwarded 'your call' is caught");
 
   const noSecondGate = worker.replace(/if \(needsPreview\(row\) && !row\.land_approved_at && !row\.forced_by\) return \{ parked: false[^\n]*\n/, "");
   say(checkWorker(noSecondGate).violations.some((v) => /previewing change without row\.land_approved_at/.test(v)), "a LAND gate that forgets the second approval is caught");

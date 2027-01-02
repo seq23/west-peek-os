@@ -115,6 +115,7 @@ export const SEND_AS_FACTS = {
   can: [
     "Send an approved message from your own firm address, so an LP sees it from you rather than from a shared account.",
     "Be switched on and off whenever you like, with who changed it and when on the record.",
+    "For Scooter: while his switch is off, anything signed as him waits for his own approval. On, it goes under the usual approvals.",
   ],
   cannot: [
     "Be turned on for you by anybody else, including the other Managing Partner.",

@@ -425,6 +425,14 @@ async function whereTheEmailIs(env: Env, chief: ChiefActor, cardId: string): Pro
   return mail ? `This card has no email of its own. It came from card ${parent.id}, which has one: call read_eml with that card_id.` : none;
 }
 
+/** A stored .eml, opened: null when it is not there or nothing in it can be read. The grader's read test opens its fixture here too. */
+export async function readStoredEml(env: Env, r2Key: string): Promise<Awaited<ReturnType<typeof readMail>> | null> {
+  const stored = env.WP_OS_DOCUMENTS ? await env.WP_OS_DOCUMENTS.get(r2Key) : null;
+  if (!stored) return null;
+  const mail = await readMail(await stored.text());
+  return mail.problem && !mail.text ? null : mail;
+}
+
 /** The stored email behind a card, found by the card alone: no caller ever names a storage key. A read that fails is refused, never an empty email. */
 export async function chiefReadEml(env: Env, chief: ChiefActor, cardId: string): Promise<{ text: string } | CardResult> {
   const card = await readCard(env, cardId);
@@ -434,10 +442,8 @@ export async function chiefReadEml(env: Env, chief: ChiefActor, cardId: string):
   const row = await env.WP_OS_DB.prepare("SELECT r2_key, from_address, subject, received_at FROM inbound_message WHERE work_card_id = ?1 AND firm_scope = ?2 ORDER BY received_at DESC LIMIT 1")
     .bind(cardId, chief.firmScope).first<{ r2_key: string | null; from_address: string; subject: string; received_at: string }>();
   if (!row) return no("NO_EMAIL_ON_THIS_CARD", 404, await whereTheEmailIs(env, chief, cardId));
-  const stored = row.r2_key && env.WP_OS_DOCUMENTS ? await env.WP_OS_DOCUMENTS.get(row.r2_key) : null;
-  if (!stored) return no("EMAIL_COULD_NOT_BE_READ", 502);
-  const mail = await readMail(await stored.text());
-  if (mail.problem && !mail.text) return no("EMAIL_COULD_NOT_BE_READ", 502);
+  const mail = row.r2_key ? await readStoredEml(env, row.r2_key) : null;
+  if (!mail) return no("EMAIL_COULD_NOT_BE_READ", 502);
   await logged(env, chief, "chief.eml_read", card, { r2_key: row.r2_key });
   return {
     text: JSON.stringify({

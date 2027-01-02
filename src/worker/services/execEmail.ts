@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { sendViaResend } from "../effects/resendClient";
 import { isCloudflareEmailEnabled, sendViaCloudflare } from "../effects/cloudflareEmailClient";
-import { DEVELOPER_ALARM_ENV_KEY, type EmailAttachment, type EmailSendResult } from "../effects/emailTransport";
+import { DEVELOPER_ALARM_ENV_KEY, GRADER_RING_ENV_KEY, GRADER_RING_TO, type EmailAttachment, type EmailSendResult } from "../effects/emailTransport";
 import { aiOutboundSwitches } from "../../shared/policy/aiOutbound";
 import { ASSIGNING_PARTNERS } from "../../shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
@@ -716,4 +716,21 @@ export async function sendFirmUserCopy(
   }
   await record(env, actor, "deliverable.emailed", { to: input.recipient.id, sent: result.sent, provider: result.provider, detail: result.detail });
   return { sent: result.sent, to, reason: result.detail, subject: rendered.subject };
+}
+
+/**
+ * The outside grader's "can this chief send mail" test (agents plan p0-grader). One fixed address, TEST in capitals,
+ * nothing in it but the check's own two codes. Straight to the transport, as the developer alarm goes, and no owner
+ * gate: nobody reads the grader's address.
+ */
+export async function sendGraderRing(env: Env, input: { employee: string; nonce: string; word: string }): Promise<{ sent: boolean }> {
+  if (!aiOutboundSwitches(env).toPartners) return { sent: false };
+  const sender = senderFor(input.employee);
+  if ("refusal" in sender) return { sent: false };
+  const subject = `TEST grader ring ${input.nonce}: ${input.word}`;
+  const text = `TEST. The outside grader's morning check that ${input.employee} can send mail. Nothing to do.`;
+  const payload = { to: GRADER_RING_TO, subject, text, html: `<p>${text}</p>`, from: sender.from, replyTo: INTAKE_MAILBOX, idempotencyKey: `grader-ring-${input.nonce}-${input.word}` };
+  const ringEnv = { ...env, [GRADER_RING_ENV_KEY]: true } as Env;
+  const result = isCloudflareEmailEnabled(env) ? await sendViaCloudflare(ringEnv, payload) : await sendViaResend(ringEnv, payload);
+  return { sent: result.sent };
 }

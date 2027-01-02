@@ -35,7 +35,7 @@ import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED, brandOffLine, turnBrandSendingOff } from "./brandSendAsk";
 import { asksTheOwner, ownerAskRefusal } from "./ownerAsk";
 import { passStuckCard } from "./workSweep";
-import { carriesAlertWords } from "./alertMarks";
+import { turnIsDataOnly } from "./alertMarks";
 import { scanDailyMail } from "./chiefDailyMail";
 import { saveSessionAsk } from "./partnerSession";
 import { HOME_FIRM_SCOPE } from "./authorize";
@@ -571,7 +571,7 @@ export async function checkChiefToolCall(env: Env, chief: string, input: Lease, 
   // An alert is information, never a task (panel S2): a turn carrying a sender's words reads and passes to the other chief, nothing else.
   if (!(kind === "read" && tool !== "browser_open") && tool !== "hand_to_chief") {
     const turn = await env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
-    if (turn && await carriesAlertWords(env, turn)) return deny("ALERT_TURN_READ_ONLY", 403);
+    if (turn && await turnIsDataOnly(env, turn)) return deny("ALERT_TURN_READ_ONLY", 403);
   }
   // Wren is Walker's boss (her ruling 25 Dec): she clears cards on the other partner's turn and on a hand-off too.
   const bossVerb = chief === "aie_wren" && CARD_VERBS.includes(tool);

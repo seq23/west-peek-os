@@ -24,7 +24,8 @@ import { handleDriveShare, joinSharesNamedIn } from "../services/driveShares";
 import { openPortfolioUpdateCard } from "../services/portfolioReporting";
 import { EMAIL_TRIGGERS, INTAKE_MAILBOX, isSystemAddress, NO_TRIGGER_ROUTE, ROUTING_EMPLOYEE, seatId, strippedSubject, triggersIn, type EmailTrigger } from "../../shared/intake/emailTriggers";
 import { applyReplyDecision } from "../services/packetReplyDecision";
-import { partnersOwnWords, writtenAndQuoted } from "../../shared/intake/replyBody";
+import { markWords } from "../services/alertMarks";
+import { partnerTyped, partnersOwnWords, writtenAndQuoted } from "../../shared/intake/replyBody";
 import { oneReadOf, type OneRead } from "../services/replyIntent";
 import { isCopiedNotice, joinCopiedReply, replyThreadFromHeaders, steerFromReply } from "../services/emailThread";
 import { fundDeckStart } from "../../shared/deck/start";
@@ -529,6 +530,8 @@ export interface KeptMessage {
   mail?: Mail | null;
   /** The chief's one read of this email, kept for the sweep when it goes on a card (`linkStoredMessage`). */
   chiefRead?: OneRead;
+  /** Set by the door for a verified partner's mail only; absent means every word in it is from outside. */
+  partnerMail?: { subject: string };
   /** True when a message claiming a partner's address failed authentication and was NOT kept. */
   refusedAsSpoof: boolean;
 }
@@ -739,7 +742,11 @@ function notKept(kept: KeptMessage): string {
 }
 
 async function linkStoredMessage(env: Env, kept: KeptMessage, cardId: string | null | undefined): Promise<void> {
-  if (!kept.rowId || !cardId) return;
+  if (!cardId) return;
+  // Whose words just landed on this card (p0-split): it decides what a turn on it may do. A spoof has no row, still marked.
+  const theirs = !!kept.partnerMail && !!kept.mail && partnerTyped(kept.mail.text, kept.partnerMail.subject);
+  await markWords(env, cardId, !theirs).run();
+  if (!kept.rowId) return;
   const read = (await kept.chiefRead?.answer()?.catch(() => null))?.firstRead;
   if (read) {
     const { keepDoorRead } = await import("../services/partnerUnderstood");
@@ -1141,6 +1148,7 @@ async function handleInboundEmailOnce(
    * It also CONSUMES the stream, so everything below reads `kept.text` rather than `message.raw`.
    */
   const kept = await keepTheMessage(env, { message, subject, sender, authority, firmScope, fromFirmMailbox: options.fromFirmMailbox });
+  if (authority.isAssignment) kept.partnerMail = { subject };
 
   // THE FIRM'S OWN "(ignore)" TEST SEND (6 Nov 2026): kept above, recorded here, and no card. See shared/intake/firmSelfTest.ts.
   if (isFirmSelfTest({ from: sender, subject, verdict: authority.verdict, isPartner: authority.partnerAddress !== null })) {

@@ -29,6 +29,7 @@ import { CHIEF_NAME, type Chief } from "../../shared/work/supervision";
 import { PARTNERS } from "../../shared/registry/partners";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
+import { SCOOTER_HOLD, needsScooter } from "./agentMailGate";
 import { type GateKind, type OutboundGate, kindApproved, readOutbound, recordGate, replyGateStatement, unapprovedLine } from "./outboundGate";
 import { CHIEF_GATE_POLICY } from "../../shared/chiefs/gatePolicy";
 import { chiefCalendarEventRequest, chiefMailboxRequest } from "../effects/chiefGoogleWorkspace";
@@ -49,6 +50,7 @@ import { footerAtSend } from "./outsideFooter";
 import { aiMemberLine } from "../../shared/email/aiLine";
 
 const OWNER = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
+const SCOOTER_EMAIL = PARTNERS.find((partner) => partner.firstName === "Scooter")!.email.toLowerCase();
 const email = z.string().trim().email().max(254).transform((address) => address.toLowerCase());
 export const REPLY_BODY_MAX = 8000;
 const MAX_RECIPIENTS = 20;
@@ -205,8 +207,15 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
   const lpNamed = lps.readable ? committedLpNamedIn([words], lps.names) !== null : false;
   // On-demand replies and the watch use the same owner-controlled sending policy.
   const autoSend = await autoSendOn(env, chief);
-  const gate = await readOutbound(env, { chief, to, cc, subject, body: args.body, theirs: plainText(got.payload) || (got.snippet ?? "") }, HOME_FIRM_SCOPE);
-  const tap = whyTap({ autoSend, watch: opts.watch === true, aboutLpOrBrokerage: args.about_lp_or_brokerage, lpNamed, lpListReadable: lps.readable, words, gate, kindApproved: await kindApproved(env, chief, gate.kind) });
+  const read = await readOutbound(env, { chief, to, cc, subject, body: args.body, theirs: plainText(got.payload) || (got.snippet ?? "") }, HOME_FIRM_SCOPE);
+  // Mail that goes out as Scooter needs his own yes, so he is asked now and never found missing at the send. What is in
+  // Sequoia's own mailbox is never shown to him: a reply from it is written under her name or an assistant's.
+  const asScooter = await needsScooter(env, { from: own, to, cc, text: args.body });
+  if (asScooter && own === OWNER.email.toLowerCase()) return { ok: false, code: SCOOTER_HOLD, why: "It is signed as Scooter and would leave from Sequoia's mailbox. Sign it as Sequoia, or as yourself." } as const;
+  const tap = whyTap({ autoSend, watch: opts.watch === true, aboutLpOrBrokerage: args.about_lp_or_brokerage, lpNamed, lpListReadable: lps.readable, words, gate: read, kindApproved: await kindApproved(env, chief, read.kind) });
+  if (asScooter) tap.why.push("it goes out as Scooter, so he says yes to it");
+  // An LP or brokerage reply from his mailbox keeps her yes and needs his: two yeses, as for money.
+  const gate = { ...read, both: read.both || (asScooter && tap.lpOrBrokerage) };
 
   let id = `crp_${crypto.randomUUID()}`;
   const forWhom = PARTNERS.find((p) => p.email.toLowerCase() === own)?.firstName ?? OWNER.firstName;
@@ -224,7 +233,7 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
     // The same words whose asking failed are waiting again, never "already prepared" and left unasked.
     const failed = await env.WP_OS_DB.prepare(`UPDATE chief_reply SET state = 'WAITING', failure = NULL, why_tap = ?7
         WHERE chief_id = ?1 AND work_card_id IS ?2 AND answers_message = ?3 AND body = ?4 AND to_json = ?5 AND cc_json = ?6
-          AND state = 'FAILED' AND failure = 'APPROVAL_COULD_NOT_ASK' RETURNING id`)
+          AND state = 'FAILED' AND failure IN ('APPROVAL_COULD_NOT_ASK', '${SCOOTER_HOLD}') RETURNING id`)
       .bind(chief, card, args.message_id, body, JSON.stringify(to), JSON.stringify(cc), tap.why.length ? tap.why.join("; ") : null).first<{ id: string }>();
     if (!failed) return { ok: false, code: "REPLY_ALREADY_PREPARED" } as const;
     id = failed.id;
@@ -237,7 +246,7 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
   }
   // The tap goes to the mailbox's own partner; an LP or brokerage reply goes to the owner (her ruling, 17 Dec 2026).
   // Money, a lock-in or the fund deck asks BOTH partners, and it goes only on the second yes.
-  const approvers = gate.both ? PARTNERS.map((partner) => partner.email.toLowerCase()) : [tap.lpOrBrokerage ? OWNER.email.toLowerCase() : own];
+  const approvers = gate.both ? PARTNERS.map((partner) => partner.email.toLowerCase()) : [tap.lpOrBrokerage ? OWNER.email.toLowerCase() : asScooter ? SCOOTER_EMAIL : own];
   for (const approver of approvers) {
     // Asking that throws is asking that did not happen: it is said, and the same words can be asked again.
     const asked = await requestChiefApproval(env, {
@@ -303,6 +312,10 @@ export async function sendReply(env: Env, id: string) {
     if (out === SPONSOR_LANE_ONLY) {
       await releaseOutsideOnce(env, id);
       return fail(SPONSOR_LANE_ONLY, `Not sent: ${WHY_SPONSOR_ONLY}.`);
+    }
+    if (out && "code" in out) {
+      await releaseOutsideOnce(env, id);
+      return fail(out.code, out.why);
     }
     if (out === null) {
       await releaseOutsideOnce(env, id);

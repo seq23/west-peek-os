@@ -1,6 +1,7 @@
 import { SEND_UNCONFIRMED } from "../../shared/email/sendUnconfirmed";
 import { infoMailbox, sendAsInfo } from "../services/firmMailbox";
 import type { Env } from "../env";
+import { MailHeld, agentMailRefusal, mailStop, type Letter } from "../services/agentMailGate";
 import { operatingStopped } from "../services/chiefControls";
 import { appendEvent } from "../events";
 import { EFFECT_TYPE_ACTION_KEYS } from "../../shared/registry/actionTypes";
@@ -206,7 +207,10 @@ async function brandMailAsOwner(
   if (!firstEmail && !(message.threadId && message.inReplyTo)) {
     throw new Error("NAMED STOP [TLC_BRAND_THREAD_REQUIRED]: nothing sent; this email is not a reply on the brand's conversation thread");
   }
-  return sendBrandGmail(env, message, [INTAKE_MAILBOX], wire);
+  return sendBrandGmail(env, message, [INTAKE_MAILBOX], wire, async (letter) => {
+    const held = await agentMailRefusal(env, letter, { effectRequestId: requestId, receiptId });
+    if (held) throw mailStop(held);
+  });
 }
 
 /** The brand lane's transport: the footer's one-click headers are read from the words, here as on every brand send. */
@@ -215,13 +219,11 @@ async function sendBrandGmail(
   message: Parameters<typeof brandMailAsOwner>[3],
   bcc: readonly string[],
   wire?: Wire,
+  check?: (letter: Letter) => Promise<void>,
 ): Promise<EmailSendResult> {
   // Reply-all: a copied address is held to the outside-mail rule exactly like `to` (each one on her approval).
   assertPreviewLane(env, { to: message.to, ...(message.cc?.length ? { cc: message.cc } : {}), subject: message.subject, text: message.text });
-  // Signing in to the mailbox is the first step of the send: a failure from here on uses the attempt up.
-  if (wire) wire.called = true;
-  const token = await serviceAccountToken(env, [GMAIL_COMPOSE_SCOPE], TLC_OWNER.email);
-  const sent = await sendViaGmail(token, {
+  const raw = {
     to: message.to,
     ...(message.cc?.length ? { cc: message.cc } : {}),
     from: TLC_OWNER.email,
@@ -236,7 +238,12 @@ async function sendBrandGmail(
     ...(message.inReplyTo ? { inReplyTo: message.inReplyTo } : {}),
     ...(message.threadId ? { threadId: message.threadId } : {}),
     ...(message.references?.length ? { references: message.references } : {}),
-  });
+  };
+  await check?.({ ...raw, to: [raw.to] });
+  // Signing in to the mailbox is the first step of the send: a failure from here on uses the attempt up.
+  if (wire) wire.called = true;
+  const token = await serviceAccountToken(env, [GMAIL_COMPOSE_SCOPE], TLC_OWNER.email);
+  const sent = await sendViaGmail(token, raw);
   return { sent: true, provider: "gmail", provider_message_id: sent.id, gmail_thread_id: sent.threadId, rfc_message_id: sent.messageId, detail: `Delivered to ${message.to} as ${TLC_OWNER.email} through her own Gmail${bcc.length ? ` (copy to ${bcc.join(", ")})` : ""}` };
 }
 
@@ -366,6 +373,17 @@ async function performEffect(env: Env, request: ExternalEffectRequestRow, receip
         ...(chief ? { said: aiMemberLine(CHIEF_NAME[chief.chief_id as Chief] ?? "an assistant") } : {}),
       });
     }
+    const infoName = asInfo
+      ? `${(await env.WP_OS_DB.prepare("SELECT name FROM ai_employee WHERE id = ?1").bind(request.requested_by_id).first<{ name: string }>())?.name ?? "West Peek"} at West Peek`
+      : undefined;
+    // THE LAST LOOK, on the words as they leave (services/agentMailGate.ts). Before any transport, and outside the
+    // fall-through below, so a refusal is never retried by a second one. Mail a partner typed needs no line, and is still
+    // held when it is signed as the other partner.
+    if (!ownerSigned) {
+      const held = await agentMailRefusal(env, { from: from ?? env.WP_OS_EMAIL_FROM, fromName: infoName, to: [message.to], text: message.text },
+        { effectRequestId: request.id, receiptId, typedBy });
+      if (held) throw mailStop(held);
+    }
     // THROUGH THE PARTNER'S OWN GMAIL WHEN THEY HAVE GRANTED IT. Mail sent under a partner's address
     // via the firm transport is legitimate and arrives, but Gmail has never heard of it — so it is
     // absent from their Sent folder and a reply threads against nothing. Sent through Gmail it
@@ -375,10 +393,9 @@ async function performEffect(env: Env, request: ExternalEffectRequestRow, receip
     // Gmail attempt that comes back refused, falls to the firm transport rather than not sending.
     let result: EmailSendResult | null = null;
     if (asInfo) {
-      const employee = await env.WP_OS_DB.prepare("SELECT name FROM ai_employee WHERE id = ?1").bind(request.requested_by_id).first<{ name: string }>();
       assertPreviewLane(env, { to: message.to, subject: message.subject, text: message.text });
       wire.called = true;
-      const sent = await sendAsInfo(env, { to: message.to, subject: message.subject, text: message.text, fromName: `${employee?.name ?? "West Peek"} at West Peek`,
+      const sent = await sendAsInfo(env, { to: message.to, subject: message.subject, text: message.text, fromName: infoName!,
         ...(message.inReplyTo ? { inReplyTo: message.inReplyTo } : {}), ...(message.threadId ? { threadId: message.threadId } : {}), ...(message.references ? { references: message.references } : {}) });
       result = { sent: true, provider: "gmail", provider_message_id: sent.id, gmail_thread_id: sent.threadId, rfc_message_id: sent.messageId, detail: `Delivered to ${message.to} from the info mailbox` };
     } else if (ownerSigned) {
@@ -607,6 +624,8 @@ export async function executeExternalEffect(
       objectId: request.id,
       payload: { effect_type: request.effect_type, error: err instanceof Error ? err.message : String(err) },
     });
+    // Held at our own gate, before any transport: it did not go, and the same request can go once the yes is there.
+    if (err instanceof MailHeld && !reached) throw new EffectError(409, "agent_mail_held", err.message);
     const failed = new EffectError(500, "effect_failed", err instanceof Error ? err.message : String(err));
     failed.unknownOutcome = unknown;
     throw failed;
@@ -681,6 +700,9 @@ export async function executeChiefReply(env: Env, chief: string, id: string, tok
   if (decision.decision !== "ALLOW" || await operatingStopped(env) || isPreviewEnv(env)) return null;
   if (await sponsorMailRefusal(env, { recipients: [message.to, ...(message.cc ?? []), ...(message.bcc ?? [])], threadId: message.threadId,
     messageIds: [message.inReplyTo, ...(message.references ?? [])] })) return SPONSOR_LANE_ONLY;
+  const held = await agentMailRefusal(env, { from: message.from, fromName: message.fromName, to: message.to.split(","), cc: message.cc, bcc: message.bcc,
+    text: message.text, html: message.html }, { chiefReplyId: id });
+  if (held) return held;
   const result = await sendViaGmail(token, { ...message, preserveThreadSubject: true });
   return result.id && result.threadId === message.threadId ? result : undefined;
 }
