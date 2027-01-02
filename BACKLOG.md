@@ -162,10 +162,11 @@ Later, in this order: a purpose-built West Peek recording bot that joins Zoom an
 participant, and true streaming transcription so employees can react mid-sentence rather than
 per chunk.
 
-### Deal provenance — capture is live, history is empty
+### Deal provenance — capture is live, history is filled (checked 1 Jan 2027)
 `relationship_origin` and `relationship_started_at` are captured on the opportunity create form and
-backfillable from the Investment page. **Existing opportunities are all UNRECORDED** and the panel
-says so rather than drawing conclusions from a thin sample.
+backfillable from the Investment page. Every real opportunity has an origin: the early ones were filled on
+26 Oct 2026, each with its evidence in `backfill_reason`, and a form or email arrival records its own. The
+only UNRECORDED rows are two archived test rows.
 
 The measurement only becomes meaningful once deals accumulate. If nothing traces back to a Room
 after eighteen months, that is the answer, and it should be visible rather than explained away.
