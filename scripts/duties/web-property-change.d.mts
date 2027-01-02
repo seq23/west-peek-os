@@ -11,6 +11,8 @@ export function privateProofFor(
 ): Promise<{ ok: boolean; checked: number; line?: string | null; reason?: string; files?: string[]; unknown?: boolean }>;
 /** The commit already on GitHub for the first of these branches that has one; "" when none does. */
 export function publishedHeadOf(worktree: string, branches: readonly (string | null | undefined)[]): Promise<string>;
+export function shownHeadFor(job: any): string | null;
+export function rebuildHead(worktree: string, job: any, branches: readonly (string | null | undefined)[]): Promise<string>;
 /**
  * Types for the two pure readers `tests/porterNotices.test.ts` holds to the Worker's own
  * (`cleanPreviewUrls` in src/shared/work/porterNotices.ts) — one rule, two runtimes, the same answers.
