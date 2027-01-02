@@ -377,10 +377,11 @@ async function performEffect(env: Env, request: ExternalEffectRequestRow, receip
       ? `${(await env.WP_OS_DB.prepare("SELECT name FROM ai_employee WHERE id = ?1").bind(request.requested_by_id).first<{ name: string }>())?.name ?? "West Peek"} at West Peek`
       : undefined;
     // THE LAST LOOK, on the words as they leave (services/agentMailGate.ts). Before any transport, and outside the
-    // fall-through below, so a refusal is never retried by a second one.
-    if (!ownerSigned && (!typedBy || !isPartnerEmail(typedBy))) {
+    // fall-through below, so a refusal is never retried by a second one. Mail a partner typed needs no line, and is still
+    // held when it is signed as the other partner.
+    if (!ownerSigned) {
       const held = await agentMailRefusal(env, { from: from ?? env.WP_OS_EMAIL_FROM, fromName: infoName, to: [message.to], text: message.text },
-        { effectRequestId: request.id, receiptId });
+        { effectRequestId: request.id, receiptId, typedBy });
       if (held) throw mailStop(held);
     }
     // THROUGH THE PARTNER'S OWN GMAIL WHEN THEY HAVE GRANTED IT. Mail sent under a partner's address

@@ -52,7 +52,8 @@ hand an employee's mail to a transport (the approved effect, the brand send, a c
 - Mail to an outside address with no partner's yes on record must end with the AI line as its last line, in the text
   and in the HTML; otherwise nothing is sent (`AI_DISCLOSURE_MISSING`). Mail a partner approved, or typed themselves,
   needs none.
-- Mail signed as Scooter is held (`SCOOTER_HOLD`) until he approves that letter or has "Send as me instead" on.
+- Mail signed as Scooter is held (`SCOOTER_HOLD`) until he approves that letter or has "Send as me instead" on,
+  mail the other partner typed included.
 - A read that fails is a refusal. A sign-off woven into a sentence of the body is not caught.
 
 A weekly job, `injection_canary` (Mondays), puts a TEST message carrying an instruction through the stranger door and

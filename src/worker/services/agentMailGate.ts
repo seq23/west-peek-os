@@ -37,7 +37,7 @@ export interface Letter {
 
 /** Where this letter's yes would be on record. */
 export type YesOnRecord =
-  | { effectRequestId: string; receiptId: string | undefined }
+  | { effectRequestId: string; receiptId: string | undefined; typedBy?: string | null }
   | { chiefReplyId: string }
   | { firmUserId: string | null };
 
@@ -110,6 +110,8 @@ async function partnersWhoSaidYes(env: Env, by: YesOnRecord): Promise<string[]> 
     ).bind(by.receiptId ?? "", by.effectRequestId).first<string>("email");
     if (card) emails.push(card);
     await chiefYes("$.effect", by.effectRequestId);
+    // A partner who typed the words has said yes to them in their own name, never in the other partner's.
+    if (by.typedBy) emails.push(by.typedBy);
   }
   return emails.map((e) => e.toLowerCase()).filter((e) => isPartnerEmail(e));
 }

@@ -225,13 +225,13 @@ describe("the send doors", () => {
   });
 
   /** An approved request on the executor, brand or not. */
-  async function approvedEffect(text: string, by: string, brand: boolean): Promise<string> {
+  async function approvedEffect(text: string, by: string, brand: boolean, typist?: string): Promise<string> {
     const id = `eer_gate_${++n}`;
     const to = `pat${n}@sponsor.example`;
     const payload = JSON.stringify({ subject: "The room in March", text });
     await env.WP_OS_DB.prepare(
-      "INSERT INTO external_effect_request (id, effect_type, destination, payload_json, requested_by_type, requested_by_id, outside_job) VALUES (?1, 'email.send', ?2, ?3, 'AI', 'aie_wren', ?4)",
-    ).bind(id, to, payload, brand ? TLC_BRAND_SALES_JOB : null).run();
+      "INSERT INTO external_effect_request (id, effect_type, destination, payload_json, requested_by_type, requested_by_id, outside_job) VALUES (?1, 'email.send', ?2, ?3, ?5, ?6, ?4)",
+    ).bind(id, to, payload, brand ? TLC_BRAND_SALES_JOB : null, typist ? "HUMAN" : "AI", typist ?? "aie_wren").run();
     const receipt = await card(id, by);
     if (brand) await env.WP_OS_DB.prepare("INSERT INTO tlc_approved_email (request_id, card_id, destination, payload_json) VALUES (?1, ?2, ?3, ?4)").bind(id, receipt, to, payload).run();
     return executeExternalEffect(env, human, id, receipt).then(() => "sent", (e: Error) => e.message);
@@ -248,6 +248,14 @@ describe("the send doors", () => {
     expect(sends).toHaveLength(0);
     expect(await approvedEffect("Hi Pat.\n\nBest,\nScooter", SCOOTER.firmUserId, false)).toBe("sent");
     expect(sends).toHaveLength(1);
+  });
+
+  it("mail she typed needs no line, and is still held when it is signed as Scooter", async () => {
+    expect(await approvedEffect("Hi Pat.\n\nSequoia", SEQUOIA.firmUserId, false, SEQUOIA.firmUserId)).toBe("sent");
+    expect(await approvedEffect("Hi Pat.\n\nBest,\nScooter", SEQUOIA.firmUserId, false, SEQUOIA.firmUserId)).toContain(SCOOTER_HOLD);
+    expect(sends).toHaveLength(1);
+    expect(await approvedEffect("Hi Pat.\n\nBest,\nScooter", SCOOTER.firmUserId, false, SCOOTER.firmUserId)).toBe("sent");
+    expect(sends).toHaveLength(2);
   });
 
   it("a chief's reply signed as Scooter is held at the send", async () => {
