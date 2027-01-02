@@ -443,15 +443,25 @@ async function settleBoth(env: Env, o: OfferRow, now: Date, fetchImpl: typeof fe
   const at = () => env.WP_OS_DB.prepare("SELECT state, failure, effect_id FROM chief_correspondence WHERE id = ?1").bind(`ccr_${key(o)}`).first<{ state: string; failure: string | null; effect_id: string }>();
   const row = await at();
   if (row?.state === "SENT") return void (await finish(env, o.id, "SENT", o.outcome?.startsWith(NO_THANKS) ? `${other} agreed, and I told ${who} no thanks.` : `${other} said yes too, and it went to ${who}.`, now));
-  if (row?.failure === DECLINED) return void (await finish(env, o.id, "CLOSED", `${other} said no, so nothing went to ${who}.`, now));
-  if (row?.state === "UNCONFIRMED") return void (await finish(env, o.id, "FAILED", `${other} said yes too, but I could not confirm it reached ${who}, so I did not send it twice.`, now));
+  if (row?.failure === DECLINED) return void (await finish(env, o.id, "CLOSED", `${other} said no, so I sent nothing to ${who}.`, now));
+  // The other partner's link works for 72 hours. Run out, it is said to both and stays his to say again.
+  // Only the newest link counts: one she has said yes to is on its way out, whatever ran out before it.
+  const asked = await env.WP_OS_DB.prepare("SELECT status, expires_at, decided_at FROM chief_action_approval WHERE json_extract(action_json, '$.effect') = ?1 AND lower(json_extract(action_json, '$.for')) <> ?2 ORDER BY expires_at DESC LIMIT 1")
+    .bind(row?.effect_id ?? null, o.decided_by!.toLowerCase()).first<{ status: string; expires_at: string; decided_at: string | null }>();
+  const late = asked?.status === "APPROVED" && !!asked.decided_at && Date.parse(asked.decided_at) < now.getTime() - 60 * MINUTE;
+  const off = () => env.WP_OS_DB.prepare("UPDATE chief_correspondence SET failure = ?2 WHERE id = ?1 AND state = 'PREPARED'").bind(`ccr_${key(o)}`, DECLINED).run();
+  // A send that began and never ended may have left: that is not known, and is never said as "nothing went".
+  if (row?.state === "UNCONFIRMED" || (late && row?.state === "SENDING")) {
+    await finish(env, o.id, "FAILED", `${other} said yes too, but I could not confirm it reached ${who}, so I did not send it twice.`, now);
+    // A send that ended said so to her then. One that never ended said nothing to anybody.
+    if (row.state === "SENDING") await tellSequoia(env, `I could not confirm a reply reached ${who}`, `The reply to ${who} (${o.from_address}) began to leave info@ after the last yes and never reported back. I will not send it twice. Please look in info@'s Sent mail: if it is not there, write to them yourself.`, `unconfirmed:${o.id}`);
+    return;
+  }
+  // Their no is kept on the link first: a stop right after it must not leave this waiting for good.
+  if (asked?.status === "DECLINED" && (await off()).meta.changes) return void (await finish(env, o.id, "CLOSED", `${other} said no, so I sent nothing to ${who}.`, now));
   const its = await env.WP_OS_DB.prepare("SELECT only_from FROM inbox_roundup WHERE central_day = ?1").bind(o.central_day).first<{ only_from: string | null }>();
   const is = await infoStillWaiting(env, { threadId: o.thread_id, messageId: o.message_id, from: o.from_address, at: Date.parse(o.arrived_at) }, fetchImpl, await lane(env, its ?? { only_from: null }));
   if (is === "waiting") {
-    // The other partner's link works for 72 hours. Run out, it is said to both and stays his to say again.
-    // Only the newest link counts: one she has said yes to is on its way out, whatever ran out before it.
-    const asked = await env.WP_OS_DB.prepare("SELECT status, expires_at, decided_at FROM chief_action_approval WHERE json_extract(action_json, '$.effect') = ?1 AND lower(json_extract(action_json, '$.for')) <> ?2 ORDER BY expires_at DESC LIMIT 1")
-      .bind(row?.effect_id ?? null, o.decided_by!.toLowerCase()).first<{ status: string; expires_at: string; decided_at: string | null }>();
     if (!asked) return;
     // Open again for as long as a new offer is, or the yes he is asked for would be refused as too late.
     const again = async (outcome: string) => {
@@ -459,7 +469,7 @@ async function settleBoth(env: Env, o: OfferRow, now: Date, fetchImpl: typeof fe
       await finish(env, o.id, "SHOWN", outcome, now);
     };
     // A yes that sends, sends at once. An hour on and still here, it was refused before anything left.
-    if (asked.status === "APPROVED" && asked.decided_at && Date.parse(asked.decided_at) < now.getTime() - 60 * MINUTE) {
+    if (late) {
       return void (await again(`${other} said yes too, but the send did not go through, so nothing went to ${who}. Say yes again and I will try once more.`));
     }
     if (asked.status !== "PENDING" || asked.expires_at > iso(now)) return;
@@ -467,8 +477,7 @@ async function settleBoth(env: Env, o: OfferRow, now: Date, fetchImpl: typeof fe
     if (other === SEQUOIA.firstName) await tellSequoia(env, `Nothing went to ${who}: your yes ran out`, `${otherThan(SEQUOIA.email)} answered the reply to ${who} (${o.from_address}) and it needed your yes too. The link ran out after three days and nothing was sent. If it is asked again, you get a new link.`, `ran-out:${o.id}:${asked.expires_at}`);
     return;
   }
-  const off = await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET failure = ?2 WHERE id = ?1 AND state = 'PREPARED'").bind(`ccr_${key(o)}`, DECLINED).run();
-  if (off.meta.changes) await finish(env, o.id, "CLOSED", is === "answered" ? `Somebody already answered ${who}, so nothing went.` : `${who} wrote again, so nothing went.`, now);
+  if ((await off()).meta.changes) await finish(env, o.id, "CLOSED", is === "answered" ? `Somebody already answered ${who}, so nothing went.` : `${who} wrote again, so nothing went.`, now);
 }
 
 async function carryOut(env: Env, o: OfferRow, now: Date, fetchImpl: typeof fetch): Promise<void> {
@@ -529,8 +538,8 @@ async function carryOut(env: Env, o: OfferRow, now: Date, fetchImpl: typeof fetc
   if (its.send_to && o.both_partners === 1) return void (await done("CLOSED", `This was a TEST, so I sent nothing. A real one like this waits for ${otherThan(partner.email)}'s yes too.`));
   const words = no ? DECLINE_WORDS : offerOf(o).reply;
   const out = await fileRoundupReply(env, { key: key(o), chief: WREN, card: day, to: o.from_address, subject: o.subject!, text: no ? await exactBody(env, o.from_address, DECLINE_WORDS) : o.body!, words: `${o.from_address}\n${words}`, messageId: o.message_id, approver: partner.email, both: o.both_partners === 1 });
-  // A TEST whose yes really sent, never a "no thanks", is what lets the first one go to Scooter.
-  if (out.sent && !no) await db.prepare("UPDATE inbox_roundup SET reason = 'passed', updated_at = ?2 WHERE send_to IS NOT NULL AND central_day = ?1").bind(o.central_day, iso(now)).run();
+  // A TEST whose yes really sent, never a "no thanks", is what lets the first one go to Scooter. The first yes sets the time; a later one never moves it.
+  if (out.sent && !no) await db.prepare("UPDATE inbox_roundup SET reason = 'passed', updated_at = ?2 WHERE send_to IS NOT NULL AND central_day = ?1 AND reason IS NOT 'passed'").bind(o.central_day, iso(now)).run();
   if (out.sent) return void (await done("SENT", no ? `Told ${who} no thanks at ${clock(now)}.` : `Sent to ${who} at ${clock(now)}.`));
   const other = otherThan(partner.email);
   if (out.waiting) return void (await done("WAITING_BOTH", `${no ? NO_THANKS : "You said yes."} It waits for ${other}, who has to say yes to this one too.`));

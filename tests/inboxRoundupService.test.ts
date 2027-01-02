@@ -392,6 +392,36 @@ describe("his answer", () => {
     expect(await t.db.prepare("SELECT state FROM inbox_offer").first<string>("state")).toBe("SHOWN");
   });
 
+  it.each(["it never shows in Sent", "it shows in Sent"])("her yes began a send that never ended, and %s: he is told it is not confirmed, never that nothing went", async (shows) => {
+    waiting(person(1)); model.offers["p1@acme.test"] = offer(1, { money_or_lock_in: true });
+    await morning(MON);
+    model.his = his([[1, "approve"]], { answer: "yes" });
+    await answers("yes", MON, "09:40");
+    await t.db.prepare("UPDATE chief_action_approval SET status = 'APPROVED', decided_at = ?1 WHERE status = 'PENDING'").bind(at(MON, "10:00").toISOString()).run();
+    await t.db.prepare("UPDATE chief_correspondence SET state = 'SENDING'").run();
+    if (shows === "it shows in Sent") box.push({ id: "msg-left", thread: "thread-msg-person-1", at: at(MON, "10:00").getTime(), from: front, to: "p1@acme.test", subject: "Re: Hello 1", body: "Hi", sent: true });
+    await tick(MON, "10:30");
+    expect(await t.db.prepare("SELECT state FROM inbox_offer").first<string>("state"), "it may still be leaving").toBe("WAITING_BOTH");
+    for (const m of ["11:30", "11:31", "12:30"]) await tick(MON, m);
+    const his1 = mail.filter((m) => m.to[0] === scooter.email);
+    expect(his1.filter((m) => m.text.includes("could not confirm it reached Person 1"))).toHaveLength(1);
+    expect(his1.filter((m) => m.text.includes("nothing went to Person 1"))).toEqual([]);
+    expect(await t.db.prepare("SELECT COUNT(*) AS n FROM notification WHERE title LIKE 'I could not confirm a reply reached Person 1%' AND body LIKE '%Sent mail%'").first<number>("n"), "Sequoia is told once").toBe(1);
+    expect(out).toEqual([]);
+  });
+
+  it("her no is kept but the work stops before the letter is marked: he is told once, and nothing can send it", async () => {
+    waiting(person(1)); model.offers["p1@acme.test"] = offer(1, { money_or_lock_in: true });
+    await morning(MON);
+    model.his = his([[1, "approve"]], { answer: "yes" });
+    await answers("yes", MON, "09:40");
+    await t.db.prepare("UPDATE chief_action_approval SET status = 'DECLINED', decided_at = ?1 WHERE status = 'PENDING'").bind(at(MON, "10:00").toISOString()).run();
+    for (const m of ["10:30", "11:30", "12:30"]) await tick(MON, m);
+    expect(mail.filter((m) => m.to[0] === scooter.email && m.text.includes("Sequoia said no, so I sent nothing to Person 1"))).toHaveLength(1);
+    expect(await t.db.prepare("SELECT state FROM inbox_offer").first<string>("state")).toBe("CLOSED");
+    expect(await t.db.prepare("SELECT failure FROM chief_correspondence").first<string>("failure")).toBeTruthy();
+  });
+
   it("an old link that ran out never says so once she has said yes to the newer one", async () => {
     waiting(person(1)); model.offers["p1@acme.test"] = offer(1, { money_or_lock_in: true });
     await morning(MON);
@@ -761,6 +791,25 @@ describe("the TEST to Sequoia", () => {
     expect(out).toHaveLength(1);
     for (const m of ["10:21", "10:30", "10:59", "11:00", "11:30"]) await tick(MON, m);
     expect(toScooter()).toEqual([]);
+    await morning(TUE);
+    expect(toScooter()).toHaveLength(1);
+  });
+
+  it("two letters in one TEST, the second approved on a later morning, never costs Scooter that day's round-up", async () => {
+    waiting(person(1), person(2, { from: "Me <p2@side.test>", subject: "TEST hello" }), person(3, { from: "Me <p3@side.test>", subject: "TEST again" }));
+    model.offers["p2@side.test"] = offer(2); model.offers["p3@side.test"] = offer(3);
+    expect((await ask(owner, ["p2@side.test", "p3@side.test"])).status).toBe(200);
+    await t.db.prepare("UPDATE inbox_roundup SET next_at = ?1, central_day = 'TEST-2027-01-04-1' WHERE send_to IS NOT NULL").bind(at(MON, "10:00").toISOString()).run();
+    for (const m of ["10:00", "10:01", "10:02", "10:03", "10:04", "10:12"]) await tick(MON, m);
+    model.his = his([[1, "approve"]], { answer: "yes" });
+    await answers("yes", MON, "10:20", { from: owner });
+    const passed = () => t.db.prepare("SELECT updated_at FROM inbox_roundup WHERE reason = 'passed'").first<string>("updated_at");
+    const first = await passed();
+    expect(first).toBeTruthy();
+    model.his = his([[2, "approve"]], { answer: "yes" });
+    await answers("yes to 2", TUE, "07:50", { from: owner });
+    expect(out, "both letters left").toHaveLength(2);
+    expect(await passed()).toBe(first);
     await morning(TUE);
     expect(toScooter()).toHaveLength(1);
   });
