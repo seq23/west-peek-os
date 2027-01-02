@@ -526,8 +526,11 @@ describe("while West Peek's Claude is out", () => {
 
     it("a run that ended well makes the next repeat routine; one with work still open does not", async () => {
       const done = await corrected();
-      await ends(done, ok("NOT_DONE"));
+      await ends(done, ok("WAITING"));
       expect(await words(done)).toBe(0);
+      const nothing = await corrected();
+      await ends(nothing, ok("NOT_DONE"));
+      expect(await words(nothing), "nothing was finished, so they are not worked").toBe(1);
       const open = await corrected();
       await ends(open, ok("IN_PROGRESS"));
       expect(await words(open)).toBe(1);
@@ -538,7 +541,7 @@ describe("while West Peek's Claude is out", () => {
       await runPartnerSessionCard(env, await cardRow(id), at(0));
       await run("UPDATE subscription_seat_run SET status = 'CLAIMED' WHERE work_card_id = ?1", id);
       await steerChiefAfterApproval(env, id, "apr_1");
-      await ends(id, ok("NOT_DONE"));
+      await ends(id, ok("WAITING"));
       expect(await words(id)).toBe(1);
     });
   });
