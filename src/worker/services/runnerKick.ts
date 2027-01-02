@@ -10,7 +10,7 @@
  * Never throws and never blocks the park for more than a few seconds: a failed start costs only the timer's wait.
  * The token (WP_OS_RUNNER_DISPATCH_TOKEN) may start workflows on west-peek-os; absent = nothing is sent.
  */
-import { FAST_PICKUP_ON, URGENT_SESSION, WAKE } from "../../shared/work/agentWake";
+import { FAST_PICKUP_ON, GITHUB_DEVICE, URGENT_SESSION, WAKE } from "../../shared/work/agentWake";
 import { jobLane } from "../../shared/work/localJobs";
 import { claimEvent } from "../events";
 import type { Env } from "../env";
@@ -168,8 +168,8 @@ async function ringAgainIfNothingStarted(env: Env, runId: string, rungAt: string
   const slot = Math.floor((now.getTime() - Date.parse(rungAt)) / (WAKE.ringUnstartedSeconds * 1000));
   if (!fast || !(slot >= 1 && slot <= WAKE.ringUnstartedTries)) return "not now";
   const heard = await env.WP_OS_DB.prepare(
-    `SELECT 1 AS heard FROM subscription_seat_device WHERE device_id = 'gh-runner-jobs' AND last_seen_at > ?1
-     UNION ALL SELECT 1 FROM subscription_seat_run WHERE claimed_by = 'gh-runner-jobs' AND COALESCE(progressed_at, claimed_at) > ?1 LIMIT 1`,
+    `SELECT 1 AS heard FROM subscription_seat_device WHERE device_id = '${GITHUB_DEVICE}' AND last_seen_at > ?1
+     UNION ALL SELECT 1 FROM subscription_seat_run WHERE claimed_by = '${GITHUB_DEVICE}' AND COALESCE(progressed_at, claimed_at) > ?1 LIMIT 1`,
   ).bind(rungAt).first();
   if (heard) return "not now";
   const mine = await claimEvent(env, `evt_rering_${runId}_${rungAt}_${slot}`, {

@@ -16,3 +16,9 @@ who asked and what the card holds, never its words. `docs/OPERATIONS.md`, "While
 PROVEN: `tests/agentWake.test.ts` (local test database and a stand-in `fetch`).
 UNPROVEN until landed: a real GitHub start inside four minutes with the Mac away, and a real look on the claimer.
 Not built: Cloudflare as a third place to run; the paused daily wake jobs are unchanged; no new switch in the UI.
+
+## After the first review (1 Jan 2027)
+- A session a partner replied to, corrected or approved a step of is their ask, however the card was born (`partner_session.partner_words`), so the Mac takes it while Claude is out.
+- The rescue of a partner's blocked ask, a high card or one with a deadline is filed HIGH. Rescues of routine work still wait.
+- A send gate that cannot be read files Wren's turn HIGH.
+- A session that says West Peek's own Claude seat answered clears the spent mark, so usage back early is noticed.

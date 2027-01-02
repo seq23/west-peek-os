@@ -1442,7 +1442,7 @@ export async function steerChiefAfterApproval(env: Env, cardId: string, approval
   if (live?.status === "CLAIMED") return null;
   if (live?.status === "QUEUED") await abandonRun(env, live.id, `The owner approved ${approvalId}; the session restarts with it.`);
   await env.WP_OS_DB.batch([
-    env.WP_OS_DB.prepare("UPDATE partner_session SET run_count = 0 WHERE work_card_id = ?1").bind(cardId),
+    env.WP_OS_DB.prepare("UPDATE partner_session SET run_count = 0, partner_words = 1 WHERE work_card_id = ?1").bind(cardId),
     env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', lease_until = NULL WHERE id = ?1").bind(cardId),
   ]);
   const parked = await parkSession(env, card, (await readSession(env, cardId))!, "the owner's approval");
@@ -1499,9 +1499,9 @@ export async function redirectSession(env: Env, cardId: string, words: string, f
   const answering = list(row.asked_json).length > list(row.answers_json).length;
   const report = answeredReport(row);
   if (answering) {
-    await env.WP_OS_DB.prepare("UPDATE partner_session SET answers_json = ?2, run_count = 0, report_json = ?3 WHERE work_card_id = ?1").bind(cardId, JSON.stringify([...list(row.answers_json), said]), report).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET answers_json = ?2, run_count = 0, partner_words = 1, report_json = ?3 WHERE work_card_id = ?1").bind(cardId, JSON.stringify([...list(row.answers_json), said]), report).run();
   } else {
-    await env.WP_OS_DB.prepare("UPDATE partner_session SET corrections_json = ?2, run_count = 0, report_json = ?3 WHERE work_card_id = ?1").bind(cardId, JSON.stringify([said, ...list(row.corrections_json)]), report).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET corrections_json = ?2, run_count = 0, partner_words = 1, report_json = ?3 WHERE work_card_id = ?1").bind(cardId, JSON.stringify([said, ...list(row.corrections_json)]), report).run();
   }
   await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', lease_until = NULL WHERE id = ?1").bind(cardId).run();
   const fresh = (await readSession(env, cardId))!;

@@ -13,6 +13,9 @@ CREATE TABLE IF NOT EXISTS agent_wake_setting (
   PRIMARY KEY (chief_id, key)
 );
 
+-- A partner's reply or Approve landed on this session, so its next run is their ask however the card was born.
+ALTER TABLE partner_session ADD COLUMN partner_words INTEGER NOT NULL DEFAULT 0;
+
 INSERT OR IGNORE INTO schema_version (migration) VALUES ('0400_agent_wake_switches');
 
 -- THE MINUTE CHECK READS OPEN ROWS, NOT HISTORY (1 Jan 2027). Measured with 5,000 closed rows a table: 45,000 rows read

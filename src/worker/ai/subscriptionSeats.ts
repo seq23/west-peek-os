@@ -1,8 +1,7 @@
 import type { Env } from "../env";
 import { OPERATIONS_ENABLED } from "../services/chiefControls";
 import { claudeOutUntil, kickGithubRunner, macIsAway, ringForSession } from "../services/runnerKick";
-import { CHIEF_SESSION_RUN, IMPORTANT_SESSION } from "../../shared/work/agentWake";
-import { LOOK_RUN_LAST } from "../../shared/work/agentWake";
+import { CHIEF_SESSION_RUN, IMPORTANT_SESSION, LOOK_RUN_LAST } from "../../shared/work/agentWake";
 import { LOCAL_JOB_QUEUE_SECONDS, laneCondition, readPartnerSessionReport, type ClaimLane } from "../../shared/work/localJobs";
 import chiefRunnerFailures from "../../shared/ai/chiefRunnerFailures.json";
 import { workSweepDueNow } from "../services/sweepNow";
@@ -872,10 +871,16 @@ export async function reportRun(
       .bind(input.runId)
       .first<{ seat: string; run_kind: string }>();
     // A LOCAL_JOB proves nothing about the seat it is filed under: the duty runs its own chain, so Codex or
-    // Antigravity may have answered. Clearing on it called a spent Claude back (1 Jan 2027). The mark expires by itself.
-    if (seatRow && seatRow.run_kind !== "LOCAL_JOB") await clearSeatExhaustion(env, seatRow.seat, input.deviceId);
+    // Antigravity may have answered. Clearing on it called a spent Claude back (1 Jan 2027). Only a session that says
+    // West Peek's own Claude seat answered clears it, so usage back early is noticed; else the mark expires by itself.
+    if (seatRow && (seatRow.run_kind !== "LOCAL_JOB" || answeredBy(input.outputText) === "claude_code")) await clearSeatExhaustion(env, seatRow.seat, input.deviceId);
   }
   return { accepted: true, detail: ok ? "recorded" : "recorded as a failure" };
+}
+
+/** The engine the Mac's own script names beside a session's result (scripts/duties/partner-session.mjs); null when it names none. */
+function answeredBy(text: string | null | undefined): string | null {
+  try { return String((JSON.parse(text ?? "") as { answered_by?: unknown } | null)?.answered_by ?? "") || null; } catch { return null; }
 }
 
 /**

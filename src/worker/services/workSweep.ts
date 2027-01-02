@@ -36,7 +36,7 @@ import { PRODUCTIONS_PARTNER } from "../../shared/registry/partners";
 import { confidentialSeatRead, privateCard } from "./partnerUnderstood";
 import { businessesFor } from "../../shared/brain/brainSections";
 import { PARTNER_SESSION_KIND, WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
-import { LOOK_CHIEFS, lookTitle } from "../../shared/work/agentWake";
+import { LOOK_CHIEFS, lookTitle, RESCUE_IS_HIGH } from "../../shared/work/agentWake";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { carriesAlertWords, markAlertWords } from "./alertMarks";
 import { isFaultOnOurSide, isOurSideReason, isTechnicalBlock } from "../../shared/work/blocks";
@@ -699,17 +699,18 @@ export async function handStuckToChief(
   const alerted = await carriesAlertWords(env, card.id);
   if (openTurn?.id) {
     if (alerted) await markAlertWords(env, openTurn.id, card.firm_scope).run();
+    if (!a.partnerWait && !a.quiet) await env.WP_OS_DB.prepare(RESCUE_IS_HIGH).bind(openTurn.id, card.id).run();
     out = { ok: true, card: openTurn.id, already: true };
     // A partner wait's turn stays open until the partner answers, so each new ring wakes it for a fresh session
     // (26 Dec 2026): it looks again, never just sits filed. A session still running is left alone.
     if (a.partnerWait) {
-      const armed = await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = NULL, run_count = 0 WHERE work_card_id = ?1 AND (current_run_id IS NULL OR applied_run_id IS current_run_id)").bind(openTurn.id).run();
+      const armed = await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = NULL, run_count = 0, partner_words = 0 WHERE work_card_id = ?1 AND (current_run_id IS NULL OR applied_run_id IS current_run_id)").bind(openTurn.id).run();
       if (armed.meta.changes) {
         await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'OPEN', work_attempts = 0, lease_until = NULL, block_reason = NULL, waiting_until = NULL, waiting_for = NULL WHERE id = ?1 AND state NOT IN ('DONE','CANCELLED')").bind(openTurn.id).run();
       }
     }
   } else {
-    out = await fileChiefTurnOnce(env, chief, `${a.partnerWait ? "Watching" : a.quiet ? "Quiet" : "Stuck"}: ${card.title}`, words, card.firm_scope, undefined, { privately: alerted, outsideWords: alerted });
+    out = await fileChiefTurnOnce(env, chief, `${a.partnerWait ? "Watching" : a.quiet ? "Quiet" : "Stuck"}: ${card.title}`, words, card.firm_scope, undefined, { privately: alerted, outsideWords: alerted, rescues: a.partnerWait || a.quiet ? undefined : card.id });
   }
   await appendEvent(env, {
     eventType: "work_card.stuck_chief_handed",
@@ -759,7 +760,7 @@ export async function passStuckCard(env: Env, from: string, cardId: string, raw:
       ? `Find the cause by reading only. ${readsOnly}`
       : `Find the cause, send a fault in the repository's code to Porter with file_repair, and ${to === "aie_walker" ? await emailScooter(env, "tell the partner what is happening and when to expect it.") : "tell the partner what is happening and when to expect it."}`,
   ].join("\n\n");
-  const out = await fileChiefTurnOnce(env, to, `${wait ? "Watching" : "Stuck"}: ${card.title}`, words, card.firm_scope, undefined, { privately: alerted, outsideWords: alerted });
+  const out = await fileChiefTurnOnce(env, to, `${wait ? "Watching" : "Stuck"}: ${card.title}`, words, card.firm_scope, undefined, { privately: alerted, outsideWords: alerted, rescues: wait ? undefined : cardId });
   if (!out.ok) return out;
   await appendEvent(env, {
     eventType: "work_card.stuck_chief_handed", actorType: "ai_employee", actorId: from, objectType: "work_card", objectId: cardId,
@@ -989,7 +990,7 @@ const openJobStop = (jobId: string, firmScope: string): { sql: string; binds: st
   binds: [jobId, firmScope],
 });
 
-export async function fileChiefTurnOnce(env: Env, chief: string, title: string, words: string, firmScope: string, same?: { sql: string; binds: string[] }, hold: { privately?: boolean; outsideWords?: boolean } = {}): Promise<{ ok: true; card: string; joined: boolean } | { ok: false; code: string }> {
+export async function fileChiefTurnOnce(env: Env, chief: string, title: string, words: string, firmScope: string, same?: { sql: string; binds: string[] }, hold: { privately?: boolean; outsideWords?: boolean; rescues?: string } = {}): Promise<{ ok: true; card: string; joined: boolean } | { ok: false; code: string }> {
   const { fileChiefTurn } = await import("./partnerSession");
   const { WorkCardError } = await import("./workCards");
   try {
@@ -999,6 +1000,7 @@ export async function fileChiefTurnOnce(env: Env, chief: string, title: string, 
         also: (cardId) => [
           ...(hold.privately ? [env.WP_OS_DB.prepare("UPDATE work_card SET model_access = 'PRIVATE_MODEL_ONLY' WHERE id = ?1").bind(cardId)] : []),
           ...(hold.outsideWords ? [markAlertWords(env, cardId, firmScope)] : []),
+          ...(hold.rescues ? [env.WP_OS_DB.prepare(RESCUE_IS_HIGH).bind(cardId, hold.rescues)] : []),
         ],
       });
     return { ok: true, card: filed.card, joined: filed.joined };
@@ -1051,7 +1053,7 @@ export async function followChiefRepairs(env: Env, now: Date): Promise<number> {
         ? "Do this: read the card and say in your report where it stands and what a partner must do. It holds a sender's words, so this turn reads only."
         : "Do this: read the card. If the repair has landed, retry_card. If no repair id is named above, file it with file_repair. Never move the card to another owner.",
     ].join("\n\n");
-    const out = await fileChiefTurnOnce(env, chief, `Repair: ${ask.title}`, words, ask.firm_scope, undefined, { privately: alerted, outsideWords: alerted });
+    const out = await fileChiefTurnOnce(env, chief, `Repair: ${ask.title}`, words, ask.firm_scope, undefined, { privately: alerted, outsideWords: alerted, rescues: ask.card_id });
     if (!out.ok) continue;
     await appendEvent(env, {
       eventType: "work_card.stuck_chief_handed", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: ask.card_id,

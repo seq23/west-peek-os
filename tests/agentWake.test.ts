@@ -7,7 +7,8 @@ import { macIsAway, ringForSession } from "../src/worker/services/runnerKick";
 import { GITHUB_DEVICE } from "../src/shared/work/agentWake";
 import { setChiefSwitch } from "../src/worker/services/chiefReplies";
 import { sweepChiefHealth } from "../src/worker/services/chiefHealth";
-import { openPartnerSession, runPartnerSessionCard, saveSessionAsk } from "../src/worker/services/partnerSession";
+import { handStuckToChief } from "../src/worker/services/workSweep";
+import { openPartnerSession, redirectSession, runPartnerSessionCard, saveSessionAsk, steerChiefAfterApproval } from "../src/worker/services/partnerSession";
 import { chiefSessionFor } from "../src/shared/work/chiefOfStaff";
 import { appendEvent } from "../src/worker/events";
 import { judgeAsleep } from "../src/shared/work/chiefHealth";
@@ -453,6 +454,65 @@ describe("while West Peek's Claude is out", () => {
     await openPartnerSession(env, { cardId: id, request: "The daily check", requestedBy: principal, firmScope: "west-peek", source: "SCHEDULE" });
     return id;
   }
+
+  /** What the Mac takes for this card's run while Claude is out: the run itself, or null when it is held back. */
+  async function macTakes(cardId: string): Promise<boolean> {
+    const r = await runOf(cardId);
+    await run("UPDATE subscription_seat_run SET created_at = ?2 WHERE id = ?1", r.id, iso(0));
+    await claudeOut();
+    return (await claim("mac", 700))?.id === r.id;
+  }
+
+  it("runs a scheduled session a partner replied to, and the next unasked one still waits", async () => {
+    const id = await dailyCheck();
+    await runPartnerSessionCard(env, await cardRow(id), at(0));
+    await run("UPDATE partner_session SET asked_json = '[\"May I send it?\"]' WHERE work_card_id = ?1", id);
+    expect((await redirectSession(env, id, "Yes, send it now", principal))?.runId).toBeTruthy();
+    expect(await macTakes(id)).toBe(true);
+    const next = await dailyCheck();
+    await runPartnerSessionCard(env, await cardRow(next), at(0));
+    expect(await macTakes(next)).toBe(false);
+  });
+
+  it("runs a scheduled session a partner corrected", async () => {
+    const id = await dailyCheck();
+    await runPartnerSessionCard(env, await cardRow(id), at(0));
+    expect((await redirectSession(env, id, "Leave the bank out of it", principal))?.runId).toBeTruthy();
+    expect(await macTakes(id)).toBe(true);
+  });
+
+  it("runs a scheduled session a partner approved a step of", async () => {
+    const id = await dailyCheck();
+    await runPartnerSessionCard(env, await cardRow(id), at(0));
+    expect(await steerChiefAfterApproval(env, id, "apr_1")).toBeTruthy();
+    expect(await macTakes(id)).toBe(true);
+  });
+
+  it("runs the rescue of a partner's own blocked ask, while the rescue of routine work waits", async () => {
+    const rescueOf = async (asked: string | null, title: string) => {
+      const blocked = await card({ state: "BLOCKED", blockedAt: iso(0), owner: "aie_porter", kind: "TASK", asked });
+      await run("UPDATE work_card SET title = ?2 WHERE id = ?1", blocked, title);
+      await handStuckToChief(env, (await first<never>("SELECT * FROM work_card WHERE id = ?1", blocked))!, { employee: "Porter", why: "w", detail: "d", refusal: null }, at(0));
+      const turn = (await first<{ id: string; requested_by_email: string | null }>("SELECT id, requested_by_email FROM work_card WHERE title = ?1", `Stuck: ${title}`))!;
+      expect(turn.requested_by_email, "who gets its emails is not changed").toBeNull();
+      await runPartnerSessionCard(env, await cardRow(turn.id), at(0));
+      return macTakes(turn.id);
+    };
+    expect(await rescueOf(partner.email, "The partner's ask")).toBe(true);
+    expect(await rescueOf(null, "A routine card")).toBe(false);
+  });
+
+  it("notices Claude is back only when a session says Claude answered it", async () => {
+    const report = (answered_by: string) => JSON.stringify({ phase: "SESSION", status: "ok", asks: [{ words: "a", status: "DONE", why: "x" }], reply: "r", answered_by });
+    for (const [by, until] of [["codex", UNTIL], ["claude_code", null]] as const) {
+      const id = await card();
+      await openPartnerSession(env, { cardId: id, request: "An ask", requestedBy: principal, firmScope: "west-peek", source: "EMAIL" });
+      await runPartnerSessionCard(env, await cardRow(id), at(0));
+      expect(await macTakes(id)).toBe(true);
+      expect((await reportRun(env, { runId: (await runOf(id)).id, deviceId: MAC, outputText: report(by) }, at(800))).accepted).toBe(true);
+      expect(await spentUntil(), by).toBe(until);
+    }
+  });
 
   it("gives no chief session to GitHub, rung or claimed, and leaves a partner's ask to the Mac", async () => {
     const id = await queued(await card());
