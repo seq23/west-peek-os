@@ -335,7 +335,8 @@ async function readReply(env: Env, r: ReplyRow, now: Date): Promise<void> {
   const lines: string[] = [], unclear: OfferRow[] = [];
   for (const o of offers) {
     const s = said.get(o.n!);
-    if (!s) continue;
+    // Already recorded from this same reply: the last try stopped part way.
+    if (!s || o.reply_id === r.id) continue;
     const taken = async (state: string, outcome: string | null) =>
       (await db.prepare("UPDATE inbox_offer SET state = ?2, decided_by = ?3, note = ?4, reply_id = ?5, outcome = ?6, tries = 0, next_at = ?7, updated_at = ?7 WHERE id = ?1 AND state = 'SHOWN'")
         .bind(o.id, state, r.from_address, s.note, r.id, outcome, iso(now)).run()).meta.changes === 1;
