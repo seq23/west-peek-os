@@ -919,7 +919,8 @@ function partnerIdOf(ctx: RouteContext): string | null {
 }
 
 const replyDecisionSchema = z.discriminatedUnion("decision", [
-  z.object({ decision: z.literal("approve"), seen: z.string() }),
+  // A screen loaded before `version` was sent counts as an old one: 0 matches no draft, so it is told to reload.
+  z.object({ decision: z.literal("approve"), seen: z.string(), version: z.number().int().default(0) }),
   z.object({ decision: z.literal("skip") }),
   z.object({ decision: z.literal("notes"), note: z.string().trim().min(1).max(4000) }),
 ]);

@@ -1612,6 +1612,8 @@ export interface ReplyQueueItem {
   to: string; cc: string[]; subject: string; body: string; their_text: string; state: string; round: "OWNER" | "PARTNERS";
   pricing: boolean; plan: boolean; both: boolean; needed: string[]; answered: string; held_reason: string | null; page_url: string | null; received_at: string;
   books_call: boolean;
+  /** Counts up each time the draft or its sample page changes; Approve sends it back. */
+  version: number;
   /** No answer is written yet: nothing to approve, only to skip. */
   waiting?: boolean;
 }
@@ -1647,14 +1649,17 @@ export async function listReplyQueue(env: Env, firmScope = "west-peek"): Promise
       round: inPartnerRound(r) ? "PARTNERS" : "OWNER", pricing: carriesPricing(r), needed: needed.map(firstNameOf),
       plan, both: await bothByWords(env, r, plan),
       answered: answeredWords(needed, inputsOf(r.inputs_json)), held_reason: [categoryNote(r.category_call), r.held_reason].filter(Boolean).join(" ") || null,
-      page_url: r.page_token ? draftPageUrl(r.page_token) : null, received_at: r.received_at, books_call: Boolean(r.agreed_slot),
+      page_url: r.page_token ? draftPageUrl(r.page_token) : null, received_at: r.received_at, books_call: Boolean(r.agreed_slot), version: Number(r.version),
     });
   }
   return out;
 }
 
-/** `seen` is the answer as it read on her screen: an approval of other words approves nothing. */
-export type InAppDecision = { decision: "approve"; seen?: string } | { decision: "skip" } | { decision: "notes"; note: string };
+/**
+ * `seen` and `version` are the draft as her screen had it. A yes to other words, or to an older version (the sample
+ * page can change while the cover words stay the same), approves nothing.
+ */
+export type InAppDecision = { decision: "approve"; seen?: string; version?: number } | { decision: "skip" } | { decision: "notes"; note: string };
 /** The answer as the Drafts Queue shows it: nothing when none is written yet. */
 const queueBody = (r: ReplyRow): string => (noAnswerYet(r) ? "" : withBrandFooter(r.draft_body));
 export type InAppOutcome = { ok: true; detail: string } | { ok: false; status: number; detail: string };
@@ -1709,7 +1714,7 @@ export async function decideBrandReplyInApp(env: Env, replyId: string, approverI
     await redraftFor(env, { ...r, research_tries: 0 }, note, now, deps);
     return log(`${brand}: Wynn redrafted it for your note`);
   }
-  if (choice.seen !== undefined && choice.seen !== queueBody(r)) return { ok: false, status: 409, detail: `${brand}: the words changed while you looked at them; reload, read them and decide again. Nothing was sent.` };
+  if ((choice.seen !== undefined && choice.seen !== queueBody(r)) || (choice.version !== undefined && choice.version !== Number(r.version))) return { ok: false, status: 409, detail: `${brand}: the words changed while you looked at them; reload, read them and decide again. Nothing was sent.` };
   // APPROVE. A held plan answer is refused before anything moves, so Scooter is never asked about a sheet that cannot go.
   const held = await planSendRefusal(env, r, { beforeTheyAnswer: true });
   if (held) return { ok: false, status: 409, detail: `${brand}: not approved: ${held}. Nothing was sent.` };
