@@ -14,4 +14,5 @@ export function privateProof(input: { reading: { privacy: string | null; live?: 
   reason?: string;
   files?: string[];
   used?: Array<{ file: string; line: number; words: number }>;
+  unknown?: boolean;
 };

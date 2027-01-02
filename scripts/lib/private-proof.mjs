@@ -115,10 +115,14 @@ function addedWordsByFile(diff) {
     const file = /^a\/(.+?) b\//.exec(block)?.[1] ?? "(unnamed)";
     const w = [];
     let line = 0;
+    let inHunk = false;
     for (const l of block.split("\n")) {
       const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(l);
-      if (hunk) line = Number(hunk[1]) - 1;
-      else if (l.startsWith("+") && !l.startsWith("+++")) {
+      if (hunk) {
+        inHunk = true;
+        line = Number(hunk[1]) - 1;
+      } else if (l.startsWith("+") && (inHunk || !l.startsWith("+++"))) {
+        // "+++ …" is the file header only before the first hunk; after it, it is an added line that begins "++".
         line += 1;
         for (const t of words(plainText(l.slice(1)))) w.push({ t, line });
       } else if (!l.startsWith("-") && !l.startsWith("\\")) line += 1;
@@ -204,7 +208,8 @@ export function passagesIn(docText, diff, publicTexts = []) {
 export function privateProof({ reading, paths, docs, diff, publicTexts = [], cameOver = [] }) {
   const sentence = privateSentenceOf({ reading });
   // No reading is never "no privacy": the build waits for the chief's reading rather than pass on a guess.
-  if (sentence === undefined) return { ok: false, checked: 0, reason: "the chief's reading of the partner's words is not on the job, so whether anything is private is unknown" };
+  // `unknown`: the check could not look. It still stops, and is told apart from having found the document.
+  if (sentence === undefined) return { ok: false, unknown: true, checked: 0, reason: "the chief's reading of the partner's words is not on the job, so whether anything is private is unknown" };
   if (sentence === null) return { ok: true, checked: 0, line: null };
   const named = privateDocsIn(paths, sentence);
   // A merged job's sentence about a document this build never fetched cannot block the kept job: the file is not here to
@@ -212,13 +217,17 @@ export function privateProof({ reading, paths, docs, diff, publicTexts = [], cam
   const moved = cameOver.filter((p) => !isPicture(p));
   if (named.length === 0 && reading.carried === true && moved.length === 0) return { ok: true, checked: 0, line: "private-document check: the privacy request came with a job merged into this one, and no file in this package is the one it names" };
   if (named.length === 0) return { ok: false, checked: 0, reason: "the partner asked for a document to stay private, but no file in the package could be identified as that document (none is named private or confidential, and none carries a word of the partner's sentence), so nothing proves it stayed out of the PR" };
+  // The document itself, byte for byte, needs no reading: a file that cannot be read for words can still be published.
+  // A picture has its own rule below, because a site's photo often shares a word with the sentence.
+  const copied = (Array.isArray(docs) ? docs : []).filter((d) => named.includes(d.path) && !isPicture(d.path) && d.inPr);
+  if (copied.length) return { ok: false, checked: 0, files: copied.map((d) => d.inPr), reason: `the private document itself "${copied.map((d) => d.path).join(", ")}" is in what would be pushed, at ${copied.map((d) => d.inPr).join(", ")}. Take it out, then rebuild` };
   const got = (Array.isArray(docs) ? docs : []).filter((d) => named.includes(d.path) && typeof d.text === "string");
   // A document that came over and cannot be read stops the build: nothing says what is in it. The job's own files need one
   // named document read and no more, because a site's photo often shares a word with the sentence.
   const unread = named.filter((p) => moved.includes(p) && !got.some((d) => d.path === p));
   const readable = got.filter((d) => words(d.text).length >= PASSAGE_WORDS);
   if (unread.length || readable.length === 0) return { ok: false, checked: 0, reason: `the private document (${(unread.length ? unread : named).join(", ")}) could not be read, so nothing proves it stayed out of the PR` };
-  if (typeof diff !== "string") return { ok: false, checked: 0, reason: "the PR's diff could not be read, so nothing proves the private document stayed out of it" };
+  if (typeof diff !== "string") return { ok: false, unknown: true, checked: 0, reason: "the PR's diff could not be read, so nothing proves the private document stayed out of it" };
   // The job's own photo is there for the site, so one shared word does not keep it off. A picture is held back when it
   // came over with a merged job, its own name says private or confidential, or it is named after a private document.
   const names = documentNames(named);
