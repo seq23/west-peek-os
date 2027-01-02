@@ -137,7 +137,10 @@ describe("the emailed files of a merged job are read as Drive files are", () => 
     const drive = path.join(root, "package", "drive");
     for (const d of [repo, drive, path.join(root, "package", "attachments")]) mkdirSync(d, { recursive: true });
     for (const [name, body] of Object.entries(files)) writeFileSync(path.join(root, "package", "attachments", name), body);
-    for (const [name, body] of Object.entries(more.drive ?? {})) writeFileSync(path.join(drive, name), body);
+    for (const [name, body] of Object.entries(more.drive ?? {})) {
+      mkdirSync(path.dirname(path.join(drive, name)), { recursive: true }); // a Drive file may sit in a folder
+      writeFileSync(path.join(drive, name), body);
+    }
     writeFileSync(path.join(drive, "DRIVE_MANIFEST.json"), JSON.stringify({ files: Object.keys(more.drive ?? {}).map((p) => ({ path: p })) }));
     const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
     git("init", "-q");
