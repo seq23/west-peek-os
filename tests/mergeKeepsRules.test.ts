@@ -1,0 +1,68 @@
+import { askMarks } from "./helpers/aiShapes";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import type { Env } from "../src/worker/env";
+import { mergeCard } from "../src/worker/services/mergeCards";
+import { cardReading } from "../src/worker/services/askReading";
+import { asksAtDone, type SeatRead } from "../src/worker/services/partnerUnderstood";
+
+/** #984 re-check, 1 Jan 2027: what a merge must leave true on the surviving job. Made-up words. */
+const SCOOTER = "scooter@westpeek.ventures";
+let t: TestDb;
+let env: Env;
+beforeAll(async () => {
+  t = await createTestDb();
+  env = makeTestEnv(t.db);
+  vi.stubGlobal("fetch", async () => new Response("{}", { status: 200 }));
+});
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  await disposeTestDb(t);
+});
+const card = (id: string, access: string | null = null) =>
+  env.WP_OS_DB.prepare("INSERT INTO work_card (id, title, state, priority, privacy_label, firm_scope, owner_type, owner_id, created_by, created_at, updated_at, requested_by_email) VALUES (?1, 'Supper page', 'IN_PROGRESS', 'NORMAL', 'INTERNAL', 'west-peek', 'AI', 'aie_porter', 'test', '2026-12-30T00:00:00Z', '2026-12-30T00:00:00Z', ?2)").bind(id, SCOOTER).run()
+    .then(() => (access ? env.WP_OS_DB.prepare("UPDATE work_card SET model_access = ?2 WHERE id = ?1").bind(id, access).run() : undefined));
+const mail = async (id: string, cardId: string, brief: unknown) => {
+  await env.WP_OS_DB.prepare("INSERT INTO inbound_message (id, message_id, r2_key, from_address, to_address, subject, received_at, bytes, work_card_id, firm_scope) VALUES (?1, ?1, ?1, ?2, 'os@joinwestpeek.com', 'x', '2026-12-30T08:00:00Z', 1, ?3, 'west-peek')").bind(id, SCOOTER, cardId).run();
+  await env.WP_OS_DB.prepare("INSERT INTO partner_understood (inbound_message_id, work_card_id, partner_email, firm_scope, brief_json) VALUES (?1, ?2, ?3, 'west-peek', ?4)").bind(id, cardId, SCOOTER, JSON.stringify(brief)).run();
+};
+
+describe("a merge keeps the surviving job's rules", () => {
+  it("P1 a typed job's privacy sentence survives an emailed job being merged in", async () => {
+    await card("wc_typed");
+    await card("wc_mail");
+    const typed = "Use the budget sheet to decide the sizes. That sheet is for the two of us only, never copy it.";
+    const reader: SeatRead = async () => ({ ok: true, detail: "", reader: "CLAUDE", text: JSON.stringify({ privacy: "That sheet is for the two of us only, never copy it.", live: "unstated" }) });
+    const c = { id: "wc_typed", firm_scope: "west-peek" };
+    const before = await cardReading(env, c, [typed], reader);
+    await mail("inm_p1", "wc_mail", { words: "Make the footer green.", reading: { privacy: null, live: "unstated" } });
+    expect((await mergeCard(env, { fromCardId: "wc_mail", intoCardId: "wc_typed", actor: "fu_scooter_taylor" })).ok).toBe(true);
+    const after = await cardReading(env, c, [typed], reader);
+    expect(after).toEqual(before);
+  });
+
+  it("P2 a job he wants previewed first is not turned to go_live by a merged job", async () => {
+    await card("wc_prev");
+    await card("wc_go");
+    await mail("inm_p2a", "wc_prev", { words: "Show me first.", reading: { privacy: null, live: "preview_only" } });
+    await mail("inm_p2b", "wc_go", { words: "Publish the logo.", reading: { privacy: null, live: "go_live" } });
+    await mergeCard(env, { fromCardId: "wc_go", intoCardId: "wc_prev", actor: "fu_scooter_taylor" });
+    const after = await cardReading(env, { id: "wc_prev", firm_scope: "west-peek" }, ["x"]);
+    expect(after).toMatchObject({ live: "preview_only" });
+  });
+
+  it("P3 words from a private job merged into an open one are still a confidential read", async () => {
+    await card("wc_priv", "PRIVATE_MODEL_ONLY");
+    await card("wc_open");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET model_access = 'PUBLIC_MODEL_APPROVED' WHERE id = 'wc_open'").run().catch(() => undefined);
+    await mail("inm_p3", "wc_priv", { words: "Write to the person on that form." });
+    await env.WP_OS_DB.prepare("INSERT INTO partner_ask (id, work_card_id, inbound_message_id, seq, words, firm_scope) VALUES ('pa_p3', 'wc_priv', 'inm_p3', 1, 'Write to the person', 'west-peek')").run();
+    await mergeCard(env, { fromCardId: "wc_priv", intoCardId: "wc_open", actor: "fu_scooter_taylor" });
+    let conf: unknown = "no read";
+    await asksAtDone(env, { id: "wc_open", title: "x", owner_id: "aie_porter", firm_scope: "west-peek", requested_by_email: SCOOTER }, "Wrote.", async (_e, i) => {
+      conf = i.confidential;
+      return { ok: true, detail: "", text: askMarks([{ number: 1, status: "DONE", why: "written" }]) };
+    });
+    expect(conf).toBe(true);
+  });
+});

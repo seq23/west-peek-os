@@ -144,6 +144,12 @@ describe("step 7: the DONE reply answers every ask", () => {
     expect(parked.state).toBe("IN_PROGRESS");
     expect(parked.next_action).toContain(ASK_3);
 
+    // His words are on file, so the runner's own "DONE" is not the mark: only a read that saw his email gives it (1 Jan 2027).
+    const own = () => env.WP_OS_DB.prepare("SELECT status FROM partner_ask WHERE work_card_id = ?1 AND words = ?2").bind(card.id, ASK_1).first<{ status: string | null }>();
+    expect((await own())!.status).toBeNull();
+    // That read's verdict, stood in: this file has no model to give it (tests/doneMarksEveryBuild.test.ts covers the read).
+    await env.WP_OS_DB.prepare("UPDATE partner_ask SET status = 'DONE', why = 'Real company, on thesis; worth a call.' WHERE work_card_id = ?1 AND words = ?2").bind(card.id, ASK_1).run();
+
     const full = JSON.stringify({ asks: [{ words: ASK_3, status: "NOT_DONE", why: "Scooter asked to hold intros this week." }] });
     const second = await sweepOnce(env, new Date(), {
       partnerSession: async (e, session) => {

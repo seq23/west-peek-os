@@ -194,7 +194,7 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   (kinds 1–4 and its `wpos_lp` row; kind 5, her own sessions, has no West Peek OS caller). Lanes: `claude_seat` (her
   Claude Code seat), `agy_claude` / `agy_gemini` (Antigravity on her plan, Mac only, skipped by name while `agy usage`
   shows their group at 0%), `codex_seat` (the `codex` CLI on her ChatGPT plan, never an API key), `gemini_free`,
-  `workers_ai_cf2` (Boss OS only), `workers_ai_main`, `openrouter_free`, and `claude_api` (West Peek's own key, right after its seat and only while it has credit; a
+  `workers_ai_cf2` (Boss OS only), `workers_ai_main`, `openrouter_free`, and `claude_api` (West Peek's own key, right after its seat (last for repo work; never for Learning Club work) and only while it has credit; a
   named hook until Boss OS's cap ledger is called from here). **Audio transcription is its own allowed lane for audio,
   LP meetings included** (coordinator's decision under the plan, 4 Dec 2026): Workers AI Nova-3, with Whisper as its
   fallback (`providers/workersAiNova3.ts`, `providers/workersAiWhisper.ts`; voice notes, live transcription, linked
@@ -208,7 +208,7 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   | Kind | What it is | Order (her switch on, the default until she flips it off) |
   |---|---|---|
   | `HIGH_STAKES` | money, customers, partners and outsiders, anything hard to undo | West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → Codex (her plan) → agy Claude (her plan) → agy Gemini (her plan) |
-  | `HARD_INTERNAL` | code builds and fixes, plans, reviews | West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → Codex (her plan) → agy Claude (her plan) → agy Gemini (her plan) |
+  | `HARD_INTERNAL` | code builds and fixes, plans, reviews | West Peek's Claude seat → Codex (her plan) → agy Claude (her plan) → agy Gemini (her plan) → West Peek's Claude API key (only while it has credit) |
   | `READING` | sorting, briefs, research on public text | Gemini free → Cloudflare Workers AI (second account) → Cloudflare Workers AI → OpenRouter free → West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → agy Gemini (her plan) |
   | `BULK_WRITING` | public writing in bulk | Gemini free → OpenRouter free → West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → agy Gemini (her plan) |
   | `FIRST_READ` | the first read of a partner's mail or ask | West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → Codex (her plan) → agy Claude (her plan) → agy Gemini (her plan) |
@@ -220,6 +220,14 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   `floor` (`any`, or `masked`: private text only with names masked first). The full-agents list points at the chiefs'
   order (`lane_order`) and repeats no lane; `npm run validate:full-agents` refuses a row without either field, a free
   lane open to unmasked text, and a cited symbol the code no longer has.
+
+  **Who the API credit is for (owner, 1 Jan 2027: "TLC work isnt important os yes it can wait api id prefer for
+  important things like emails from scooter or me and etc...and repo work can be done on codex antigravity").** Repo work
+  (`HARD_INTERNAL`) runs on Codex and agy before the API (`backups_after` on that kind; with her backup switch off they
+  are left out and the API is next, as before). Learning Club work never uses the API at all (`no_paid_api` in
+  `modelOrder.json`): a call whose purpose starts "The Learning Club" or that Wynn is doing, and a session on a `TLC_`
+  card or a Wynn card no partner asked for, waits for the Claude seat or runs on its free lanes. A partner's own mail is
+  not Learning Club work, whatever it is about.
 
   How to read the table (all of it from `modelOrder.json`, nothing here is a second copy): West Peek's own Claude comes
   first (its seat, then its Claude API key **only while that key has credit**: out of credit or a billing error moves

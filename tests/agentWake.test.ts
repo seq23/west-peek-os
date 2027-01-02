@@ -7,7 +7,7 @@ import { macIsAway, ringForSession } from "../src/worker/services/runnerKick";
 import { GITHUB_DEVICE } from "../src/worker/services/githubDoorbell";
 import { setChiefSwitch } from "../src/worker/services/chiefReplies";
 import { sweepChiefHealth } from "../src/worker/services/chiefHealth";
-import { openPartnerSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
+import { openPartnerSession, runPartnerSessionCard, saveSessionAsk } from "../src/worker/services/partnerSession";
 import { chiefSessionFor } from "../src/shared/work/chiefOfStaff";
 import { appendEvent } from "../src/worker/events";
 import { judgeAsleep } from "../src/shared/work/chiefHealth";
@@ -532,10 +532,25 @@ describe("while West Peek's Claude is out", () => {
     expect(next.id).not.toBe(parked.id);
     expect(next.status).toBe("QUEUED");
     expect(JSON.parse(next.job_json).github_barred_until).toBe(iso(300 + 1800));
-    expect(lease?.lease_until ?? iso(0)).toBeLessThanOrEqual(iso(360));
+    expect((lease?.lease_until ?? iso(0)) <= iso(360)).toBe(true);
     expect(await ring(next.id, 900)).toBe("not now");
     expect(await claim("github", 900)).toBeNull();
     expect((await claim("mac", 900))?.id).toBe(next.id);
+  });
+
+  it("keeps GitHub off what is left when its run saved progress and then found no model", async () => {
+    const id = await card({ asked: principal });
+    await runPartnerSessionCard(env, await cardRow(id), at(0));
+    const parked = await runOf(id);
+    expect((await claim("github", 200))?.id).toBe(parked.id);
+    expect((await saveSessionAsk(env, parked.id, { words: "Send the note", status: "IN_PROGRESS", why: "half written" })).ok).toBe(true);
+    const report = { phase: "SESSION", status: "failed", reason: "no model", model_unavailable: true, waits_seconds: 1800 };
+    expect((await reportRun(env, { runId: parked.id, deviceId: GITHUB_DEVICE, outputText: JSON.stringify(report) }, at(260))).accepted).toBe(true);
+    await runPartnerSessionCard(env, await cardRow(id), at(300));
+    const next = await runOf(id);
+    expect(next.id).not.toBe(parked.id);
+    expect(JSON.parse(next.job_json).github_barred_until).toBe(iso(300 + 1800));
+    expect(await claim("github", 900)).toBeNull();
   });
 
   it("keeps the spent mark when a session another engine answered reports", async () => {
