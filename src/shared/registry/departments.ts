@@ -53,3 +53,50 @@ export function departmentDef(id: string): DepartmentDef {
 
 /** Guard: every domain the machine registry uses must have a human name here. */
 export const DEPARTMENTS_COVER_ALL_DOMAINS = DOMAIN_IDS.every((d) => DEPARTMENTS.some((x) => x.id === d));
+
+/**
+ * THE FIRM'S ELEVEN DEPARTMENTS (Sequoia, 1 Jan 2027: "add the department map to step 5 for both").
+ *
+ * The list above groups the MACHINES. This one says which SEAT answers for what: every seat sits in exactly one
+ * department, and each department has one owner and one result. A seat may still help another department, and its
+ * machines are unchanged. A work card's department is its owner's, so nothing is stored on the card. It grants
+ * nothing: authority stays where it was, and Willow reports into no department Willow checks.
+ */
+export interface FirmDepartment {
+  id: string;
+  name: string;
+  /** The one seat that answers for the result. */
+  owner: string;
+  seats: readonly string[];
+  result: string;
+}
+
+export const FIRM_DEPARTMENTS: readonly FirmDepartment[] = [
+  { id: "executive", name: "MP Executive Operations", owner: "aie_wren", seats: ["aie_wren", "aie_walker"],
+    result: "Each partner's asks finished, and the week ready to decide" },
+  { id: "watchtower", name: "Watchtower Intelligence", owner: "aie_wyatt", seats: ["aie_wyatt", "aie_wells"],
+    result: "Verified opportunities with their evidence" },
+  { id: "investment", name: "Investment Origination & Underwriting", owner: "aie_pierce", seats: ["aie_pierce", "aie_poppy", "aie_walter"],
+    result: "Qualified companies, researched and ready for the partners to decide" },
+  { id: "lp_relations", name: "Institutional LP Relations", owner: "aie_wesley", seats: ["aie_wesley"],
+    result: "Approved investors onboarded, answered and reported to" },
+  { id: "portfolio", name: "Portfolio Value Creation", owner: "aie_winter", seats: ["aie_winter"],
+    result: "Each company gets the help it needs" },
+  { id: "community", name: "Community & Relationship Capital", owner: "aie_waverly", seats: ["aie_waverly"],
+    result: "Relevant relationships, and introductions both sides agreed to" },
+  { id: "events", name: "Events & Commercial Partnerships", owner: "aie_parker", seats: ["aie_parker", "aie_wynn"],
+    result: "Rooms run well and paid for by sponsors" },
+  { id: "finance", name: "Finance & Fund Administration", owner: "aie_preston", seats: ["aie_preston"],
+    result: "The fund's records kept separate, right and reported" },
+  { id: "systems", name: "Systems & Workforce Operations", owner: "aie_porter", seats: ["aie_porter", "aie_pax"],
+    result: "Everything that arrives is handled, and the work is good" },
+  { id: "compliance", name: "Compliance & Privacy", owner: "aie_willow", seats: ["aie_willow"],
+    result: "An independent check on everyone else" },
+  { id: "experience", name: "Experience & Education", owner: "aie_percy", seats: ["aie_percy", "aie_whitney"],
+    result: "Approved experiences and lessons delivered" },
+];
+
+/** The department a seat answers in, or null for a seat on no list. */
+export function firmDepartmentOf(employeeId: string): FirmDepartment | null {
+  return FIRM_DEPARTMENTS.find((d) => d.seats.includes(employeeId)) ?? null;
+}

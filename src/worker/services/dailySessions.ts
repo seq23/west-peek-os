@@ -9,12 +9,17 @@
  *     request on it is in that newer session's own words. One that is not waits for the next day's session to carry it.
  *
  * Only a chief's own scheduled daily session is ever touched, never a partner's email, a page message or a job's note.
+ *
+ * A CHIEF'S OWN REPEATING CHECK KEEPS ONE CARD (1 Jan 2027, "no other outstanding items"). Two daily checks had opened a
+ * new card every day and closed none: nine open cards for two checks. Each run now carries on the open card for the same
+ * words (`continueOwnCheck`), and any older copy is closed into it with its waits.
  */
 import { centralDay } from "../../shared/centralDay";
-import { PARTNER_SESSION_KIND } from "../../shared/work/localJobs";
+import { PARTNER_SESSION_KIND, type SessionAsk } from "../../shared/work/localJobs";
 import { partnerByFirmUserId } from "../../shared/registry/partners";
 import type { Env } from "../env";
-import { appendEvent } from "../events";
+import { appendEvent, eventStatement } from "../events";
+import { mergeAsks } from "./partnerSession";
 
 /** A chief's scheduled daily session, on `c` (work_card) joined to `s` (partner_session). */
 const DAILY_SESSION_SQL = `c.kind = '${PARTNER_SESSION_KIND}' AND s.source = 'SCHEDULE' AND c.title LIKE '% daily session'`;
@@ -32,6 +37,8 @@ const parsed = <T>(json: string | null, empty: T): T => {
     return empty;
   }
 };
+
+const wroteLine = (cardId: string, words: string) => `- On ${cardId} a partner wrote: """${words}"""`;
 
 /**
  * Every partner request still open on a daily session card, one line each: what a partner wrote (a correction, an answer,
@@ -56,7 +63,7 @@ async function openPartnerRequests(env: Env, cardId: string): Promise<string[]> 
   const asked = parsed<string[]>(row.asked_json, []);
   const asks = parsed<{ asks?: Array<{ words: string; status: string; options?: string[] }> }>(row.report_json, {}).asks ?? [];
   return [
-    ...[...wrote].map((words) => `- On ${cardId} a partner wrote: """${words}"""`),
+    ...[...wrote].map((words) => wroteLine(cardId, words)),
     ...asks.filter((a) => a.status === "QUESTION" && asked.includes(a.words))
       .map((a) => `- On ${cardId} a partner was asked and has not answered: """${a.words}: ${(a.options ?? []).join(" / ")}"""`),
   ];
@@ -114,6 +121,101 @@ export async function closeReplacedDailySessions(env: Env, now: Date): Promise<s
     await db.prepare("UPDATE chief_action_approval SET work_card_id = ?2 WHERE work_card_id = ?1 AND status = 'PENDING'").bind(r.id, r.later_id).run();
     await appendEvent(env, { eventType: "work_card.replaced_by_later_run", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: r.id, firmScope: r.firm_scope, payload: { later_card_id: r.later_id, partner_requests_carried: requests.length } });
     closed.push(r.id);
+  }
+  return closed;
+}
+
+/** Nothing is working on the card, and no yes on it waits to be acted on. ?1 the card, ?2 now. */
+const IDLE_SQL = `state NOT IN ('DONE', 'CANCELLED') AND held_at IS NULL AND (lease_until IS NULL OR lease_until <= ?2 OR lease_until = waiting_until)
+  AND NOT EXISTS (SELECT 1 FROM subscription_seat_run r WHERE r.work_card_id = ?1 AND r.status IN ('QUEUED', 'CLAIMED'))
+  AND NOT EXISTS (SELECT 1 FROM chief_action_approval a WHERE a.work_card_id = ?1 AND a.status = 'APPROVED' AND a.expires_at > ?2)`;
+
+/** A question a partner was sent and has not answered, with nothing else to look at: no session starts until they answer. */
+const onlyAsksAPartner = (reportJson: string | null): boolean => {
+  const asks = parsed<{ asks?: SessionAsk[] }>(reportJson, {}).asks ?? [];
+  return asks.some((a) => a.status === "QUESTION") && !asks.some((a) => a.status === "WAITING");
+};
+
+/**
+ * The open card a chief's repeating check carries on, and whether it was made due now (false: a session is already on it).
+ * Null when a new one must be opened: a blocked card, or one that only waits for a partner's answer, never stops the check,
+ * so the new run opens beside it and it stays until nothing a partner asked is open on it.
+ */
+export async function continueOwnCheck(env: Env, employeeId: string, request: string, firmScope: string, now: Date): Promise<{ id: string; due: boolean } | null> {
+  const db = env.WP_OS_DB;
+  const at = now.toISOString();
+  const open = (await db.prepare(
+    `SELECT c.id, s.report_json FROM work_card c JOIN partner_session s ON s.work_card_id = c.id
+      WHERE c.kind = '${PARTNER_SESSION_KIND}' AND s.source = 'SCHEDULE' AND c.owner_id = ?1 AND c.firm_scope = ?2 AND s.request_text = ?3
+        AND c.state IN ('OPEN', 'IN_PROGRESS') AND c.held_at IS NULL ORDER BY c.created_at DESC, c.rowid DESC LIMIT 20`,
+  ).bind(employeeId, firmScope, request).all<{ id: string; report_json: string | null }>()).results ?? [];
+  const keep = open.find((c) => !onlyAsksAPartner(c.report_json));
+  if (!keep) return null;
+  // A dated wait is looked at on every run: the check was set to repeat this often, whatever date it last wrote down.
+  const report = parsed<{ asks?: SessionAsk[] }>(keep.report_json, {});
+  const next = keep.report_json === null ? null : JSON.stringify({ ...report, asks: (report.asks ?? []).map((a) => lookedAtBy(a, at)), continuations: 0 });
+  const [, card] = await db.batch([
+    db.prepare(`UPDATE partner_session SET run_count = 0, report_json = ?3 WHERE work_card_id = ?1 AND report_json IS ?4
+        AND EXISTS (SELECT 1 FROM work_card WHERE id = ?1 AND ${IDLE_SQL})`).bind(keep.id, at, next, keep.report_json),
+    db.prepare(`UPDATE work_card SET lease_until = NULL, waiting_until = NULL, waiting_for = NULL, work_attempts = 0 WHERE id = ?1 AND ${IDLE_SQL}
+        AND EXISTS (SELECT 1 FROM partner_session s WHERE s.work_card_id = ?1 AND s.report_json IS ?3)`).bind(keep.id, at, next),
+  ]);
+  return { id: keep.id, due: Boolean(card?.meta.changes) };
+}
+
+const lookedAtBy = (a: SessionAsk, at: string): SessionAsk => a.status === "WAITING" && a.wait && a.wait.until > at ? { ...a, wait: { ...a.wait, until: at } } : a;
+
+/**
+ * Close every other open copy of the same check into `keep`, with its waits and a partner's corrections. Returns the ids
+ * closed. ONE STEP PER COPY: what moves, the close and its log line are one batch, and each write asks again that the kept
+ * card is open, the copy is idle and neither was changed since it was read. Anything else leaves the copy as it was, for the
+ * next run. Only an older copy, or a blocked one, closes, so two runs at once agree on the card that stays.
+ */
+export async function closeOwnCheckCopies(env: Env, keep: string, now: Date): Promise<string[]> {
+  const db = env.WP_OS_DB;
+  const at = now.toISOString();
+  const gives = (kept: string, c: string) => `${kept}.state IN ('OPEN', 'IN_PROGRESS') AND ((${kept}.created_at, ${kept}.rowid) > (${c}.created_at, ${c}.rowid) OR ${c}.state = 'BLOCKED')`;
+  const copies = (await db.prepare(
+    `SELECT c.id, c.firm_scope, s.report_json, s.corrections_json, s.answers_json,
+            (SELECT COUNT(*) FROM work_card_note n WHERE n.work_card_id = c.id) AS notes
+       FROM work_card k JOIN partner_session ks ON ks.work_card_id = k.id AND ks.source = 'SCHEDULE'
+       JOIN partner_session s ON s.source = 'SCHEDULE' AND s.request_text = ks.request_text AND s.work_card_id <> k.id
+       JOIN work_card c ON c.id = s.work_card_id AND c.owner_id = k.owner_id AND c.firm_scope = k.firm_scope AND c.kind = k.kind
+      WHERE k.id = ?1 AND c.state NOT IN ('DONE', 'CANCELLED') AND c.held_at IS NULL AND ${gives("k", "c")}
+      ORDER BY c.created_at DESC, c.rowid DESC LIMIT 20`,
+  ).bind(keep).all<{ id: string; firm_scope: string; report_json: string | null; corrections_json: string; answers_json: string; notes: number }>()).results ?? [];
+  const closed: string[] = [];
+  for (const c of copies) {
+    // A partner's corrections move to the kept card word for word, newest first. A note, an answer or a question they
+    // still owe is theirs to settle on that copy, so it stays.
+    const corrections = parsed<string[]>(c.corrections_json, []);
+    const moved = new Set(corrections.map((words) => wroteLine(c.id, String(words).trim())));
+    if ((await openPartnerRequests(env, c.id)).some((l) => !moved.has(l))) continue;
+    const k = await db.prepare("SELECT report_json, corrections_json FROM partner_session WHERE work_card_id = ?1").bind(keep).first<{ report_json: string | null; corrections_json: string }>();
+    if (!k) return closed;
+    const words = corrections.length ? JSON.stringify([...new Set([...parsed<string[]>(k.corrections_json, []), ...corrections])]) : k.corrections_json;
+    const report = parsed<{ asks?: SessionAsk[] }>(k.report_json, {});
+    const waits = (parsed<{ asks?: SessionAsk[] }>(c.report_json, {}).asks ?? []).filter((a) => a.status === "WAITING").map((a) => lookedAtBy(a, at));
+    // The kept card's own line wins where both have the ask.
+    const asks = waits.length ? JSON.stringify({ ...report, asks: mergeAsks(waits, report.asks ?? []) }) : k.report_json;
+    const line = `• ${at.slice(0, 10)}: the same repeating check, carried on in card ${keep}. Nothing else changed.`;
+    // ?1 the copy, ?2 now, ?3 the kept card, ?4 to ?7 the copy as it was read.
+    const still = `id = ?1 AND ${IDLE_SQL} AND EXISTS (SELECT 1 FROM work_card k WHERE k.id = ?3 AND ${gives("k", "work_card")})
+      AND EXISTS (SELECT 1 FROM partner_session s WHERE s.work_card_id = ?1 AND s.report_json IS ?4 AND s.corrections_json IS ?5 AND s.answers_json IS ?6)
+      AND (SELECT COUNT(*) FROM work_card_note n WHERE n.work_card_id = ?1) = ?7`;
+    const read = [c.id, at, keep, c.report_json, c.corrections_json, c.answers_json, c.notes];
+    const took = `EXISTS (SELECT 1 FROM partner_session p WHERE p.work_card_id = ?3 AND p.report_json IS ?8 AND p.corrections_json IS ?9)`;
+    const out = await db.batch([
+      db.prepare(`UPDATE partner_session SET report_json = ?8, corrections_json = ?9 WHERE work_card_id = ?3 AND report_json IS ?10 AND corrections_json IS ?11
+          AND EXISTS (SELECT 1 FROM work_card WHERE ${still})`).bind(...read, asks, words, k.report_json, k.corrections_json),
+      db.prepare(`UPDATE chief_action_approval SET work_card_id = ?3 WHERE work_card_id = ?1 AND status = 'PENDING' AND ${took}
+          AND EXISTS (SELECT 1 FROM work_card WHERE ${still})`).bind(...read, asks, words),
+      db.prepare(`UPDATE work_card SET state = 'CANCELLED', next_action = ?10, block_nag_at = NULL, lease_until = NULL, waiting_until = NULL, waiting_for = NULL,
+              description = substr(COALESCE(description, '') || char(10) || ?10, 1, 16000), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE ${still} AND ${took}`).bind(...read, asks, words, line),
+      eventStatement(env, { eventType: "work_card.replaced_by_later_run", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: c.id, firmScope: c.firm_scope, payload: { later_card_id: keep } }, { afterChange: true }).statement,
+    ]);
+    if (out[2]?.meta.changes) closed.push(c.id);
   }
   return closed;
 }
