@@ -192,7 +192,9 @@ describe("sample words written while no seat could run are written again when on
     await stored("herown", JSON.stringify({ ...fallbackWords("Fixture Co", "A fixture topic"), segmentTitle: "Her own title" }));
     await reply("legacy", "NOTIFIED", null, null);
     await reply("noted", "DRAFTED", "shorter please", null);
-    await reply("approved", "NOTIFIED", null, '["Sequoia"]');
+    await reply("approved", "NOTIFIED", null, null);
+    // A yes as the approval path records it (tests/tlcHeldWords.test.ts takes it through the real one).
+    await DB.prepare("UPDATE tlc_brand_reply SET inputs_json = ?1 WHERE id = 'tbr_approved'").bind(JSON.stringify({ fu_sequoia_taylor: { approved: true, note: null } })).run();
 
     const segment = async (k: string): Promise<string> => JSON.parse((await DB.prepare("SELECT input_json FROM tlc_samples WHERE id = ?1").bind(ids[k]).first<{ input_json: string }>())!.input_json).segmentTitle as string;
     // Still no seat: nothing changes.

@@ -808,6 +808,17 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     // The sheet is in the email itself, and round 1 carries the remade PDF too (owner, 16 Nov 2026: "what about the attachment").
     expect(remade.files).toEqual(["The Learning Club - Build Your Own AI Agent - partner levels - Old Co.pdf"]);
     expect(remade.text).toContain("THE SHEET THEY GET");
+    // The sheet was made again after an email had gone out, so it is version 2, and a late yes to the v1 email approves nothing.
+    const version = () => e.WP_OS_DB.prepare("SELECT version, inputs_json FROM tlc_brand_reply WHERE id = ?1").bind(first.id).first();
+    expect(await version()).toEqual({ version: 2, inputs_json: null });
+    expect(titleOf(remade)).toContain("· v2 ·");
+    sends.length = 0;
+    const late = await applyBrandReplyApproval(e, { fromHeader: `Her <${APPROVER}>`, authenticationResults: auth(APPROVER), subject: `Re: Old Co Partner one-pager · v1 · ready for your OK · ${first.notice_ref}`, body: `approved\n\nRef ${first.notice_ref}` }, { now: MON, drafter });
+    expect(late.detail).toContain("your approval answered v1, and the draft is v2 now, so nothing was sent");
+    expect(await version()).toEqual({ version: 2, inputs_json: null });
+    expect(sends.filter((x) => x.to.includes("old.example"))).toHaveLength(0);
+    // Version 2 comes to her again to approve.
+    expect(sends.some((x) => titleOf(x).includes("· v2 ·"))).toBe(true);
     // Her "approved" to the OLD email (Scooter had approved it too) sends nothing: that email no longer stands.
     sends.length = 0;
     await applyBrandReplyApproval(e, { fromHeader: `Her <${APPROVER}>`, authenticationResults: auth(APPROVER), subject: `Re: Wynn · ${first.notice_ref}`, body: `approved\n\nRef ${first.notice_ref}` }, { now: MON, drafter });

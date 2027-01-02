@@ -5,6 +5,7 @@ import type { RouteContext } from "../router";
 import { runAi } from "../ai/runAi";
 import type { EmailAttachment } from "../effects/emailTransport";
 import { pdfPageCount, renderHtmlPdf, type PdfRenderer } from "../effects/htmlPdf";
+import type { ChangeLine } from "../../shared/tlc/wynnDraftEmail";
 import { BRAND_MUST_STAFF, MONEY_WORDS } from "../../shared/tlc/brandReply";
 import { brandDisplayName } from "../../shared/tlc/learningClub";
 import {
@@ -354,8 +355,7 @@ export async function renderPlannedSamples(env: Env, firmScope = "west-peek", de
     const out = await buildSamples(env, deal, ev, {}, deps);
     done.push(`${brandDisplayName(deal.brand)}: ${out.ok ? "ready" : out.detail}`);
   }
-  await rewritePlainWords(env, firmScope, deps);
-  return done;
+  return [...done, ...await rewritePlainWords(env, firmScope, deps)];
 }
 
 /**
@@ -368,40 +368,62 @@ function showsPlainWords(inputJson: string, brand: string, topic: string): boole
   return JSON.stringify(completeWords(stored, brand, topic)) === JSON.stringify(completeWords(fallbackWords(brand, topic), brand, topic));
 }
 
+/*
+ * A REPLY THAT HOLDS THE WORDS AS THEY ARE: sent or going, approved and waiting to go again (FAILED), one partner's yes
+ * recorded (inputs_json), moved to both partners by a yes (round), or shaped by a note. Approvals live in those, never
+ * in approved_by_json, which nothing fills.
+ */
+const WORDS_ARE_HELD = `EXISTS (SELECT 1 FROM tlc_brand_reply r WHERE r.samples_id = tlc_samples.id
+  AND (r.state IN ('SENDING','SENT','FAILED') OR r.inputs_json IS NOT NULL OR r.round = 'PARTNERS' OR r.change_note IS NOT NULL))`;
+
 /**
  * FALLBACK WORDS ARE WRITTEN AGAIN ONCE A SEAT RETURNS (owner, 1 Jan 2027: TLC work "can wait"). Only a page nobody
- * has worked on: no PDF, no change of hers, and no reply of the brand's that is sent, noted or approved by anyone. A
- * draft waiting for her goes back to DRAFTED, so she is asked again about the words she will now see.
+ * has worked on or said yes to: WORDS_ARE_HELD is asked again inside the write, so a yes given while the model writes
+ * wins. The page and its drafts change in one batch; each draft gets the next version and says what changed, so a yes
+ * to the older email approves nothing. Returns a line for each brand whose words could not be written again.
  */
-async function rewritePlainWords(env: Env, firmScope: string, deps: SamplesDeps): Promise<void> {
+async function rewritePlainWords(env: Env, firmScope: string, deps: SamplesDeps): Promise<string[]> {
   const rows = (await env.WP_OS_DB.prepare(
-    `SELECT s.* FROM tlc_samples s WHERE s.firm_scope = ?1 AND s.state IN ('PLANNED','READY') AND COALESCE(json_extract(s.input_json, '$.plain'), 1) = 1
-       AND s.pdf_r2_key IS NULL AND s.overrides_json IS NULL
-       AND NOT EXISTS (SELECT 1 FROM tlc_brand_reply r WHERE r.samples_id = s.id
-                        AND (r.state IN ('SENDING','SENT') OR r.change_note IS NOT NULL OR r.approved_by_json IS NOT NULL))`,
+    `SELECT * FROM tlc_samples WHERE firm_scope = ?1 AND state IN ('PLANNED','READY') AND COALESCE(json_extract(input_json, '$.plain'), 1) = 1
+       AND pdf_r2_key IS NULL AND overrides_json IS NULL AND NOT ${WORDS_ARE_HELD}`,
   ).bind(firmScope).all<SamplesRow>()).results ?? [];
+  const failed: string[] = [];
   for (const row of rows) {
-    const deal = await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(row.deal_id).first<TlcDealRow>();
-    const ev = deal ? await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<TlcEventRow>() : null;
-    if (!deal || !ev || !showsPlainWords(row.input_json, brandDisplayName(deal.brand), ev.topic ?? "")) continue;
-    const reply = await env.WP_OS_DB.prepare("SELECT their_text FROM tlc_brand_reply WHERE samples_id = ?1 ORDER BY received_at DESC LIMIT 1").bind(row.id).first<{ their_text: string }>();
-    const words = await writeWords(env, deal, ev, reply?.their_text ?? "", null, deps);
-    if (words.plain === true) return; // still no model: the next pass tries again
-    const input = words.plain === false ? null : await samplesInputOf(env, deal, ev, words, null);
-    if (!input || samplesProblems(renderSamplesPdf(input), input.mix, JSON.parse(row.approved_prices_json ?? "[]") as string[]).length) {
-      // A model answered and its words broke the words' or the page's rules: the plain ones stand and it is not asked again.
-      await env.WP_OS_DB.prepare("UPDATE tlc_samples SET input_json = json_set(input_json, '$.plain', json('false')) WHERE id = ?1").bind(row.id).run();
-      continue;
+    let brand = row.deal_id;
+    try {
+      const deal = await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(row.deal_id).first<TlcDealRow>();
+      const ev = deal ? await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<TlcEventRow>() : null;
+      if (!deal || !ev) continue;
+      brand = brandDisplayName(deal.brand);
+      if (!showsPlainWords(row.input_json, brand, ev.topic ?? "")) continue;
+      const reply = await env.WP_OS_DB.prepare("SELECT their_text FROM tlc_brand_reply WHERE samples_id = ?1 ORDER BY received_at DESC LIMIT 1").bind(row.id).first<{ their_text: string }>();
+      const words = await writeWords(env, deal, ev, reply?.their_text ?? "", null, deps);
+      if (words.plain === true) break; // still no model: the next pass tries again
+      const input = words.plain === false ? null : await samplesInputOf(env, deal, ev, words, null);
+      if (!input || samplesProblems(renderSamplesPdf(input), input.mix, JSON.parse(row.approved_prices_json ?? "[]") as string[]).length) {
+        // A model answered and its words broke the words' or the page's rules: the plain ones stand and it is not asked again.
+        await env.WP_OS_DB.prepare("UPDATE tlc_samples SET input_json = json_set(input_json, '$.plain', json('false')) WHERE id = ?1").bind(row.id).run();
+        continue;
+      }
+      const old = completeWords(JSON.parse(row.input_json), brand, ev.topic ?? "").segmentTitle;
+      const segment = (words as SamplesWords).segmentTitle;
+      const next = JSON.stringify(words);
+      const changes: ChangeLine[] = [{ who: null, note: null, done: `Wrote the sample page words for ${brand} again, so the 3 sample pages are new.${old === segment ? "" : ` The segment is now "${segment}" (it was "${old}").`}` }];
+      const [page] = await env.WP_OS_DB.batch([
+        env.WP_OS_DB.prepare(`UPDATE tlc_samples SET input_json = ?2 WHERE id = ?1 AND input_json = ?3 AND state IN ('PLANNED','READY') AND pdf_r2_key IS NULL AND overrides_json IS NULL AND NOT ${WORDS_ARE_HELD}`)
+          .bind(row.id, next, row.input_json),
+        // Only when the page took the new words, in the same transaction.
+        env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET previous_draft = draft_body, draft_body = replace(draft_body, ?2, ?3), version = version + 1, changes_json = ?4, state = 'DRAFTED', notice_ref = NULL
+           WHERE samples_id = ?1 AND state IN ('DRAFTED','NOTIFIED') AND EXISTS (SELECT 1 FROM tlc_samples s WHERE s.id = ?1 AND s.input_json = ?5)`)
+          .bind(row.id, old, segment, JSON.stringify(changes), next),
+      ]);
+      if ((page?.meta?.changes ?? 0) === 0) continue;
+      await noteRevision(env, row.id, "Words written for the brand, in place of the plain ones");
+    } catch (err) {
+      failed.push(`${brand}: the sample words could not be written again (${(err instanceof Error ? err.message : String(err)).slice(0, 160)}); the next pass tries again`);
     }
-    const kept = await env.WP_OS_DB.prepare("UPDATE tlc_samples SET input_json = ?2 WHERE id = ?1 AND state IN ('PLANNED','READY') AND pdf_r2_key IS NULL AND overrides_json IS NULL")
-      .bind(row.id, JSON.stringify(words)).run();
-    if ((kept.meta?.changes ?? 0) === 0) continue;
-    await noteRevision(env, row.id, "Words written for the brand, in place of the plain ones");
-    const old = completeWords(JSON.parse(row.input_json), brandDisplayName(deal.brand), ev.topic ?? "").segmentTitle;
-    await env.WP_OS_DB.prepare(
-      "UPDATE tlc_brand_reply SET draft_body = replace(draft_body, ?2, ?3), state = 'DRAFTED', notice_ref = NULL, inputs_json = NULL WHERE samples_id = ?1 AND state IN ('DRAFTED','NOTIFIED') AND change_note IS NULL AND approved_by_json IS NULL",
-    ).bind(row.id, old, (words as SamplesWords).segmentTitle).run();
   }
+  return failed;
 }
 
 /**

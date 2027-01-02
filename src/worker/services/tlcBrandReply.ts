@@ -924,9 +924,12 @@ export async function refreshStaleSheets(env: Env, now: Date, firmScope: string,
      */
     const body = r.change_note ? r.draft_body : signedBrandEmail(proposalBody(deal, ev, greetingFor(contactOf(deal), answerRecipients({ ...r, contact_email: deal.contact_email }))));
     const what = body === r.draft_body ? `${SHEET_CHANGE_WORDS} Wynn's email is unchanged.` : `${SHEET_CHANGE_WORDS} Wynn's email is made again from the same template; it now greets the person who asked.`;
+    // Already emailed as this version: it is the next one now, so a yes to the older email approves nothing.
+    const shown = await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_brand_reply_version WHERE reply_id = ?1 AND version = ?2 AND TRIM(draft_body) != ''").bind(r.id, r.version).first();
+    const lines = [{ done: what }, ...notesByName(r.change_note).map((n) => ({ who: n.who, note: n.note.slice(0, 160), done: `kept from v${r.version}` }))];
     const upd = await env.WP_OS_DB.prepare(
-      "UPDATE tlc_brand_reply SET attachments_json = ?2, draft_body = ?6, state = 'DRAFTED', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL, report_text = ?3 WHERE id = ?1 AND state = ?4 AND COALESCE(notice_ref, '') = ?5",
-    ).bind(r.id, JSON.stringify(next), `WHAT CHANGED SINCE THE LAST EMAIL: ${what}`, r.state, r.notice_ref ?? "", body).run();
+      "UPDATE tlc_brand_reply SET attachments_json = ?2, draft_body = ?6, state = 'DRAFTED', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL, report_text = ?3, version = ?7, changes_json = ?8 WHERE id = ?1 AND state = ?4 AND COALESCE(notice_ref, '') = ?5",
+    ).bind(r.id, JSON.stringify(next), `WHAT CHANGED SINCE THE LAST EMAIL: ${what}`, r.state, r.notice_ref ?? "", body, shown ? (r.version ?? 1) + 1 : r.version, shown ? JSON.stringify(lines) : r.changes_json ?? null).run();
     if ((upd.meta?.changes ?? 0) === 0) continue;
     await appendEvent(env, { eventType: "tlc.brand_reply_sheet_refreshed", actorType: "ai_employee", actorId: WYNN, objectType: "tlc_deal", objectId: deal.id, firmScope, payload: { reply: r.id, was: r.notice_ref, sheet: SHEET_VERSION, at: now.toISOString() } });
     done.push(brandDisplayName(deal.brand));
@@ -1226,7 +1229,7 @@ export function changedLines(before: string, after: string): { removed: string[]
  * brand until both have replied approved. Send-once: a row moves DRAFTED → NOTIFIED with the email. A reply still
  * waiting for the research she asked for (research_due) is not sent until the research ran.
  */
-export async function sendReplyApprovals(env: Env, now: Date, firmScope = "west-peek"): Promise<string> {
+export async function sendReplyApprovals(env: Env, now: Date, firmScope = "west-peek", resend?: ReadonlySet<string>): Promise<string> {
   // Plan replies still with no answer and no card writing one: file Wren's card for them.
   await sweepSponsorDrafts(env).catch((error) => console.error("sponsor drafts not filed", (error as Error).message));
   const drafted = (await env.WP_OS_DB.prepare(
@@ -1249,8 +1252,8 @@ export async function sendReplyApprovals(env: Env, now: Date, firmScope = "west-
   const out: string[] = [];
   const hers = waiting.filter((r) => !inPartnerRound(r));
   const partners = waiting.filter((r) => inPartnerRound(r));
-  if (hers.length) out.push(await sendRound(env, now, firmScope, hers, false));
-  if (partners.length) out.push(await sendRound(env, now, firmScope, partners, true));
+  if (hers.length) out.push(await sendRound(env, now, firmScope, hers, false, resend));
+  if (partners.length) out.push(await sendRound(env, now, firmScope, partners, true, resend));
   return out.join("; ");
 }
 
@@ -1287,7 +1290,7 @@ async function needsSecondPartner(env: Env, r: WaitingRow | ReplyRow, readers: r
  * approved) to her and Scooter, and is the only Wynn email he is copied on. A redraft whose change lines leave a
  * partner's note unanswered is held and named, never sent looking finished.
  */
-async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRow[], partnerRound: boolean): Promise<string> {
+async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRow[], partnerRound: boolean, resend?: ReadonlySet<string>): Promise<string> {
   const ct = chicago(now);
   const out: string[] = [];
   const copies = partnerRound ? await approvalCopies(env) : { cc: [] as string[], missing: [] as string[] };
@@ -1301,7 +1304,7 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
     const changes = (() => { try { return changeLinesOf(JSON.parse(r.changes_json ?? "null")); } catch { return []; } })();
     const notes = notesByName(r.change_note);
     const lastShown = await env.WP_OS_DB.prepare("SELECT version, round FROM tlc_brand_reply_version WHERE reply_id = ?1 AND TRIM(draft_body) != '' ORDER BY sent_at DESC LIMIT 1").bind(r.id).first<{ version: number; round: string | null }>();
-    const unchanged = lastShown !== null && lastShown.version === version;
+    const unchanged = !resend?.has(r.id) && lastShown !== null && lastShown.version === version;
     // A redraft must show what it did with every note (her rule, 7 Nov 2026). Held, and named on every pass.
     // (A note on the samples changes the samples PAGE, whose own history says what changed; the email links it.)
     const missing = !unchanged && version > 1 && !r.samples_id ? unansweredNotes(notes, changes) : [];
@@ -1489,6 +1492,10 @@ export async function applyBrandReplyApproval(
   for (const n of [...changed, ...skipped]) approve.delete(n);
   const lines: string[] = [];
   let backToHer = false;
+  // The version her reply answers, from the approval email's own subject ("… · v2 · …"). NaN when it names none.
+  const answeredVersion = Number(/· v(\d+) ·/.exec(message.subject)?.[1]);
+  const resend = new Set<string>();
+  const movedOn = "the words changed while your reply was read, so nothing was sent; the new ones are coming to you to approve";
   // Unsure never sends, skips or redrafts: each is named in the email back to her, and still waits on this reference.
   for (const n of meant.unsure.filter((x) => !approve.has(x) && !skipped.has(x) && !changed.has(x))) lines.push(`${n}: I could not tell what you want for it, so nothing was sent; reply to ${ref} again with approved, skip or your changes for ${n}`);
   const rowOf = (n: number) => (ids[n - 1] ? env.WP_OS_DB.prepare("SELECT r.*, d.brand, d.contact_email, d.stage FROM tlc_brand_reply r JOIN tlc_deal d ON d.id = r.deal_id WHERE r.id = ?1").bind(ids[n - 1]).first<ReplyRow & { brand: string; contact_email: string; stage: string }>() : Promise.resolve(null));
@@ -1504,8 +1511,8 @@ export async function applyBrandReplyApproval(
   const recordInput = async (r: ReplyRow, input: { approved: boolean; note: string | null }): Promise<PartnerInputs | null> => {
     const before = r.inputs_json ?? null;
     const next: PartnerInputs = { ...inputsOf(before), [approverId]: { ...input, at: now.toISOString() } };
-    const rec = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET inputs_json = ?2 WHERE id = ?1 AND state = 'NOTIFIED' AND notice_ref = ?3 AND COALESCE(inputs_json, '') = ?4")
-      .bind(r.id, JSON.stringify(next), ref, before ?? "").run();
+    const rec = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET inputs_json = ?2 WHERE id = ?1 AND state = 'NOTIFIED' AND notice_ref = ?3 AND COALESCE(inputs_json, '') = ?4 AND version = ?5")
+      .bind(r.id, JSON.stringify(next), ref, before ?? "", r.version).run();
     return (rec.meta?.changes ?? 0) === 0 ? null : next;
   };
   const allAnswered = (inputs: PartnerInputs) => needed.every((id) => inputs[id]);
@@ -1522,12 +1529,21 @@ export async function applyBrandReplyApproval(
   for (const n of [...approve].sort((a, b) => a - b)) {
     const r = await rowOf(n);
     if (!r) { lines.push(`${n}: not in that email`); continue; }
+    // A YES TO AN OLDER EMAIL APPROVES NOTHING: it is answered with the words as they are now, to approve.
+    if (answeredVersion < (r.version ?? 1) && (r.state === "DRAFTED" || r.state === "NOTIFIED")) {
+      const back = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'DRAFTED', notice_ref = NULL WHERE id = ?1 AND state = 'NOTIFIED' AND version = ?2 AND inputs_json IS NULL").bind(r.id, r.version).run();
+      const coming = r.state === "DRAFTED" || (back.meta?.changes ?? 0) > 0;
+      if (coming) { resend.add(r.id); backToHer = true; }
+      lines.push(`${n} · ${brandDisplayName(r.brand)}: your approval answered v${answeredVersion}, and the draft is v${r.version} now, so nothing was sent; ${coming ? `v${r.version} is coming to you to approve` : `answer the v${r.version} email`}`);
+      continue;
+    }
     // A held plan answer (the agreement does not match, no sheet, no words) never reaches round 2 or Scooter.
     const held = r.state === "NOTIFIED" && r.notice_ref === ref ? await planSendRefusal(env, r, { beforeTheyAnswer: true }) : null;
     if (held) { lines.push(`${n} · ${brandDisplayName(r.brand)}: not approved: ${held}. Nothing was sent.`); continue; }
     if (!partnerRound && r.state === "NOTIFIED" && r.notice_ref === ref && await needsSecondPartner(env, r, deps.read)) {
-      const moved = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'DRAFTED', round = 'PARTNERS', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL WHERE id = ?1 AND state = 'NOTIFIED' AND notice_ref = ?2").bind(r.id, ref).run();
+      const moved = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'DRAFTED', round = 'PARTNERS', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL WHERE id = ?1 AND state = 'NOTIFIED' AND notice_ref = ?2 AND version = ?3").bind(r.id, ref, r.version).run();
       if ((moved.meta?.changes ?? 0) > 0) { toPartners = true; lines.push(`${n} · ${brandDisplayName(r.brand)}: you approved it; it now goes to you and Scooter, and nothing goes to ${brandDisplayName(r.brand)} until you have both approved`); }
+      else { backToHer = true; lines.push(`${n} · ${brandDisplayName(r.brand)}: ${movedOn}`); }
       continue;
     }
     if (partnerRound && r.state === "NOTIFIED" && r.notice_ref === ref) {
@@ -1537,8 +1553,12 @@ export async function applyBrandReplyApproval(
       if (needed.some((id) => !inputs[id]!.approved)) { await redraftWithAll(r, inputs, n); continue; }
     }
     // THE CLAIM: only one "approved" can move it from NOTIFIED, so a second one (or a re-delivery) sends nothing.
-    const claim = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'SENDING' WHERE id = ?1 AND state = 'NOTIFIED' AND notice_ref = ?2").bind(r.id, ref).run();
-    if ((claim.meta?.changes ?? 0) === 0) { lines.push(`${n} · ${brandDisplayName(r.brand)}: already ${r.state === "SENT" ? "sent" : r.state.toLowerCase()}, nothing sent again`); continue; }
+    const claim = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'SENDING' WHERE id = ?1 AND state = 'NOTIFIED' AND notice_ref = ?2 AND version = ?3").bind(r.id, ref, r.version).run();
+    if ((claim.meta?.changes ?? 0) === 0) {
+      if ((await rowOf(n))?.version !== r.version) { backToHer = true; lines.push(`${n} · ${brandDisplayName(r.brand)}: ${movedOn}`); }
+      else lines.push(`${n} · ${brandDisplayName(r.brand)}: already ${r.state === "SENT" ? "sent" : r.state.toLowerCase()}, nothing sent again`);
+      continue;
+    }
     try {
       const calendar = await sendApproved(env, owner, r, now, deps);
       lines.push(`${n} · ${brandDisplayName(r.brand)}: ${needed.length > 1 ? `${approvalWords(needed, needed)}; ` : ""}sent from ${TLC_OWNER.email}, on their thread${calendar ? `; ${calendar}` : ""}`);
@@ -1570,7 +1590,7 @@ export async function applyBrandReplyApproval(
     await redraftFor(env, { ...r, research_tries: 0 }, c.note, now, deps);
     redrafted += 1;
   }
-  const again = redrafted || backToHer || toPartners ? await sendReplyApprovals(env, now, firmScope) : null;
+  const again = redrafted || backToHer || toPartners ? await sendReplyApprovals(env, now, firmScope, resend) : null;
   if (lines.length) {
     const sentN = lines.filter((l) => /sent from /.test(l)).length;
     const halfN = lines.filter((l) => /waiting on /.test(l)).length;
@@ -1623,7 +1643,7 @@ export async function listReplyQueue(env: Env, firmScope = "west-peek"): Promise
     const plan = await isPlanDeal(env, r.deal_id);
     out.push({
       id: r.id, deal_id: r.deal_id, event_id: r.event_id, event_month: r.event_month, brand: brandDisplayName(r.brand), kind: r.kind ?? null, intent: r.intent,
-      to, cc, subject: r.draft_subject, body: noAnswerYet(r) ? "" : withBrandFooter(r.draft_body), waiting: noAnswerYet(r), their_text: theirGist(r.their_text), state: r.state,
+      to, cc, subject: r.draft_subject, body: queueBody(r), waiting: noAnswerYet(r), their_text: theirGist(r.their_text), state: r.state,
       round: inPartnerRound(r) ? "PARTNERS" : "OWNER", pricing: carriesPricing(r), needed: needed.map(firstNameOf),
       plan, both: await bothByWords(env, r, plan),
       answered: answeredWords(needed, inputsOf(r.inputs_json)), held_reason: [categoryNote(r.category_call), r.held_reason].filter(Boolean).join(" ") || null,
@@ -1633,7 +1653,10 @@ export async function listReplyQueue(env: Env, firmScope = "west-peek"): Promise
   return out;
 }
 
-export type InAppDecision = { decision: "approve" } | { decision: "skip" } | { decision: "notes"; note: string };
+/** `seen` is the answer as it read on her screen: an approval of other words approves nothing. */
+export type InAppDecision = { decision: "approve"; seen?: string } | { decision: "skip" } | { decision: "notes"; note: string };
+/** The answer as the Drafts Queue shows it: nothing when none is written yet. */
+const queueBody = (r: ReplyRow): string => (noAnswerYet(r) ? "" : withBrandFooter(r.draft_body));
 export type InAppOutcome = { ok: true; detail: string } | { ok: false; status: number; detail: string };
 
 /**
@@ -1653,7 +1676,7 @@ export async function decideBrandReplyInApp(env: Env, replyId: string, approverI
   const brand = brandDisplayName(r.brand);
   const who = firstNameOf(approverId);
   // Every write below names the state and notice this decision was made on: a change in between makes it a no-op.
-  const same = "id = ?1 AND state = ?2 AND COALESCE(notice_ref, '') = ?3";
+  const same = `id = ?1 AND state = ?2 AND COALESCE(notice_ref, '') = ?3 AND version = ${Number(r.version)}`;
   const at = [r.id, r.state, r.notice_ref ?? ""] as const;
   const partnerRound = needed.length > 1;
   const recordInput = async (input: { approved: boolean; note: string | null }): Promise<PartnerInputs | null> => {
@@ -1686,6 +1709,7 @@ export async function decideBrandReplyInApp(env: Env, replyId: string, approverI
     await redraftFor(env, { ...r, research_tries: 0 }, note, now, deps);
     return log(`${brand}: Wynn redrafted it for your note`);
   }
+  if (choice.seen !== undefined && choice.seen !== queueBody(r)) return { ok: false, status: 409, detail: `${brand}: the words changed while you looked at them; reload, read them and decide again. Nothing was sent.` };
   // APPROVE. A held plan answer is refused before anything moves, so Scooter is never asked about a sheet that cannot go.
   const held = await planSendRefusal(env, r, { beforeTheyAnswer: true });
   if (held) return { ok: false, status: 409, detail: `${brand}: not approved: ${held}. Nothing was sent.` };

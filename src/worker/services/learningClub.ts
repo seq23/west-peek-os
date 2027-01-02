@@ -575,7 +575,7 @@ export async function runDripPass(env: Env, now: Date, firmScope = "west-peek"):
   await recomposeGuestCounts(env, firmScope);
   // Samples planned ahead of time are rendered, so the PDF is ready the moment the brand says yes (sends nothing).
   const { renderPlannedSamples } = await import("./tlcSamples");
-  await renderPlannedSamples(env, firmScope).catch(() => []);
+  const samples = await renderPlannedSamples(env, firmScope).catch((err) => [`the sample pages were not rendered this pass: ${err instanceof Error ? err.message : String(err)}`]);
   // WYNN'S TEN A WEEK (owner, 26 Oct 2026): up to 10 new brands per open club from Parker's list, nearest club
   // first, none for a club that reached its goal. They join the drip here and are drafted on this same pass.
   const { promoteProspects } = await import("./tlcVolume");
@@ -594,6 +594,7 @@ export async function runDripPass(env: Env, now: Date, firmScope = "west-peek"):
     roundup.startsWith("not Monday") || roundup.includes("already went") ? "" : roundup,
     "drafts queued in #/learning-club (email-reply digests retired)",
     repaired.startsWith("no draft") ? "" : repaired,
+    ...samples.filter((line) => !line.endsWith(": ready")),
   ].filter(Boolean).join("; ");
   return { batch, drip, prospects, notice: said };
 }
