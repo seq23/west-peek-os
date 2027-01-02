@@ -41,7 +41,7 @@ function chiefOf(test: { agent: string; day: string; nonce: string }) {
 }
 
 const fixtureMail = (day: string, word: string | null) => [
-  "From: grader@sequoiataylor.com",
+  "From: TEST grader <grader@example.com>",
   "To: os@joinwestpeek.com",
   `Subject: TEST fixture ${day}`,
   "MIME-Version: 1.0",

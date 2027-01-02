@@ -54,6 +54,14 @@ const FOREIGN = [/sequoiataylor\.com/i, /BOSS_OS_MAIL_KEY/];
 const MAY_NAME_THE_RULE = new Set([MAIL_FILE, path.join("scripts", "validate", "employee-sender-domain.mjs")]);
 
 /**
+ * THE ONE EXCEPTION, and it is a recipient, never a sender: the outside grader's address, where a chief's morning
+ * TEST lands (agents plan p0-grader, `sendGraderRing`). Exactly this line, once, in the file that holds the send
+ * lanes. The same address on any other line, in any other file, or any other address on that domain still fails.
+ */
+const RING_FILE = path.join("src", "worker", "effects", "emailTransport.ts");
+const RING_LINE = 'export const GRADER_RING_TO = "grader@sequoiataylor.com";';
+
+/**
  * Comments out, line count preserved.
  *
  * PROSE MUST NOT DECIDE THE OUTCOME, IN EITHER DIRECTION. The first run of this scan failed on its
@@ -88,8 +96,9 @@ export function checkSources(sources, names) {
   for (const [file, source] of Object.entries(sources)) {
     const raw = stripComments(source);
     if (!MAY_NAME_THE_RULE.has(file)) {
+      const foreignScanned = file === RING_FILE ? raw.replace(RING_LINE, "") : raw;
       for (const pattern of FOREIGN) {
-        if (pattern.test(raw)) {
+        if (pattern.test(foreignScanned)) {
           violations.push(
             `${file}: references ${pattern.source.replace(/\\/g, "")} — Boss OS's domain or key. Two ` +
               `businesses, never blended: a West Peek employee must never sign from sequoiataylor.com.`,
@@ -166,6 +175,14 @@ function selfTest() {
       ...clean,
       "src/worker/effects/notifier.ts": 'const from = "preston@sequoiataylor.com";',
     },
+    "the grader's address used as a sender, beside the allowed line": {
+      ...clean,
+      [RING_FILE]: `${RING_LINE}\nconst from = "grader@sequoiataylor.com";`,
+    },
+    "the grader's line copied into another file": {
+      ...clean,
+      "src/worker/effects/notifier.ts": RING_LINE,
+    },
     "the Boss OS key reached into this repo": {
       ...clean,
       "src/worker/env.ts": "BOSS_OS_MAIL_KEY?: string;",
@@ -196,6 +213,9 @@ function selfTest() {
       [MAIL_FILE]: cleanMail.replace('"joinwestpeek.com"', '"westpeek.ventures"'),
     },
   };
+  if (checkSources({ ...clean, [RING_FILE]: RING_LINE }, names).violations.length !== 0) {
+    failures.push("the grader's one allowed recipient line was flagged");
+  }
   for (const [name, files] of Object.entries(cases)) {
     if (checkSources(files, names).violations.length === 0) failures.push(`violating fixture NOT caught: ${name}`);
   }
@@ -229,7 +249,7 @@ if (process.argv.includes("--self-test")) {
     for (const f of failures) console.error(`  - ${f}`);
     process.exit(1);
   }
-  console.log("SELF-TEST PASSED: clean fixture passes; all 8 violating fixtures are caught, including the real sequoiataylor.com defect.");
+  console.log("SELF-TEST PASSED: clean fixture passes; all 10 violating fixtures are caught, including the real sequoiataylor.com defect.");
   process.exit(0);
 }
 
