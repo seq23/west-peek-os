@@ -171,8 +171,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - **A partner's email is one session** (14 Nov 2026, `services/partnerSession.ts`). An email no fixed
   door claims (not a relay, a named site or repo, a build, a named employee, blog help or "nothing to
   do") becomes a `PARTNER_SESSION` card on the chief's desk: one `claude -p` session on the Mac
-  (`scripts/duties/partner-session.mjs`, a LOCAL_JOB with a 2 h ceiling). The Mac takes it at once; the GitHub runner
-  takes it only when the Mac leaves it waiting ten minutes (25 Dec 2026). The session uses the chief
+  (`scripts/duties/partner-session.mjs`, a LOCAL_JOB with a 2 h ceiling). The Mac takes it at once; when the GitHub
+  runner takes it instead is "When an agent is woken", below. The session uses the chief
   ladder below. Its report accounts for each ask.
   a `QUESTION` ask emails once with 2-3 options while `IN_PROGRESS` asks are parked again at once; his
   reply abandons a live run and parks one new run with his words above the brief ("Changed course:
@@ -415,6 +415,40 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - **Sponsor emails stopped.** Due brand emails that are not going raise the developer alarm (`docs/OUTBOUND_EMAIL_MAP.md`, `developer-alarm`) the day it starts, and again after two working days unless a partner answered. A switch a partner set is stated every day and never alarmed. The check sends nothing to a brand and turns nothing on.
 - **Walker's daily check runs with reminders off.** Migration `0346` switches the job on; the reminder switch is separate and stays off.
 - **The hourly look at Wren and Walker themselves** (27 Dec 2026; `sweepChiefHealth`, `src/worker/services/chiefHealth.ts`; limits in `src/shared/work/chiefHealth.ts`). Once an hour, for a chief whose daily wake job is `ACTIVE`: **quiet** (a turn queued over 6 hours, or a daily wake over 6 hours old that filed a turn and no turn has reported since), **stuck** (the last 3 finished turns all failed, the newest within 24 hours; a session that failed is stored `REPORTED`, so its report decides, and a turn that only waited on a spent plan is passed over), **costly** (model spend in 24 hours over both $2 and 3 times its 14-day daily average, or turns over both 150 and 3 times theirs; a plan seat costs $0, so the turn count is what catches a loop), **grader** (the outside grader's last TEST left a power this door could not do, 30 minutes after it was asked; the next TEST that passes closes it). A fault is one blocked card of kind `CHIEF_HEALTH` on that chief, which the ladder carries (Walker's to Wren; Wren's to Simone or the developer). It names no partner and mails none. It closes by itself when the fault is gone, a card a person holds is left alone, the same fault is raised at most every 12 hours, and a fact that cannot be read is "not checked" (the tick reports `_chief_health` as `ERROR`). To see them: `SELECT title, state, blocked_at FROM work_card WHERE kind = 'CHIEF_HEALTH' ORDER BY updated_at DESC`.
+
+## When an agent is woken (1 Jan 2027)
+
+Every number is in `WAKE` (`src/shared/work/agentWake.ts`).
+
+- **The free check** (`services/agentWake.ts`, every cron minute, no model): an unclaimed or blocked card, or a
+  failed job, pulls the work sweep forward once per state of that item. A queued session GitHub has not been told
+  about is rung from the same tick. A read that fails is reported, and the check's own stamp is left old. It moves no
+  other job's clock, never wakes the sweep for the sweep's own failed run, and stops pulling once the sweep has run
+  30 times in an hour (12 are its own schedule).
+- **What it costs**: it reads open rows through the indexes of migration 0400. With 5,000 closed rows in each table
+  it read 24 rows on an idle tick (35 when it files looks), about 35,000 a day and 1 million a month, and writes one
+  stamp a minute (1,440 a day). D1 on Workers Paid includes 25 billion rows read and 50 million written a month, so $0
+  (https://developers.cloudflare.com/d1/platform/pricing/, read 1 Jan 2027).
+- **Handoff** (`services/runnerKick.ts`): an urgent ask the Mac has not started in 2 minutes goes to GitHub, routine
+  work in 10; a Mac silent for 2 minutes counts as away. A start GitHub accepts and never runs is sent again every
+  10 minutes until a runner is heard, three times at most; the silent-lane alarm has emailed the developer at 20
+  minutes, and the run stays queued for the Mac. Cloudflare as a third place would plug in above `startForSession`.
+- **The look**: Wren or Walker with no finished turn for 4 hours, day or night, gets one short turn from a digest of
+  ids and titles (at most 6 a day each, never two waiting, claimed last, not retried within the hour). A chief whose
+  reminders are off gets none (Walker, until Scooter turns them back on; his daily check still runs). It ends DONE
+  or CANCELLED: no retry, no block, no email to a partner.
+- **Alarm**: the minute check silent 15 minutes, or looks filed and no finished turn for 8 hours, files the chief
+  health card "is not being woken". It is read by the hourly check, so it can be up to an hour later than those.
+- **Switches** (`agent_wake_setting`, set through the chief settings route): `fast_pickup_off` goes back to a
+  3-minute silent Mac and 10 minutes for everything; `looks_off` files no looks.
+- **While West Peek's Claude is out** (a `claude_code` row of `subscription_seat_device` with `exhausted_until` ahead):
+  the GitHub runner is never rung for, and never claims, a chief session, because Claude is the only model it has. A
+  partner's ask, a high card, an alert or a deadline goes to the Mac at once, which takes it with Codex or
+  Antigravity; with the Mac asleep it waits there and the card says so. A routine session (a daily check, a look)
+  waits on every lane, its card saying until when, and no look is filed. A waiting session is not closed as unclaimed,
+  and raises no "not being woken" or "has gone quiet" card for the wait. A GitHub run that finds no model hands the
+  session back to the Mac in a minute. A report from another engine no longer clears the spent mark.
+- **Judging it** (8 Jan 2027): `event_record` rows `agent.wake` (reason `event` or `check`) and `agent.look`.
 
 ## What reaches the owner's inbox (26 Dec 2026)
 

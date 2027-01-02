@@ -18,7 +18,7 @@
  * Walker acts only on Scooter's own asks (the caller binds each action to Scooter's message).
  *
  *   reminders  "we should also make it so that scooter or I can tell them to stop reminders and they just stop" (the
- *              owner, 17 Dec 2026). The `reminders_off` switch stops a chief's chases, reminders, daily session and
+ *              owner, 17 Dec 2026). The `reminders_off` switch stops a chief's chases, reminders, daily session, looks and
  *              own recurring notes to its partner. The chief sets it itself the moment its partner or the owner says
  *              stop, by email or on its page; only its own partner can turn reminders back on. Walker's starts off.
  */
@@ -84,26 +84,29 @@ const addressesIn = (header: string): string[] => addressParser(header, { flatte
 });
 
 
-export const CHIEF_SWITCHES = ["auto_send", "watch", "reminders_off"] as const;
+export const CHIEF_SWITCHES = ["auto_send", "watch", "reminders_off", "fast_pickup_off", "looks_off"] as const;
 export type ChiefSwitch = (typeof CHIEF_SWITCHES)[number];
+/** The wake switches have their own table: chief_setting allows only its own keys (migrations 0340 and 0400). */
+const switchTable = (key: ChiefSwitch) => (key === "fast_pickup_off" || key === "looks_off" ? "agent_wake_setting" : "chief_setting");
 
 /** A chief's switch, as the partner set it on the chief's page. Off unless they turned it on. */
 export async function chiefSwitchOn(env: Env, chief: string, key: ChiefSwitch): Promise<boolean> {
-  const value = await env.WP_OS_DB.prepare("SELECT value FROM chief_setting WHERE chief_id = ?1 AND key = ?2")
+  const value = await env.WP_OS_DB.prepare(`SELECT value FROM ${switchTable(key)} WHERE chief_id = ?1 AND key = ?2`)
     .bind(chief, key).first<string>("value");
   return value === "1";
 }
 export const autoSendOn = (env: Env, chief: string) => chiefSwitchOn(env, chief, "auto_send");
 
 export async function chiefSwitches(env: Env, chief: string): Promise<Record<ChiefSwitch, boolean>> {
-  const { results } = await env.WP_OS_DB.prepare("SELECT key, value FROM chief_setting WHERE chief_id = ?1").bind(chief)
+  const { results } = await env.WP_OS_DB.prepare(`SELECT key, value FROM chief_setting WHERE chief_id = ?1
+      UNION ALL SELECT key, value FROM agent_wake_setting WHERE chief_id = ?1`).bind(chief)
     .all<{ key: string; value: string }>();
   const on = (key: ChiefSwitch) => results.some((r) => r.key === key && r.value === "1");
-  return { auto_send: on("auto_send"), watch: on("watch"), reminders_off: on("reminders_off") };
+  return { auto_send: on("auto_send"), watch: on("watch"), reminders_off: on("reminders_off"), fast_pickup_off: on("fast_pickup_off"), looks_off: on("looks_off") };
 }
 
 export async function setChiefSwitch(env: Env, chief: string, key: ChiefSwitch, on: boolean, by: string) {
-  await env.WP_OS_DB.prepare(`INSERT INTO chief_setting (chief_id, key, value, updated_by, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+  await env.WP_OS_DB.prepare(`INSERT INTO ${switchTable(key)} (chief_id, key, value, updated_by, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
       ON CONFLICT (chief_id, key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
     .bind(chief, key, on ? "1" : "0", by, new Date().toISOString()).run();
   await appendEvent(env, { eventType: `chief.${key}_${on ? "on" : "off"}`, actorType: "firm_user", actorId: by,

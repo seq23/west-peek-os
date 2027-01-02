@@ -4,6 +4,7 @@
  * own tables; nothing of Boss OS is read or moved. Pure judging: the service reads, this decides.
  */
 import { readPartnerSessionReport } from "./localJobs";
+import { WAKE } from "./agentWake";
 
 export const QUIET_AFTER_HOURS = 6; // The longest real claim wait measured (27 Dec 2026) was 3.2 h.
 export const STUCK_RUNS = 3;
@@ -13,12 +14,12 @@ export const COSTLY_FLOOR_RUNS = 150; // The busiest 24 hours measured (27 Dec 2
 export const COSTLY_HISTORY_DAYS = 14;
 
 export const CHIEF_HEALTH_KIND = "CHIEF_HEALTH" as const;
-export type ChiefCondition = "quiet" | "stuck" | "costly" | "grader";
+export type ChiefCondition = "quiet" | "stuck" | "costly" | "grader" | "asleep";
 /** `detail` is for whoever repairs it: times and counts only, never a title or anything a person wrote. */
 export type ChiefVerdict = { faulty: false } | { faulty: true; detail: string };
 
 export const chiefHealthTitle = (chief: string, condition: ChiefCondition): string =>
-  ({ quiet: `${chief} has gone quiet`, stuck: `${chief}'s last runs all failed`, costly: `${chief} is working far more than usual`, grader: `${chief}'s morning TEST failed` })[condition];
+  ({ quiet: `${chief} has gone quiet`, stuck: `${chief}'s last runs all failed`, costly: `${chief} is working far more than usual`, grader: `${chief}'s morning TEST failed`, asleep: `${chief} is not being woken` })[condition];
 
 const hoursSince = (iso: string, now: Date) => (now.getTime() - Date.parse(iso)) / 3_600_000;
 const FINE: ChiefVerdict = { faulty: false };
@@ -30,6 +31,18 @@ export function judgeTest(last: { failed: readonly string[]; at: string } | null
   if (!last?.failed.length) return FINE;
   if (now.getTime() - Date.parse(last.at) < TEST_SETTLES_MINUTES * 60_000) return null;
   return { faulty: true, detail: `The morning TEST of ${last.at} could not do: ${last.failed.join(", ")}.` };
+}
+
+/** `lookAt` is the oldest look filed since the last finished turn. */
+export function judgeAsleep(f: { checkOkAt: string | null; finishedAt: string | null; lookAt: string | null }, now: Date): ChiefVerdict {
+  if (f.checkOkAt && (now.getTime() - Date.parse(f.checkOkAt)) / 1000 > WAKE.checkSilentAlarmSeconds) {
+    return { faulty: true, detail: `The one-minute wake check last read everything at ${f.checkOkAt}.` };
+  }
+  const quietFor = f.finishedAt ? (now.getTime() - Date.parse(f.finishedAt)) / 1000 : Infinity;
+  if (f.lookAt && quietFor > WAKE.noLookAlarmSeconds && (now.getTime() - Date.parse(f.lookAt)) / 1000 > WAKE.lookAfterSeconds) {
+    return { faulty: true, detail: `No turn has finished since ${f.finishedAt ?? "the start"}, though a look was filed at ${f.lookAt}.` };
+  }
+  return FINE;
 }
 
 /** `wakeAt` is the newest daily wake that filed work and is older than the window. */
