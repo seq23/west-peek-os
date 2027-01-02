@@ -28,7 +28,8 @@ const owner = PARTNERS.find((p) => p.firstName === "Sequoia")!;
 const scooter = PARTNERS.find((p) => p.firstName === "Scooter")!;
 const front = `front-fixture@${owner.email.split("@")[1]}`;
 const NOW = new Date("2026-12-14T18:05:00.000Z");
-interface Fake { id: string; at: number; from: string; subject: string; body: string; extra?: Record<string, string> }
+let laterPagesFail = false;
+interface Fake { id: string; at: number; from: string; subject: string; body: string; archived?: boolean; label?: "sent" | "drafts" | "chats"; extra?: Record<string, string> }
 let t: TestDb;
 let env!: Env;
 let kv: Map<string, string>;
@@ -72,7 +73,13 @@ beforeAll(async () => {
     if (path === "messages") {
       const query = url.searchParams.get("q");
       const matches = mailbox.filter((m) => !query?.startsWith("rfc822msgid:") || query === `rfc822msgid:${headersOf(m)["Message-ID"]}`);
-      return Response.json({ messages: matches.sort((a, b) => b.at - a.at).map((m) => ({ id: m.id, threadId: `thread-${m.id}` })) });
+      // As Google does: newest first, a page at a time, from the second `after:` names, and in:inbox leaves out what was archived.
+      const after = Number(/\bafter:(\d+)/.exec(query ?? "")?.[1] ?? 0) * 1000;
+      const listed = matches.filter((m) => m.at >= after && !(m.label && query?.includes(`-in:${m.label}`)) && (!m.archived || !query?.includes("in:inbox"))).sort((a, b) => b.at - a.at);
+      const from = Number(url.searchParams.get("pageToken") ?? 0);
+      if (from && laterPagesFail) return new Response("down", { status: 503 });
+      const size = Math.min(50, Number(url.searchParams.get("maxResults") ?? 100));
+      return Response.json({ messages: listed.slice(from, from + size).map((m) => ({ id: m.id, threadId: `thread-${m.id}` })), ...(listed.length > from + size ? { nextPageToken: String(from + size) } : {}) });
     }
     if (/^threads\/thread-(?:capture|refused)-\d+$/.test(path) && url.searchParams.get("format") === "metadata" && threadMetadata) {
       return Response.json(threadMetadata);
@@ -85,7 +92,7 @@ beforeAll(async () => {
     return Response.json({ id: m.id, threadId: `thread-${m.id}`, internalDate: String(m.at), snippet: m.body.slice(0, 60), payload: { headers: Object.entries(headersOf(m)).map(([name, value]) => ({ name, value })) } });
   });
 });
-beforeEach(() => { kv.clear(); mailbox = []; googleDown = false; minted = []; sent = []; threadMetadata = null; });
+beforeEach(() => { laterPagesFail = false; kv.clear(); mailbox = []; googleDown = false; minted = []; sent = []; threadMetadata = null; });
 afterAll(async () => { vi.unstubAllGlobals(); await disposeTestDb(t); });
 
 const cardOf = async (id: string, owned = "aie_wyatt") => {
@@ -150,7 +157,9 @@ describe("new mail is worked once, by the front door", () => {
   it("only a message somebody wrote to the firm becomes work", () => {
     expect(writtenToUs(from("Ada <ada@acme.test>"), front)).toBe(true);
     expect(writtenToUs(from(owner.email, { precedence: "bulk" }), front), "a partner always counts").toBe(true);
-    for (const [f, extra] of [["Wren <wren@joinwestpeek.com>", {}], [front, {}], ["no-reply@acme.test", {}], ["hello@mercury.com", {}], ["ada@acme.test", { "list-unsubscribe": "<x>" }], ["ada@acme.test", { "auto-submitted": "auto-replied" }]] as const) {
+    // A person whose address only starts like one of those is still a person.
+    for (const f of ["Logina Ode <logina@acme.test>", "Otto <otto@acme.test>", "Cody <cody@acme.test>", "Ola <code-nation@gmail.test>", "Vi <verify-health@gmail.test>", "Lee <login.labs@gmail.test>", "Ty <codes@acme.test>"]) expect(writtenToUs(from(f), front), f).toBe(true);
+    for (const [f, extra] of [["Wren <wren@joinwestpeek.com>", {}], [front, {}], ["no-reply@acme.test", {}], ["login@studio.test", {}], ["sign-in@studio.test", {}], ["verify@studio.test", {}], ["hello@mercury.com", {}], ["ada@acme.test", { "list-unsubscribe": "<x>" }], ["ada@acme.test", { "auto-submitted": "auto-replied" }]] as const) {
       expect(writtenToUs(from(f, extra), front), f).toBe(false);
     }
   });
@@ -174,6 +183,42 @@ describe("new mail is worked once, by the front door", () => {
     expect(await seen()).toEqual(["msg-fake-1@fixture.test", "msg-new-01@fixture.test"]);
     expect(await t.db.prepare("SELECT stopped FROM owner_operating_control WHERE id = 1").first<number>("stopped"), "a forged sender is never the owner").toBe(0);
     expect(await sweepInfoInbox(env, new Date(later.getTime() + 5 * 60_000)), "nothing is worked twice").toEqual([]);
+  });
+
+  it("after a long outage works every email, the oldest first, and one a person already archived", async () => {
+    await sweepInfoInbox(env, NOW);
+    mailbox = [{ id: "msg-wait-1", at: NOW.getTime() + 500, from: "Bo <bo@acme.test>", subject: "Our deck", body: "Could you look at our deck?", archived: true },
+      ...Array.from({ length: 60 }, (_, i) => ({ id: `msg-note-${i}`, at: NOW.getTime() + 1000 * (i + 1), from: "hello@mercury.com", subject: "Notice", body: "A notice." }))];
+    const did: Array<{ id: string; did: string }> = [];
+    for (let tick = 1; tick <= 8; tick += 1) did.push(...(await sweepInfoInbox(env, new Date(NOW.getTime() + tick * 5 * 60_000))));
+    expect(did[0]).toEqual({ id: "msg-wait-1", did: "worked" });
+    expect(did.map((d) => d.id)).toEqual(["msg-wait-1", ...Array.from({ length: 60 }, (_, i) => `msg-note-${i}`)]);
+  });
+
+  const notes = (n: number, at: (i: number) => number): Fake[] => Array.from({ length: n }, (_, i) => ({ id: `msg-note-${i}`, at: at(i), from: "hello@mercury.com", subject: "Notice", body: "A notice." }));
+  const sweeps = async (from: number, to: number) => {
+    const did: string[] = [];
+    for (let tick = from; tick <= to; tick += 1) did.push(...(await sweepInfoInbox(env, new Date(NOW.getTime() + tick * 5 * 60_000))).map((d) => d.id));
+    return did;
+  };
+
+  it("loses nobody who wrote in the same second as the last one worked, and a full second never stops it", async () => {
+    await sweepInfoInbox(env, NOW);
+    const same = NOW.getTime() + 60_000;
+    mailbox = [...notes(70, () => same), { id: "msg-found-1", at: same + 1000, from: "Bo <bo@acme.test>", subject: "Our deck", body: "Could you look at our deck?" }];
+    const did = await sweeps(1, 9);
+    expect(did).toHaveLength(71);
+    expect(new Set(did).size, "and none twice").toBe(71);
+    expect(did.at(-1)).toBe("msg-found-1");
+  });
+
+  it("a later page that cannot be read moves nothing on, and sent mail, drafts and chats are never worked", async () => {
+    await sweepInfoInbox(env, NOW);
+    mailbox = [...notes(60, (i) => NOW.getTime() + 1000 * (i + 1)), ...(["sent", "drafts", "chats"] as const).map((label) => ({ id: `msg-${label}-1`, at: NOW.getTime() + 500, from: "Bo <bo@acme.test>", subject: "x", body: "x", label }))];
+    laterPagesFail = true;
+    await expect(sweepInfoInbox(env, new Date(NOW.getTime() + 5 * 60_000))).rejects.toThrow("503");
+    laterPagesFail = false;
+    expect(await sweeps(2, 9)).toEqual(Array.from({ length: 60 }, (_, i) => `msg-note-${i}`));
   });
 });
 
