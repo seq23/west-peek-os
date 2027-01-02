@@ -318,7 +318,7 @@ describe("his answer", () => {
     for (const m of ["10:30", "10:31", "11:30", "11:31"]) await tick(MON, m);
     const his1 = mail.filter((m) => m.to[0] === scooter.email && m.text.includes("did not answer in three days, so nothing went to Person 1"));
     expect(his1).toHaveLength(1);
-    expect(mail.filter((m) => m.to[0] === owner.email && m.subject.includes("your yes ran out"))).toHaveLength(1);
+    expect(await t.db.prepare("SELECT COUNT(*) AS n FROM notification WHERE title LIKE '%your yes ran out'").first<number>("n")).toBe(1);
     expect(out).toEqual([]);
     await answers("yes", MON, "13:00");
     expect(asks()).toBe(2);
