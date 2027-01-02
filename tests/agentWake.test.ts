@@ -504,7 +504,7 @@ describe("while West Peek's Claude is out", () => {
       await run("UPDATE subscription_seat_run SET status = 'REPORTED', output_text = ?2, reported_at = ?3 WHERE id = ?1", r.id, JSON.stringify({ phase: "SESSION", reply: "r", remember: [], ...report }), iso(900));
       await runPartnerSessionCard(env, await cardRow(id), at(900));
     };
-    const ok = (status: string) => ({ status: "ok", asks: [{ words: "a", status, why: "x", ...(status === "WAITING" ? { wait: { kind: "TIME", until: iso(90_000), why: "x" } } : {}) }] });
+    const ok = (status: string) => ({ status: "ok", asks: [{ words: "a", status, why: "x", ...(status === "WAITING" ? { wait: { who: "the bank", until: iso(90_000) } } : {}) }] });
     const spent = { status: "failed", reason: "every seat is out of usage", waits_seconds: 3600, asks: [] };
     const corrected = async () => {
       const id = await dailyCheck();
