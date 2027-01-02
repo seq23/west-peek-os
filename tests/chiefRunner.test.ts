@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { attachmentUrl, chiefChildEnvironment, chiefClaudeArgs, chiefCodexArgs, chiefToolServerMissing, codexToolsUnreachable, readChiefRunBudget, run, spawnCodex } from "../scripts/duties/partner-session.mjs";
 import { callChiefTool } from "../scripts/chiefs/workspace-client.mjs";
 import { codexSpentUsage } from "../scripts/duties/web-property-change.mjs";
+import { agyUsable } from "../scripts/lib/model-roles.mjs";
 import { maskPrivateInputs } from "../src/worker/ai/scrub";
 
 describe("chief runner", () => {
@@ -303,6 +304,34 @@ describe("chief runner", () => {
       });
       expect(outcome).toMatchObject({ status: "failed", model_unavailable: true, waits_seconds: 1800 });
     } finally {
+      await rm(jobDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { scenario: "one lane exits without a limit", claudeHours: 81, codexError: "fixture exit", waits: 1800 },
+    { scenario: "an attempted lane resets first", claudeHours: 81, codexError: "Usage limit reached. Resets in 2 hours.", waits: 7200 },
+    { scenario: "a skipped lane resets first", claudeHours: 81, codexError: "Usage limit reached. Resets in 3 hours.", agyReset: "9 Dec 14:45", waits: 2700 },
+    { scenario: "every known reset is far away", claudeHours: 81, codexError: "Usage limit reached. Resets in 8 hours.", waits: 14400 },
+  ])("sets the retry when $scenario", async ({ claudeHours, codexError, agyReset, waits }) => {
+    const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
+    const now = vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 11, 9, 14).getTime());
+    try {
+      const runCodex = vi.fn(async () => ({ code: 1, out: "", err: codexError }));
+      const runAgy = vi.fn();
+      const outcome = await run({ ...job, backup_lanes_on: true, no_paid_api: true }, { jobDir }, {
+        scooterWatch: () => "",
+        codexUsable: () => ({ ok: true }),
+        agyUsable: (group) => agyUsable(group, () => agyReset ? `Gemini Models\tWeekly Limit Remaining\t0%\t${agyReset}` : ""),
+        runClaude: async () => ({ code: 1, out: "", err: `Usage limit reached. Resets in ${claudeHours} hours.` }),
+        runCodex,
+        runAgy,
+      });
+      expect(runCodex).toHaveBeenCalledTimes(1);
+      expect(runAgy).not.toHaveBeenCalled();
+      expect(outcome).toMatchObject({ status: "failed", model_unavailable: true, waits_seconds: waits });
+    } finally {
+      now.mockRestore();
       await rm(jobDir, { recursive: true, force: true });
     }
   });

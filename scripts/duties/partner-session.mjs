@@ -37,6 +37,8 @@ import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const PROMPT_FILE = path.join(REPO_ROOT, "scripts", "duties", "partner-session-prompt.md");
 const PHASE = "SESSION";
+const SESSION_RETRY_SECONDS = 30 * 60;
+const MAX_SESSION_RESET_WAIT_SECONDS = 4 * 60 * 60;
 
 // ── Pure parts (self-tested) ─────────────────────────────────────────────────────────────────
 
@@ -853,7 +855,8 @@ export async function run(job, ctx, dependencies = {}) {
     const seatFor = (key) => seats[key] ?? (key.startsWith("agy:")
       ? { label: `${key.slice(4)} via agy`, invoke: (o) => runAgy({ ...o, model: key.slice(4), tools: chiefTools(job) }), spent: () => null, result: "agy-result-SESSION.json" } : null);
     const routing = [];
-    const limits = [];
+    const resetNotices = [];
+    let exitedWithoutLimit = false;
     // THE PLAN'S ORDER (chief_session.lanes, her ruling 14 Dec 2026). The owner's 18 Dec 2026 order: West Peek's seat,
     // its API key while it has credit, then her Codex and agy (a chief's seats unless her switch is off: the Worker stamps
     // it at the claim; a never-flipped switch reads on), then the Worker's Workers AI draft.
@@ -868,6 +871,7 @@ export async function run(job, ctx, dependencies = {}) {
       if (key.startsWith("agy:")) {
         const usable = (dependencies.agyUsable ?? agyUsable)(agyGroupOf(key.slice(4)));
         if (noTextMaterials || !usable.ok) {
+          if (!noTextMaterials && usable.resetNotice) resetNotices.push(usable.resetNotice);
           routing.push(noTextMaterials ? `${seat.label} skipped because this turn needs access to its materials.` : `${seat.label} skipped: ${usable.why}.`);
           continue;
         }
@@ -906,7 +910,8 @@ export async function run(job, ctx, dependencies = {}) {
           ...(seatNow.needsMac ? { needs_mac: true } : {}), routing: [...routing, `${seat.label} stopped after saving ${seatNow.saved} ask update(s).`] };
       }
       if (limit || turn.code !== 0) {
-        if (limit) limits.push(limit);
+        if (limit) resetNotices.push(limit);
+        else exitedWithoutLimit = true;
         // West Peek's API key with no credit (or a billing error) is not a stop: the next lane in the order takes the turn.
         const noCredit = key === "claude_api" && (turn.providerError === "billing_error" || (!turn.providerError && apiOutOfCredit(turn.err ?? "")));
         routing.push(`${seat.label} ${noCredit ? "has no credit left, so the next lane took over" : limit ? "was out of subscription usage" : "exited before producing a result"}.`);
@@ -919,8 +924,11 @@ export async function run(job, ctx, dependencies = {}) {
       return { ...settleBriefings(result, outcomes), ...(seatNow.needsMac ? { needs_mac: true } : {}), answered_by: key, routing: [...routing, `${seat.label} took the turn as ${reason}.`] };
     }
     if (signal.aborted) return { phase: PHASE, status: "failed", reason: "The session was stopped.", routing };
+    const wait = exitedWithoutLimit || !resetNotices.length
+      ? SESSION_RETRY_SECONDS
+      : Math.min(soonestReset(resetNotices), MAX_SESSION_RESET_WAIT_SECONDS);
     return { phase: PHASE, status: "failed", reason: "No seat in the plan's order could take the turn.", model_unavailable: true,
-      waits_seconds: limits.length ? soonestReset(limits) : 30 * 60, routing };
+      waits_seconds: wait, routing };
   } finally {
     // A turn that ended any other way still runs what it started here, while the lease and tool server are live.
     try { if (!signal.aborted) await tools?.drain?.((line) => progress(line)); } catch { /* the Worker's sweep closes it at its deadline */ }
