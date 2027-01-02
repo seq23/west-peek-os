@@ -747,7 +747,7 @@ export { claudeChildEnv };
 const MODEL_DENIED_TOOLS = ["Bash(*vault.mjs*)", "Bash(security:*)", "Bash(*west-peek-os/vault*)", "Bash(git push:*)", "Bash(gh pr create:*)"];
 let modelGitDir = null;
 /** `noPushEnv`'s folder for this process: the git config every model turn reads, outside every worktree. */
-const modelEnv = (env) => noPushEnv(env, (modelGitDir ??= mkdtempSync(path.join(tmpdir(), "porter-git-"))));
+const modelOptions = (options) => ({ ...options, env: noPushEnv(options.env, (modelGitDir ??= mkdtempSync(path.join(tmpdir(), "porter-git-")))) });
 
 /**
  * Run one model turn down ITS ROW of the one rule table (owner, 13 Nov 2026; `routeFor` and `runInOrder` in
@@ -1272,7 +1272,7 @@ async function spawnCodex({ prompt, cwd, addDirs, signal, onLine, phase }) {
   if (phase === "BUILD") prompt = `${prompt}${CODEX_BUILD_NOTE}`;
   return new Promise((resolve) => {
     let withheld = [];
-    const child = spawn("codex", codexExecArgs(writable), { cwd, stdio: ["pipe", "pipe", "pipe"], env: modelEnv(claudeChildEnv(process.env, (names) => (withheld = names))) });
+    const child = spawn("codex", codexExecArgs(writable), modelOptions({ cwd, stdio: ["pipe", "pipe", "pipe"], env: claudeChildEnv(process.env, (names) => (withheld = names)) }));
     onLine?.(strippedNote(withheld));
     let out = "";
     let err = "";
@@ -1376,7 +1376,7 @@ function spawnClaude({ prompt, model, cwd, addDirs, signal, onLine, claudeArgs }
       onLine?.(SEAT_TOKEN_MISSING_WHY);
       return resolve(cliResult(-1, "", SEAT_TOKEN_MISSING_WHY, []));
     }
-    const child = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: modelEnv(claudeSeatEnv(process.env, (names) => (withheld = names))) });
+    const child = spawn("claude", args, modelOptions({ cwd, stdio: ["pipe", "pipe", "pipe"], env: claudeSeatEnv(process.env, (names) => (withheld = names)) }));
     onLine?.(strippedNote(withheld));
     onLine?.(seatAccountNote(claudeSeatEnv(process.env, undefined, new Set())));
     let out = "";

@@ -203,7 +203,9 @@ export function commitCodexBuild({ cwd, branch, out, run, base = "main", stamp =
   delete o.reason;
   delete o.tag;
   const proof = [String(o.proof ?? "").trim(), `Committed by the West Peek OS runner, outside ${by.box} (${by.name} edited; git metadata is read-only to it).`].filter(Boolean).join("\n");
-  return { ok: true, result: { ...o, status: "ok", proof } };
+  // The PR says who edited, whether or not the seat wrote its own description.
+  const pr_body = String(o.pr_body ?? "").trim() || `${title}\n\nEdited by ${by.on}; committed and opened by the West Peek OS runner. Lands only through ~/bin/land on green.\n\n${proof.slice(0, 4000)}`;
+  return { ok: true, result: { ...o, status: "ok", proof, pr_body } };
 }
 
 /** Does the installed `codex exec --help` mention this flag? Injected `help` text keeps the test offline. */

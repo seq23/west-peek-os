@@ -228,14 +228,15 @@ describe("Codex edits; the runner commits, pushes and opens the PR — never mer
     }
   });
 
-  it("says agy, never Codex, when the edit was made by the walled agy seat", () => {
+  it("says agy, never Codex, when the edit was made by the walled agy seat", async () => {
     const s = scratch();
     try {
       writeFileSync(path.join(s.wt, "fix.txt"), "the change");
-      const fin = commitCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "ok", pr_title: "Make the flyers scroll" }, run: s.run, editor: "agy" });
-      expect(fin.ok).toBe(true);
-      if (!fin.ok) return;
-      const said = `${git(s.wt, "log", "-1", "--format=%B")} ${fin.result.proof} ${JSON.stringify(s.gh)}`;
+      const resultPath = path.join(s.root, "result.json");
+      writeFileSync(resultPath, JSON.stringify({ phase: "BUILD", status: "ok", pr_title: "Make the flyers scroll" }));
+      const shipped = await shipBuildTurn({ servedBy: "agy" }, { phase: "BUILD", resultPath, worktree: s.wt, branch: "work/wpc-probe", jobDir: s.root, check: async () => ({ ok: true }) }, { run: s.run });
+      expect(shipped?.ok).toBe(true);
+      const said = `${git(s.wt, "log", "-1", "--format=%B")} ${JSON.parse(readFileSync(resultPath, "utf8")).proof} ${JSON.stringify(s.gh)}`;
       expect(said).toContain("agy on her Google plan seat");
       expect(said).not.toContain("Codex");
     } finally {

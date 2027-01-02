@@ -35,6 +35,7 @@ export type PorterWaitKind =
   | "MAC_ASLEEP"
   | "SEAT_RESET"
   | "TRIED_AND_STOPPED"
+  | "PRIVATE_HELD"
   | "DNS_RECORD"
   | "DRIVE_EMPTY";
 
@@ -182,6 +183,11 @@ export const PORTER_WAITS: Record<PorterWaitKind, (f: PorterWaitFill) => PorterW
     clear: `nothing to email — put the files in the folder (shared with sequoia@westpeek.ventures) and they are loaded within ${DRIVE_RECHECK_MINUTES} minutes, day or night, no new email needed; if it is the wrong folder, reply with the right link`,
     selfClearing: true,
   }),
+  PRIVATE_HELD: (f) => ({
+    waiting: "a word from you",
+    why: `the privacy check stopped the work before it was published, and nothing was pushed: ${(f.why ?? "a private document was in what would have been published").slice(0, 450)}`,
+    clear: `reply ${q("changes:")} and ask for it without that document's words, figures and names, send a copy that can be read, or reply ${q("drop it")}`,
+  }),
   TRIED_AND_STOPPED: (f) => ({
     waiting: "a word from you",
     why: `I tried this ${f.what ?? "three times"} and could not finish: ${(f.why ?? "the run stopped on our side").slice(0, 300)}`,
@@ -190,6 +196,15 @@ export const PORTER_WAITS: Record<PorterWaitKind, (f: PorterWaitFill) => PorterW
 };
 
 export const PORTER_WAIT_KINDS = Object.keys(PORTER_WAITS) as PorterWaitKind[];
+
+/** The Mac's held-back stop, by its tag (`PRIVATE_HELD` in scripts/lib/push-checked.mjs; tests/privacyBeforePush.test.ts holds them equal). */
+export const PRIVATE_HELD_STOP = "NAMED STOP [PRIVATE_HELD]";
+
+/** What the check said, without the Mac's tag and its own advice: the wait says how to clear it. */
+export function privateHeldWhy(reason: string): string {
+  const said = reason.slice(reason.indexOf(PRIVATE_HELD_STOP) + PRIVATE_HELD_STOP.length).split(". What you can do:")[0];
+  return said.replace("Nothing was pushed:", "").trim();
+}
 
 /** The three parts, filled. */
 export function porterWait(kind: PorterWaitKind, fill: PorterWaitFill = {}): PorterWait {

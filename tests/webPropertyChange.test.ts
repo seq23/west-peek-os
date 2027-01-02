@@ -1496,6 +1496,23 @@ describe("the developer may direct any job with a work instruction, and with not
     expect((await rebuildOf(id))?.rebuild?.stage, "his own changes are never marked staged").toBeUndefined();
   });
 
+  /** 2 Jan 2027: the privacy check stops a push on the Mac. The partner hears which file, on the first try. */
+  it("a privacy stop before the push blocks on the first try and names the file; a check that could not run retries", async () => {
+    const id = await atPreview("held1", SCOOTER);
+    expect((await door(id, "rebuild the dashboard to the full scope")).status).toBe(200);
+    await tickFor(id);
+    await macReports(id, { phase: "BUILD", status: "failed", reason: "NAMED STOP [PRIVACY_CHECK_NOT_RUN] Nothing was pushed: the privacy check could not run" });
+    await tickFor(id);
+    expect((await card(id)).state, "could not look: it is tried again").not.toBe("BLOCKED");
+    await tickFor(id);
+    await macReports(id, { phase: "BUILD", status: "failed", reason: 'NAMED STOP [PRIVATE_HELD] Nothing was pushed: the private document itself "00-start/Orchard ledger" is in what would be pushed, at public/ledger.docx. Take it out, then rebuild. What you can do: reply "drop it". The held work stays on the Mac' });
+    await tickFor(id);
+    const held = await card(id);
+    expect(held.state).toBe("BLOCKED");
+    for (const said of ["Orchard ledger", "public/ledger.docx", "nothing was pushed", "drop it"]) expect(String(held.block_needed)).toContain(said);
+    expect(String(held.block_needed), "the Mac's tag and advice are not repeated to him").not.toMatch(/NAMED STOP|What you can do/);
+  });
+
   /** 14 Nov 2026: review findings for a developer rebuild that is queued (not waiting on a word) join it, still staged. */
   it("the tail door adds to a queued developer rebuild, keeping it staged and quiet; a job with no rebuild of hers is refused", async () => {
     const id = await atPreview("dev10", SCOOTER);
