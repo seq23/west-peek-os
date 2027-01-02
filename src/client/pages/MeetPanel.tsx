@@ -141,7 +141,7 @@ export function MeetPanel(): JSX.Element {
 
   return (
     <main className="surface-body room-standalone-shell meet-panel-shell" id="wp-surface" data-testid="meet-panel">
-      {me.loading ? (
+      {me.loading && !authed ? (
         <p className="muted small">Signing you in…</p>
       ) : !authed ? (
         <section className="card" data-testid="meet-panel-signin">

@@ -313,7 +313,7 @@ export function IdeasCard(props: { meName: string | null }): JSX.Element {
           {live.length} idea{live.length === 1 ? "" : "s"} · {picked} picked
         </span>
       </div>
-      {tlc.loading ? (
+      {tlc.loading && !data ? (
         <p className="state-empty">Reading the ideas…</p>
       ) : !data ? (
         <p className="state-empty">The ideas could not be read just now. Reload the page to try again.</p>
@@ -580,7 +580,7 @@ export function LearningClubPage(): JSX.Element {
     <section data-testid="learning-club-page">
       <RoomsLinks current="learning-club" />
 
-      {overview.loading ? (
+      {overview.loading && !data ? (
         <p className="state-empty">Loading The Learning Club…</p>
       ) : !data ? (
         <p className="state-empty">Could not load The Learning Club overview. Reload the page to try again.</p>
@@ -1465,7 +1465,7 @@ export function ResearchLibraryPage(): JSX.Element {
         </label>
       </div>
       {message && <p className="notice" role="status">{message}</p>}
-      {tlc.loading ? (
+      {tlc.loading && !data ? (
         <p className="state-empty">Reading the library…</p>
       ) : !data ? (
         <p className="state-empty">The library could not be read just now. Reload the page to try again.</p>

@@ -148,7 +148,7 @@ export function DeckPanel({ onNavigate }: { onNavigate?: (key: string) => void }
     }
   }
 
-  if (deck.loading) return <section className="card"><p className="muted small">Loading the deck…</p></section>;
+  if (deck.loading && !deck.data) return <section className="card"><p className="muted small">Loading the deck…</p></section>;
 
   /*
    * A REFUSAL AND A 404 ARRIVE AS A BODY, NOT AS NULL.

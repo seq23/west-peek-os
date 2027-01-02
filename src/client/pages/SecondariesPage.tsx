@@ -289,7 +289,7 @@ export function SecondariesPage({ onNavigate }: { onNavigate: (k: string) => voi
             {filter ? ` at ${stage(filter)?.label ?? filter}` : ""}
           </span>
         </div>
-        {state.loading ? (
+        {state.loading && !state.data ? (
           <p className="state-message">Loading…</p>
         ) : state.status !== null && state.status !== 200 ? (
           <p className="state-message" data-testid="secondaries-error">
@@ -319,7 +319,7 @@ export function SecondariesPage({ onNavigate }: { onNavigate: (k: string) => voi
             {filter ? ` at ${stage(filter)?.label ?? filter}` : ""}
           </span>
         </div>
-        {state.loading ? (
+        {state.loading && !state.data ? (
           <p className="state-message">Loading…</p>
         ) : sales.length > 0 ? (
           <ul className="deal-list" data-testid="secondaries-sales">
