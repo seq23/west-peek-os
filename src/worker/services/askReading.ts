@@ -46,6 +46,8 @@ export async function cardReading(
   card: { id: string; firm_scope: string; owner_id?: string | null },
   texts: ReadonlyArray<string | null | undefined>,
   read: SeatRead = chiefFirstRead,
+  /** Read `texts` even when every email on the card has a reading: words typed on the board since carry none. */
+  { typedToo = false }: { typedToo?: boolean } = {},
 ): Promise<CardReading> {
   try {
     const rows = (await env.WP_OS_DB.prepare("SELECT brief_json, partner_email FROM partner_understood WHERE work_card_id = ?1 AND brief_json IS NOT NULL ORDER BY rowid").bind(card.id)
@@ -72,7 +74,7 @@ export async function cardReading(
         .bind(cardId, hash, reading.privacy, reading.live, out.reader ?? null).run();
       return reading;
     };
-    if (missing) {
+    if (missing || typedToo) {
       const own = await chiefReads(card.id, texts);
       if (typeof own === "string") return { ok: false, reason: own };
       if (own) readings.push(own);

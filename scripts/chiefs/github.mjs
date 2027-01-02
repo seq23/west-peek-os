@@ -6,20 +6,28 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { CHIEF_TRAILERS, protectedChiefPath, stampedBy } from "./chief-signoff.mjs";
+import { CHECK_NOT_RUN, PRIVATE_HELD, pushChecked } from "../lib/push-checked.mjs";
 
 const exec = promisify(execFile);
 const SHA = /^[0-9a-f]{40}$/;
 const REPO = /^[a-z0-9_-][a-z0-9_.-]*\/[a-z0-9_-][a-z0-9_.-]*$/i;
 const SECRET_WORDS = /[\x00-\x1f\x7f]|(?:Ship-ready|Launch-ready|VERDICT)\s*:/i;
 const failure = (code) => ({ ok: false, code });
+/** The one door's stops, as the chief's tool says them. */
+const STOPPED = { [PRIVATE_HELD]: "PRIVATE_DRAFT", [CHECK_NOT_RUN]: "PRIVACY_CHECK_NOT_RUN" };
+
+/** Everything git and gh are given: this token and nothing else of the Mac's environment. */
+const cleanEnv = (token) => ({
+  HOME: homedir(), PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", GH_TOKEN: token,
+  GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1",
+  // A stalled transfer ends: the checked push has no clock of its own.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000", GIT_HTTP_LOW_SPEED_TIME: "18",
+});
 
 async function run(token, command, args, input, cwd) {
   const child = exec(command, args, {
     cwd, encoding: "utf8", maxBuffer: 2_000_000, timeout: 18_000,
-    env: {
-      HOME: homedir(), PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", GH_TOKEN: token,
-      GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1",
-    },
+    env: cleanEnv(token),
   });
   child.child.stdin.on("error", () => {});
   child.child.stdin.end(input ?? "");
@@ -118,6 +126,7 @@ export async function prepareChiefDraft(call, change, config, dependencies) {
     if (base !== head) return { ...failure("GITHUB_HEAD_CHANGED"), head };
     const trailer = CHIEF_TRAILERS[chief];
     const name = trailer.split(" ")[0];
+    const body = `Prepared by ${name}. An independent review is required.`;
     if (action === "draft") {
       await git(["read-tree", head]);
       try { await git(["apply", "--cached", "--whitespace=error", "-"], patch); }
@@ -138,8 +147,21 @@ export async function prepareChiefDraft(call, change, config, dependencies) {
     if (action === "draft") {
       if (!await isolated()) return failure("REPO_SETTINGS");
       if (!await recheck()) return failure("STALE_CHIEF_RUN");
-      await git(["push", "--no-verify", dst, `${head}:${ref}`]);
     }
+    // THE FORK IS PUBLIC, so the draft leaves by the one door a build's branch leaves by (lib/push-checked.mjs): the
+    // same privacy check reads every new commit, the title and the PR's words before anything is sent. A resume sends
+    // nothing and has its title read the same way. No check handed in is no push.
+    await git(["update-ref", ref, head]);
+    await git(["symbolic-ref", "HEAD", ref]);
+    await git(["remote", "add", "origin", dst]);
+    for (const [key, value] of [["core.hooksPath", "/dev/null"], ["credential.helper", ""], ["credential.helper", "!gh auth git-credential"]]) {
+      await git(["config", "--add", key, value]);
+    }
+    const sent = await (dependencies.push ?? pushChecked)({
+      cwd: scratch, branch, extraText: [title.trim(), body], env: cleanEnv(forkToken), alreadyPublic: [main],
+      check: (source) => dependencies.privacyCheck(source, scratch),
+    });
+    if (!sent.ok) return { ...failure(STOPPED[sent.tag] ?? "GITHUB_UNAVAILABLE"), detail: sent.reason };
     if (await tip() !== head) return failure("GITHUB_HEAD_CHANGED");
 
     let current = await pulls();
@@ -147,7 +169,7 @@ export async function prepareChiefDraft(call, change, config, dependencies) {
       if (!await isolated()) return failure("REPO_SETTINGS");
       if (!await recheck()) return failure("STALE_CHIEF_RUN");
       await execute(pullsToken, "gh", ["pr", "create", "--draft", `--repo=${project}`, "--base=main", `--head=${forkOwner}:${branch}`,
-        `--title=${title.trim()}`, `--body=Prepared by ${name}. An independent review is required.`]);
+        `--title=${title.trim()}`, `--body=${body}`]);
       current = await pulls();
     }
     if (current.length !== 1 || !matches(current[0], head)) return failure("GITHUB_PR_UNVERIFIED");

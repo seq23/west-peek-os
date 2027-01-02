@@ -23,10 +23,10 @@ export const CHECK_NOT_RUN = "NAMED STOP [PRIVACY_CHECK_NOT_RUN]";
 
 const PROTECTED = new Set(["", "main", "master", "HEAD"]);
 
-/** git with optional stdin; resolves with stdout, rejects with git's own words. */
-function git(cwd, args, input = null, env = null) {
+/** git with optional stdin; resolves with stdout, rejects with git's own words. `env` is the whole environment. */
+function git(cwd, args, input = null, env = process.env) {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", ["--no-replace-objects", "-c", "core.quotepath=false", ...args], { cwd, stdio: ["pipe", "pipe", "pipe"], env: env ? { ...process.env, ...env } : process.env });
+    const child = spawn("git", ["--no-replace-objects", "-c", "core.quotepath=false", ...args], { cwd, stdio: ["pipe", "pipe", "pipe"], env });
     const out = [];
     const err = [];
     let size = 0;
@@ -53,15 +53,15 @@ export function asAdded(name, text) {
 }
 
 /** "This head, minus everything any branch of the remote already holds", as git reads it, and the remote's branch names. */
-async function unpublished(cwd, head) {
-  await git(cwd, ["fetch", "-q", "--prune", "origin"]);
-  const heads = (await git(cwd, ["ls-remote", "--heads", "origin"])).split("\n").map((l) => l.trim().split("\t")).filter((p) => p.length === 2);
-  return { revs: [head, ...heads.map(([sha]) => `^${sha}`), ""].join("\n"), refs: new Set(heads.map(([, ref]) => ref)) };
+async function unpublished(run, head, alreadyPublic = []) {
+  await run(["fetch", "-q", "--prune", "origin"]);
+  const heads = (await run(["ls-remote", "--heads", "origin"])).split("\n").map((l) => l.trim().split("\t")).filter((p) => p.length === 2);
+  return { revs: [head, ...[...heads.map(([sha]) => sha), ...alreadyPublic].map((sha) => `^${sha}`), ""].join("\n"), refs: new Set(heads.map(([, ref]) => ref)) };
 }
 
 /** Everything the push would publish: { diff, blobs } — the added text of every commit, and every new file by its sha. */
-async function outgoing(cwd, revs, extraText) {
-  const commits = (await git(cwd, ["rev-list", "--ignore-missing", "--reverse", "--topo-order", "--parents", "--stdin"], revs)).split("\n").filter(Boolean).map((l) => l.split(" "));
+async function outgoing(run, revs, extraText) {
+  const commits = (await run(["rev-list", "--ignore-missing", "--reverse", "--topo-order", "--parents", "--stdin"], revs)).split("\n").filter(Boolean).map((l) => l.split(" "));
   // A merge of three or more has no two-sided automatic result to compare with, so its own edits cannot be read.
   if (commits.some((c) => c.length > 3)) throw new Error("a commit merges three or more branches, and what it adds cannot be read");
   let diff = "";
@@ -69,16 +69,16 @@ async function outgoing(cwd, revs, extraText) {
   if (commits.length) {
     const list = `${commits.map((c) => c[0]).join("\n")}\n`;
     const walk = ["log", "--no-walk=unsorted", "--stdin"];
-    diff = await git(cwd, [...walk, "-p", "-M", "--no-ext-diff", "--no-textconv", "--text", "--diff-merges=remerge", "--no-color", "--no-show-signature", "--src-prefix=a/", "--dst-prefix=b/", "--format="], list);
+    diff = await run([...walk, "-p", "-M", "--no-ext-diff", "--no-textconv", "--text", "--diff-merges=remerge", "--no-color", "--no-show-signature", "--src-prefix=a/", "--dst-prefix=b/", "--format="], list);
     // A photo's bytes hold no words and are compared whole by their sha, so its block is not read as text. The NUL test
     // keeps a text file that only carries a picture's name.
     diff = diff
       .split(/^(?=diff --git )/m)
       .filter((block) => !(/^diff --git .*\.(?:jpe?g|png|gif|webp|heic|heif|avif)\n/i.test(block) && block.includes("\0")))
       .join("");
-    const messages = await git(cwd, [...walk, "--no-patch", "--no-show-signature", "--format=%B"], list);
+    const messages = await run([...walk, "--no-patch", "--no-show-signature", "--format=%B"], list);
     diff = `${diff}\n${asAdded("commit message", messages)}`;
-    for (const line of (await git(cwd, ["rev-list", "--ignore-missing", "--objects", "--stdin"], revs)).split("\n")) {
+    for (const line of (await run(["rev-list", "--ignore-missing", "--objects", "--stdin"], revs)).split("\n")) {
       const at = line.indexOf(" ");
       if (at > 0 && line.slice(at + 1)) blobs.set(line.slice(0, at), line.slice(at + 1));
     }
@@ -91,8 +91,11 @@ async function outgoing(cwd, revs, extraText) {
  * Push `branch` to origin, only after `check({ diff, blobs })` has passed on exactly what would be published.
  * `check` answers as `privateProof` does: { ok, reason, unknown? }.
  * Returns { ok: true, head, line } or { ok: false, tag, reason, head }. Never pushes main.
+ * `env` is the whole environment git runs in (a caller with its own token passes nothing of this machine's);
+ * `alreadyPublic` names commits public elsewhere (a fork's upstream main), which are not read as new.
  */
-export async function pushChecked({ cwd, branch, check, extraText = [] }) {
+export async function pushChecked({ cwd, branch, check, extraText = [], env = process.env, alreadyPublic = [] }) {
+  const run = (args, input = null) => git(cwd, args, input, env);
   // A branch already on GitHub keeps what it had: only this round is said to be unpushed.
   let already = false;
   const refused = (tag, reason, head = null) => ({ ok: false, tag, head, reason: `${tag} Nothing was pushed${already ? " from this round (what the branch already had on GitHub is still there)" : ""}: ${reason}` });
@@ -102,12 +105,12 @@ export async function pushChecked({ cwd, branch, check, extraText = [] }) {
   let verdict;
   let nothingNew = false;
   try {
-    const on = (await git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])).trim();
+    const on = (await run(["symbolic-ref", "--quiet", "--short", "HEAD"])).trim();
     if (on !== branch) return refused("NAMED STOP [PUSH_REFUSED]", `the worktree is on "${on}", not the job's branch "${branch}"`);
-    head = (await git(cwd, ["rev-parse", "HEAD"])).trim();
-    const { revs, refs } = await unpublished(cwd, head);
+    head = (await run(["rev-parse", "HEAD"])).trim();
+    const { revs, refs } = await unpublished(run, head, alreadyPublic);
     already = refs.has(`refs/heads/${branch}`);
-    const { commits, ...read } = await outgoing(cwd, revs, extraText);
+    const { commits, ...read } = await outgoing(run, revs, extraText);
     source = read;
     // No new commit and the branch is already there (it may have moved on without us): there is nothing to send.
     nothingNew = commits === 0 && already;
@@ -120,11 +123,11 @@ export async function pushChecked({ cwd, branch, check, extraText = [] }) {
   try {
     // Exactly the commit that was read, never whatever the branch has become since.
     // No tags go with it: an annotated tag's words were never read.
-    await git(cwd, ["push", "-q", "--no-follow-tags", "origin", `${head}:refs/heads/${branch}`]);
+    await run(["push", "-q", "--no-follow-tags", "origin", `${head}:refs/heads/${branch}`]);
   } catch (err) {
     return { ok: false, tag: "NAMED STOP [PUSH_REFUSED]", head, reason: `NAMED STOP [PUSH_REFUSED] git could not push ${branch}: ${String(err instanceof Error ? err.message : err).slice(0, 300)}` };
   }
-  await git(cwd, ["branch", "-q", `--set-upstream-to=origin/${branch}`, branch]).catch(() => {});
+  await run(["branch", "-q", `--set-upstream-to=origin/${branch}`, branch]).catch(() => {});
   return { ok: true, head, line: verdict.line ?? null };
 }
 
@@ -135,7 +138,7 @@ export async function pushChecked({ cwd, branch, check, extraText = [] }) {
  */
 async function snapshot(cwd, ignored) {
   const index = path.join((await git(cwd, ["rev-parse", "--absolute-git-dir"])).trim(), "held-index");
-  const own = { GIT_INDEX_FILE: index };
+  const own = { ...process.env, GIT_INDEX_FILE: index };
   try {
     await git(cwd, ["read-tree", "HEAD"], null, own);
     await git(cwd, ["add", "-A"], null, own);
@@ -157,7 +160,7 @@ export async function holdBack(cwd, branch, head) {
   try {
     const ref = `refs/held/${branch}/${head.slice(0, 12)}`;
     await git(cwd, ["update-ref", ref, head]);
-    const mine = (await git(cwd, ["rev-list", "--ignore-missing", "--first-parent", "--reverse", "--stdin"], (await unpublished(cwd, head)).revs)).split("\n").filter(Boolean);
+    const mine = (await git(cwd, ["rev-list", "--ignore-missing", "--first-parent", "--reverse", "--stdin"], (await unpublished((args) => git(cwd, args), head)).revs)).split("\n").filter(Boolean);
     if (mine.length) {
       const base = `${mine[0]}^`;
       // Files the older commit tracks, the branch does not, and the folder holds. An ignored one is written over

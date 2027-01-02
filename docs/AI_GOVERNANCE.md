@@ -102,7 +102,10 @@ installed seats on a fixture-only Mac before enabling the broker.
 
 The chief GitHub broker requires an owner-reviewed base repository, an isolated
 fork with Actions disabled and separate credentials for the fork and draft PR
-creation. Sign-off reads metadata using the workflow on `main` and writes
+creation. A draft's branch leaves for the fork through
+`scripts/lib/push-checked.mjs`, and the site build's privacy check reads it,
+title and body included, over the files the chief's turn holds. No reading, or a
+file the turn does not hold when the partner asked for privacy, holds the draft. Sign-off reads metadata using the workflow on `main` and writes
 `chief-signoff` to the reviewed head. Chief-commissioned PRs need an independent
 owner-account comment naming the full head. Dispatcher-signed Wren review records
 bind the repository, PR, head and exact review line. Publishing and issuing those
