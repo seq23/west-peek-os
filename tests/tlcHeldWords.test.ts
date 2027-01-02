@@ -10,7 +10,7 @@ import { gmailReadStub } from "./helpers/gmailMailbox";
 import { THREE_PAGE_PDF } from "./helpers/tlcSamplesPdf";
 import type { Env } from "../src/worker/env";
 import { contentHashes } from "../src/worker/services/learningClub";
-import { applyBrandReplyApproval, decideBrandReplyInApp, sendReplyApprovals } from "../src/worker/services/tlcBrandReply";
+import { applyBrandReplyApproval, decideBrandReplyInApp, listReplyQueue, sendReplyApprovals } from "../src/worker/services/tlcBrandReply";
 import { buildSamples, renderPlannedSamples, type SamplesWriter } from "../src/worker/services/tlcSamples";
 import { handleTlcV2ReplyDecide } from "../src/worker/services/tlcOutreach";
 import { fallbackWords } from "../src/shared/tlc/samples";
@@ -190,6 +190,30 @@ describe("no yes yet: the words change, the email says so, and an older yes appr
     expect(res.status).toBe(400);
     expect((await row(s))!.state).not.toBe("SENT");
     expect(toBrand()).toHaveLength(0);
+  });
+
+  it("the Drafts Queue: the sample page changed while she looked, cover words the same: the yes is refused until she reads the new version", async () => {
+    const s = await seed("Same");
+    const shown = (await listReplyQueue(env)).find((q) => q.id === s.id)!;
+    const seen = await seenOf(s);
+    const before = await page(s);
+    await rewrite(async () => ({ ok: true, text: JSON.stringify({ ...fallbackWords(s.brand, TOPIC), segmentDoes: "every table wires the fixture in" }) }));
+    expect(await page(s)).not.toBe(before);
+    expect(await seenOf(s)).toBe(seen);
+    sends.length = 0;
+    const identity = { id: "fu_sequoia_taylor", email: "partner@example.test", fullName: "Partner", status: "ACTIVE", roles: ["MANAGING_PARTNER"], authorityScopes: [] };
+    const post = async (body: object) => {
+      const request = new Request("https://os.test/api", { method: "POST", body: JSON.stringify({ decision: "approve", seen, ...body }), headers: { "content-type": "application/json" } });
+      const res = await handleTlcV2ReplyDecide({ env, identity: identity as never, params: { id: s.id }, request } as never);
+      return { status: res.status, text: await res.text() };
+    };
+    for (const stale of [{ version: shown.version }, {}]) {
+      const out = await post(stale);
+      expect(out.status).toBe(409);
+      expect(out.text).toContain("the words changed while you looked at them");
+    }
+    expect(toBrand()).toHaveLength(0);
+    expect((await post({ version: shown.version + 1 })).text).not.toContain("the words changed");
   });
 
   it("a write that fails changes neither the page nor the draft, names the brand, and the next brand is still done", async () => {
