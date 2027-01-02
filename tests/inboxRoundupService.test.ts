@@ -384,6 +384,18 @@ describe("his answer", () => {
     expect(await sent()).toContain("March suits us better");
   });
 
+  it("changed, then left alone: a yes on the older email sends nothing, and a yes on the newest still sends it", async () => {
+    waiting(person(1)); await morning(MON);
+    model.his = his([[1, "change", "say March instead"]]); await answers("say March instead", MON, "09:40");
+    model.his = his([[1, "skip"]]); await answers("leave it", MON, "09:45");
+    expect(await t.db.prepare("SELECT state FROM inbox_offer").first<string>("state")).toBe("LEFT");
+    model.his = his([[1, "approve"]], { answer: "yes" }); await answers("yes to 1", MON, "09:50");
+    expect(out).toEqual([]);
+    expect(mail.at(-1)!.text).toContain("1. Not sent: I changed the reply to Person 1, Acme after that email.");
+    await answers("yes", MON, "09:55", { about: "inbox_offer" });
+    expect(out).toHaveLength(1);
+  });
+
   it("a change that could not be shown: his yes to the first email sends the first email's words", async () => {
     waiting(person(1)); await morning(MON);
     model.his = his([[1, "change", "say March instead"]]);
@@ -463,6 +475,21 @@ describe("his answer", () => {
     await answers("start", TUE, "12:00");
     await morning(WED);
     expect(roundups()).toHaveLength(2);
+  });
+
+  it("stop said in the very moment the email is about to leave still wins", async () => {
+    waiting(person(1));
+    const real = env.WP_OS_DB;
+    env.WP_OS_DB = new Proxy(real, { get: (d, k) => k === "batch" ? async (all: D1PreparedStatement[]) => {
+      const done = await real.batch(all);
+      if (await real.prepare("SELECT 1 AS x FROM inbox_roundup WHERE state = 'SENDING'").first())
+        await real.prepare("INSERT INTO chief_look_ahead_switch (chief_id, kind, on_, set_by, words, at) VALUES ('aie_wren', 'inbox_roundup', 0, 'test', 'stop', 'x') ON CONFLICT (chief_id, kind) DO UPDATE SET on_ = 0").run();
+      return done;
+    } : typeof d[k as keyof D1Database] === "function" ? (d[k as keyof D1Database] as (...x: unknown[]) => unknown).bind(d) : d[k as keyof D1Database] });
+    await morning(MON);
+    env.WP_OS_DB = real;
+    expect(roundups()).toEqual([]);
+    expect(await t.db.prepare("SELECT reason FROM inbox_roundup WHERE send_to IS NULL").first<string>("reason")).toBe("he said stop");
   });
 
   it("stop said between the gathering and eight o'clock still stops that morning's email", async () => {
@@ -571,7 +598,7 @@ describe("the TEST to Sequoia", () => {
   beforeEach(async () => { await t.db.prepare("DELETE FROM inbox_roundup").run(); });
 
   it("nothing goes to Scooter until a TEST has sent, and the TEST touches only the address it names", async () => {
-    waiting(person(1), person(2, { from: "Me <p2@side.test>", subject: "TEST hello" }));
+    waiting(person(1), person(2, { from: "Me <p2@side.test>", subject: "TEST hello" }), person(3, { subject: "TEST results from our pilot" }));
     model.offers["p2@side.test"] = offer(2);
     await morning(MON);
     expect(roundups()).toEqual([]);
@@ -584,6 +611,7 @@ describe("the TEST to Sequoia", () => {
     expect(r.map((m) => m.to)).toEqual([[owner.email]]);
     expect(r[0]!.subject).toBe("ACTION REQUIRED: TEST: 1 reply ready for info@");
     expect(r[0]!.text).not.toContain("Person 1");
+    expect(r[0]!.text, "a real sender whose subject happens to start with TEST").not.toContain("Person 3");
     expect(out).toEqual([]);
     model.his = his([[1, "approve"]], { answer: "yes" });
     await answers("yes", MON, "10:20", { from: owner });
