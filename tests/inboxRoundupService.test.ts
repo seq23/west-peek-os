@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { DECLINE_WORDS } from "../src/shared/work/inboxRoundup";
+import { parseInboundRead } from "../src/shared/intake/inboundRead";
 import type { Env } from "../src/worker/env";
 import { chiefCorrespondence } from "../src/worker/services/chiefCorrespondence";
 import { steerFromReply } from "../src/worker/services/emailThread";
@@ -19,16 +20,19 @@ import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers
 const model = vi.hoisted(() => ({ offers: {} as Record<string, Record<string, unknown> | null>, his: null as Record<string, unknown> | null, gate: {} as Record<string, unknown>, prompts: [] as string[] }));
 vi.mock("../src/worker/services/partnerUnderstood", async (original) => ({
   ...await original<typeof import("../src/worker/services/partnerUnderstood")>(),
-  FIRST_READERS: [{ name: "FIXTURE", read: async (_env: unknown, ask: { purpose: string }) => {
-    const answer = ask.purpose.includes("inbound email") ? model.his : model.gate;
-    return answer ? { ok: true, text: JSON.stringify(answer) } : { ok: false, text: "" };
-  } }],
+  FIRST_READERS: [{ name: "FIXTURE", read: async () => ({ ok: true, text: JSON.stringify(model.gate) }) }],
   confidentialSeatRead: async (_env: unknown, ask: { prompt: string }) => {
     model.prompts.push(ask.prompt);
     const who = Object.keys(model.offers).find((a) => ask.prompt.includes(`(${a})`));
     const answer = who ? model.offers[who] : null;
     return answer ? { ok: true, text: JSON.stringify(ask.prompt.includes("THE PARTNER'S CHANGE:") ? { ...answer, reply: "Hi there, thank you for writing. March suits us better, if it suits you." } : answer) } : { ok: false, text: "" };
   },
+}));
+
+// The one reader of every reply: its own shape and parser, with a stand-in for the model's words.
+vi.mock("../src/worker/services/inboundRead", async (original) => ({
+  ...await original<typeof import("../src/worker/services/inboundRead")>(),
+  readInbound: async () => ({ read: model.his ? parseInboundRead(JSON.stringify(model.his), "FIXTURE") : null, tried: [], sender: "PARTNER" }),
 }));
 
 const owner = PARTNERS.find((p) => p.firstName === "Sequoia")!, scooter = PARTNERS.find((p) => p.firstName === "Scooter")!;
@@ -137,10 +141,11 @@ describe("the one email", () => {
   });
 
   it("no weekend and no holiday: Friday night's email comes on the next working day", async () => {
-    waiting(person(1, { at: at("2027-01-15", "21:00").getTime() }));
-    for (const day of ["2027-01-16", "2027-01-17", "2027-01-18"]) await morning(day);
+    // Memorial Day weekend: the Monday is a holiday too.
+    waiting(person(1, { at: at("2027-05-28", "21:00").getTime() }));
+    for (const day of ["2027-05-29", "2027-05-30", "2027-05-31"]) await morning(day);
     expect(mail).toEqual([]);
-    await morning("2027-01-19");
+    await morning("2027-06-01");
     expect(roundups()).toHaveLength(1);
   });
 
@@ -221,7 +226,7 @@ describe("his answer", () => {
     await answers("yes to 1, tell 2 no thanks", MON, "09:40");
     await tick(MON, "09:41"); await tick(MON, "09:52");
     expect(out).toHaveLength(2);
-    const [yes, no] = out;
+    const [yes, no] = [...out].sort((a, b) => String(a.threadId).localeCompare(String(b.threadId)));
     expect(yes!.threadId).toBe("thread-msg-person-1");
     expect(yes!.raw).toContain("In-Reply-To: <msg-person-1@fixture.test>");
     const shown = (await t.db.prepare("SELECT body FROM inbox_offer WHERE n = 1").first<string>("body"))!;
