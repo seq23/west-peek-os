@@ -440,6 +440,13 @@ Every number is in `WAKE` (`src/shared/work/agentWake.ts`).
   health card "is not being woken". It is read by the hourly check, so it can be up to an hour later than those.
 - **Switches** (`agent_wake_setting`, set through the chief settings route): `fast_pickup_off` goes back to a
   3-minute silent Mac and 10 minutes for everything; `looks_off` files no looks.
+- **While West Peek's Claude is out** (a `claude_code` row of `subscription_seat_device` with `exhausted_until` ahead):
+  the GitHub runner is never rung for, and never claims, a chief session, because Claude is the only model it has. A
+  partner's ask, a high card, an alert or a deadline goes to the Mac at once, which takes it with Codex or
+  Antigravity; with the Mac asleep it waits there and the card says so. A routine session (a daily check, a look)
+  waits on every lane, its card saying until when, and no look is filed. A waiting session is not closed as unclaimed,
+  and raises no "not being woken" or "has gone quiet" card for the wait. A GitHub run that finds no model hands the
+  session back to the Mac in a minute. A report from another engine no longer clears the spent mark.
 - **Judging it** (8 Jan 2027): `event_record` rows `agent.wake` (reason `event` or `check`) and `agent.look`.
 
 ## What reaches the owner's inbox (26 Dec 2026)

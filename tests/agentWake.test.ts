@@ -7,7 +7,9 @@ import { macIsAway, ringForSession } from "../src/worker/services/runnerKick";
 import { GITHUB_DEVICE } from "../src/worker/services/githubDoorbell";
 import { setChiefSwitch } from "../src/worker/services/chiefReplies";
 import { sweepChiefHealth } from "../src/worker/services/chiefHealth";
-import { runPartnerSessionCard } from "../src/worker/services/partnerSession";
+import { openPartnerSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
+import { chiefSessionFor } from "../src/shared/work/chiefOfStaff";
+import { appendEvent } from "../src/worker/events";
 import { judgeAsleep } from "../src/shared/work/chiefHealth";
 import { WAKE } from "../src/shared/work/agentWake";
 import { PARTNERS } from "../src/shared/registry/partners";
@@ -416,5 +418,154 @@ describe("the asleep alarm", () => {
     await sweepChiefHealth(env, at(3600));
     await sweepChiefHealth(env, at(7200));
     expect(await cards()).toBe(1);
+  });
+});
+
+describe("while West Peek's Claude is out", () => {
+  beforeEach(onlyWren);
+  const UNTIL = "2027-01-08T06:00:00.000Z"; // Friday 8 January, midnight Central
+  const principal = chiefSessionFor("aie_wren")!.principal.email;
+  /** As a seat claimer marks it. Call after macSeenAt, which replaces the device row. */
+  const claudeOut = (until: string = UNTIL) =>
+    run("INSERT INTO subscription_seat_device (seat, device_id, last_seen_at, exhausted_until) VALUES ('claude_code', ?1, ?2, ?3) ON CONFLICT(seat, device_id) DO UPDATE SET exhausted_until = ?3", MAC, iso(0), until);
+  const spentUntil = async () => (await first<{ until: string | null }>("SELECT exhausted_until AS until FROM subscription_seat_device WHERE device_id = ?1", MAC))!.until;
+  const cardRow = async (id: string) =>
+    (await first<never>("SELECT id, title, kind, owner_id, state, COALESCE(work_attempts,0) AS work_attempts, firm_scope, requested_by_email, next_action FROM work_card WHERE id = ?1", id))!;
+  const cardNow = async (id: string) => (await first<{ state: string; next_action: string | null }>("SELECT state, next_action FROM work_card WHERE id = ?1", id))!;
+  const runOf = async (cardId: string) =>
+    (await first<{ id: string; status: string; job_json: string }>("SELECT id, status, job_json FROM subscription_seat_run WHERE work_card_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1", cardId))!;
+  /** A card whose session is filed from a schedule: nobody asked for it. */
+  async function dailyCheck(): Promise<string> {
+    const id = await card({ asked: null });
+    await openPartnerSession(env, { cardId: id, request: "The daily check", requestedBy: principal, firmScope: "west-peek", source: "SCHEDULE" });
+    return id;
+  }
+
+  it("gives no chief session to GitHub, rung or claimed, and leaves a partner's ask to the Mac", async () => {
+    const id = await queued(await card());
+    await claudeOut();
+    expect(await ring(id, 200)).toBe("not now");
+    expect(github).not.toHaveBeenCalled();
+    expect(await claim("github", 200)).toBeNull();
+    expect((await claim("mac", 200))?.id).toBe(id);
+  });
+
+  it("holds routine work on every lane until Claude is back", async () => {
+    const id = await queued(await card({ asked: null }));
+    await claudeOut(iso(3600));
+    expect(await claim("mac", 700)).toBeNull();
+    expect(await claim("github", 700)).toBeNull();
+    expect((await claim("mac", 3601))?.id).toBe(id);
+  });
+
+  it("sends a card holding an alert to the Mac at once", async () => {
+    const alerted = await card({ asked: null });
+    const id = await queued(alerted);
+    await appendEvent(env, { eventType: "alert.raised", actorType: "system", actorId: "fixture", objectType: "work_card", objectId: alerted, firmScope: "west-peek", payload: {} });
+    await claudeOut();
+    expect((await claim("mac", 200))?.id).toBe(id);
+  });
+
+  it("sends a card with a deadline to the Mac at once", async () => {
+    const due = await card({ asked: null });
+    const id = await queued(due);
+    await run("UPDATE work_card SET due_at = ?2 WHERE id = ?1", due, iso(7200));
+    await claudeOut();
+    expect((await claim("mac", 200))?.id).toBe(id);
+  });
+
+  it("says on a routine card when Claude is back, and takes the line off once it is", async () => {
+    const id = await dailyCheck();
+    await claudeOut();
+    const back = /^Waiting until West Peek’s Claude is back, Fri, Jan 8.*12:00\sAM Central\.$/;
+    expect((await runPartnerSessionCard(env, await cardRow(id), at(0))).detail).toMatch(back);
+    expect((await cardNow(id)).next_action).toMatch(back);
+    const again = await runPartnerSessionCard(env, await cardRow(id), at(600));
+    expect(again).toMatchObject({ held: true, blocked: false });
+    expect(again.detail).toMatch(back);
+    await run("UPDATE subscription_seat_device SET exhausted_until = NULL");
+    await runPartnerSessionCard(env, await cardRow(id), at(1200));
+    expect((await cardNow(id)).next_action).toBe("The session is queued for the Mac.");
+  });
+
+  it("names the sleeping Mac on an important ask, which waits and is never marked failed", async () => {
+    const id = await card({ asked: principal });
+    await claudeOut();
+    const out = await runPartnerSessionCard(env, await cardRow(id), at(600));
+    expect(out).toMatchObject({ held: true, blocked: false, finished: false });
+    const asleep = /^West Peek’s Claude is out until Fri, Jan 8.*and the Mac is asleep\. This waits for the Mac, which takes it with Codex or Antigravity\.$/;
+    expect(out.detail).toMatch(asleep);
+    await reapSeatRuns(env, at(2 * 86400));
+    await runPartnerSessionCard(env, await cardRow(id), at(2 * 86400));
+    expect((await runOf(id)).status).toBe("QUEUED");
+    const seen = await cardNow(id);
+    expect(seen.state).not.toMatch(/BLOCKED|CANCELLED/);
+    expect(seen.next_action).toMatch(asleep);
+    await macSeenAt(2 * 86400);
+    await claudeOut();
+    expect((await runPartnerSessionCard(env, await cardRow(id), at(2 * 86400 + 30))).detail).toMatch(/and this is queued for the Mac, which takes it with Codex or Antigravity\.$/);
+  });
+
+  it("does not close a waiting session as unclaimed, in the outage or the minute it ends", async () => {
+    const waiting = await card({ asked: null });
+    const id = await queued(waiting);
+    const until = 2 * 86400;
+    await claudeOut(iso(until));
+    await reapSeatRuns(env, at(30 * 3600));
+    expect((await runOf(waiting)).status).toBe("QUEUED");
+    await reapSeatRuns(env, at(until + 60));
+    expect((await runOf(waiting)).status).toBe("QUEUED");
+    expect((await claim("mac", until + 120))?.id).toBe(id);
+  });
+
+  it("hands a session GitHub found no model for back to the Mac in a minute, not at the reset", async () => {
+    const id = await card({ asked: principal });
+    await runPartnerSessionCard(env, await cardRow(id), at(0));
+    const parked = await runOf(id);
+    expect((await claim("github", 200))?.id).toBe(parked.id);
+    const report = { phase: "SESSION", status: "failed", reason: "no model", model_unavailable: true, waits_seconds: 1800 };
+    expect((await reportRun(env, { runId: parked.id, deviceId: GITHUB_DEVICE, outputText: JSON.stringify(report) }, at(260))).accepted).toBe(true);
+    await runPartnerSessionCard(env, await cardRow(id), at(300));
+    const lease = await first<{ lease_until: string | null }>("SELECT lease_until FROM work_card WHERE id = ?1", id);
+    await runPartnerSessionCard(env, await cardRow(id), at(400));
+    const next = await runOf(id);
+    expect(next.id).not.toBe(parked.id);
+    expect(next.status).toBe("QUEUED");
+    expect(JSON.parse(next.job_json).github_barred_until).toBe(iso(300 + 1800));
+    expect(lease?.lease_until ?? iso(0)).toBeLessThanOrEqual(iso(360));
+    expect(await ring(next.id, 900)).toBe("not now");
+    expect(await claim("github", 900)).toBeNull();
+    expect((await claim("mac", 900))?.id).toBe(next.id);
+  });
+
+  it("keeps the spent mark when a session another engine answered reports", async () => {
+    const id = await queued(await card());
+    await macSeenAt(0);
+    await claudeOut();
+    expect((await claim("mac", 10))?.id).toBe(id);
+    expect((await reportRun(env, { runId: id, deviceId: MAC, outputText: JSON.stringify({ phase: "SESSION", status: "ok" }) }, at(60))).accepted).toBe(true);
+    expect(await spentUntil()).toBe(UNTIL);
+  });
+
+  it("raises no quiet alarm for routine work that is waiting, and one for an ask nobody takes", async () => {
+    const cards = () => count("SELECT COUNT(*) AS n FROM work_card WHERE kind = 'CHIEF_HEALTH' AND owner_id = 'aie_wren'");
+    const id = await queued(await card({ asked: null }));
+    await claudeOut();
+    await sweepChiefHealth(env, at(86400));
+    expect(await cards()).toBe(0);
+    await run("UPDATE work_card SET requested_by_email = ?2 WHERE id = (SELECT work_card_id FROM subscription_seat_run WHERE id = ?1)", id, principal);
+    await sweepChiefHealth(env, at(86400 + 3600));
+    expect(await cards()).toBe(1);
+  });
+
+  it("files no look, and raises no asleep alarm for the ones it did not file", async () => {
+    await claudeOut();
+    expect((await sweepAgentWake(env, at(WAKE.lookAfterSeconds + 60))).looks).toEqual([]);
+    await appendEvent(env, { eventType: "agent.look", actorType: "system", actorId: "fixture", objectType: "ai_employee", objectId: "aie_wren", firmScope: "west-peek", payload: { at: iso(0) } });
+    const done = await queued(await card({ state: "DONE" }));
+    await run("UPDATE subscription_seat_run SET status = 'REPORTED', reported_at = ?2, output_text = ?3 WHERE id = ?1", done, iso(-WAKE.noLookAlarmSeconds - 60), JSON.stringify({ phase: "SESSION", status: "ok" }));
+    await sweepAgentWake(env, at(WAKE.lookAfterSeconds + 60));
+    await sweepChiefHealth(env, at(WAKE.lookAfterSeconds + 120));
+    expect(await count("SELECT COUNT(*) AS n FROM work_card WHERE kind = 'CHIEF_HEALTH' AND owner_id = 'aie_wren'")).toBe(0);
   });
 });

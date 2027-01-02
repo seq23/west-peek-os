@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { OPERATIONS_ENABLED } from "../services/chiefControls";
-import { kickGithubRunner, macIsAway, ringForSession } from "../services/runnerKick";
+import { claudeOutUntil, kickGithubRunner, macIsAway, ringForSession } from "../services/runnerKick";
+import { CHIEF_SESSION_RUN, IMPORTANT_SESSION } from "../../shared/work/agentWake";
 import { LOOK_RUN_LAST } from "../../shared/work/agentWake";
 import { LOCAL_JOB_QUEUE_SECONDS, laneCondition, readPartnerSessionReport, type ClaimLane } from "../../shared/work/localJobs";
 import chiefRunnerFailures from "../../shared/ai/chiefRunnerFailures.json";
@@ -707,6 +708,12 @@ export async function claimRun(
   const kindPlaceholders = kinds.map((_, i) => `?${seats.length + i + 1}`).join(", ");
   // The GitHub lane does not wait out its fallback when the Mac is known to be away (services/runnerKick.ts).
   const macAway = lane === "github" && (await macIsAway(env, now));
+  // WHILE CLAUDE IS OUT: the GitHub runner takes no chief session (Claude is the only model it has), and a routine one
+  // waits on every lane. A partner's ask, an alert or a deadline goes to the Mac, which has Codex and Antigravity.
+  const claudeOut = await claudeOutUntil(env, now);
+  const heldBack =
+    (claudeOut ? ` AND NOT (${CHIEF_SESSION_RUN}${lane === "github" ? "" : ` AND NOT ${IMPORTANT_SESSION}`})` : "") +
+    (lane === "github" ? ` AND COALESCE(json_extract(job_json, '$.github_barred_until'), '') <= '${now.toISOString()}'` : "");
   for (let attempt = 0; attempt < 5; attempt++) {
     /*
      * A RUN THAT CARRIES FILES (0249) IS CLAIMABLE ONLY BY THE DEVICE THAT PROVED IT CAN READ EVERY KIND IN IT, ON THAT
@@ -717,7 +724,7 @@ export async function claimRun(
     const candidates =
       (
         await env.WP_OS_DB.prepare(
-          `SELECT id, seat, attachments_json FROM subscription_seat_run WHERE ${OPERATIONS_ENABLED} AND status = 'QUEUED' AND seat IN (${placeholders}) AND run_kind IN (${kindPlaceholders})${canSearch ? "" : " AND needs_search = 0"}${laneCondition(lane, now.toISOString(), macAway)} ORDER BY ${LANDING_FIRST}, ${PARTNER_ASK_FIRST}, ${LOOK_RUN_LAST}, created_at ASC LIMIT 25`,
+          `SELECT id, seat, attachments_json FROM subscription_seat_run WHERE ${OPERATIONS_ENABLED} AND status = 'QUEUED' AND seat IN (${placeholders}) AND run_kind IN (${kindPlaceholders})${canSearch ? "" : " AND needs_search = 0"}${laneCondition(lane, now.toISOString(), macAway)}${heldBack} ORDER BY ${LANDING_FIRST}, ${PARTNER_ASK_FIRST}, ${LOOK_RUN_LAST}, created_at ASC LIMIT 25`,
         )
           .bind(...seats, ...kinds)
           .all<{ id: string; seat: string; attachments_json: string | null }>()
@@ -861,10 +868,12 @@ export async function reportRun(
   if (row?.run_kind === "LOCAL_JOB") await workSweepDueNow(env, now);
   if (ok) {
     // A real answer proves the plan has usage again; do not make it wait out a cooldown it no longer needs.
-    const seatRow = await env.WP_OS_DB.prepare("SELECT seat FROM subscription_seat_run WHERE id = ?1")
+    const seatRow = await env.WP_OS_DB.prepare("SELECT seat, run_kind FROM subscription_seat_run WHERE id = ?1")
       .bind(input.runId)
-      .first<{ seat: string }>();
-    if (seatRow) await clearSeatExhaustion(env, seatRow.seat, input.deviceId);
+      .first<{ seat: string; run_kind: string }>();
+    // A LOCAL_JOB proves nothing about the seat it is filed under: the duty runs its own chain, so Codex or
+    // Antigravity may have answered. Clearing on it called a spent Claude back (1 Jan 2027). The mark expires by itself.
+    if (seatRow && seatRow.run_kind !== "LOCAL_JOB") await clearSeatExhaustion(env, seatRow.seat, input.deviceId);
   }
   return { accepted: true, detail: ok ? "recorded" : "recorded as a failure" };
 }
@@ -1083,8 +1092,24 @@ export async function reapSeatRuns(env: Env, now: Date = new Date()): Promise<Re
     }
 
     // QUEUED, and nobody has taken it.
-    const createdMs = Date.parse(row.created_at);
+    let createdMs = Date.parse(row.created_at);
     if (row.run_kind === "LOCAL_JOB") {
+      // A CHIEF SESSION WAITING OUT CLAUDE IS NOT STALE: it is stamped with when Claude is back and its clock starts
+      // there, so a long outage never closes it as unclaimed, and nothing reads it as stuck the minute Claude returns.
+      const job = readJob(row.job_json);
+      if (job?.card_kind === "PARTNER_SESSION") {
+        const out = await claudeOutUntil(env, now);
+        if (out) {
+          if (job.claude_out_until !== out) {
+            await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET job_json = json_set(job_json, '$.claude_out_until', ?2) WHERE id = ?1 AND status = 'QUEUED'")
+              .bind(row.id, out)
+              .run();
+          }
+          continue;
+        }
+        const back = Date.parse(job.claude_out_until ?? "");
+        if (back > createdMs) createdMs = back;
+      }
       // A card is not a run: a job waits for the Mac to wake, up to the ceiling the kind set on
       // the row (`job_json.queue_max_seconds`), and the card's own runner blocks it after that.
       // Never short of a Mac left asleep overnight: today's LOCAL_JOB_QUEUE_SECONDS is the floor for an older, shorter one.
@@ -1112,6 +1137,14 @@ export async function reapSeatRuns(env: Env, now: Date = new Date()): Promise<Re
   // Files parked for runs that have ended (0249) are deleted whatever ended them.
   await clearEndedAttachments(env, now);
   return out;
+}
+
+function readJob(jobJson: string | null): { card_kind?: string; claude_out_until?: string } | null {
+  try {
+    return JSON.parse(jobJson ?? "null");
+  } catch {
+    return null;
+  }
 }
 
 /** The queue ceiling a LOCAL_JOB carries on its own payload; the answer queue's ten minutes otherwise. */

@@ -101,6 +101,17 @@ export const QUEUED_SESSION =
 export type RingResult = "rung" | "not now" | "no token" | `refused ${number}` | "unreachable" | "unknown";
 
 /**
+ * Until when West Peek's Claude is out of usage, as its seat claimers marked it (one plan, so any machine's mark
+ * counts); null while it is not. A failed read throws, so no caller ever treats unknown as "Claude is there".
+ */
+export async function claudeOutUntil(env: Env, now: Date): Promise<string | null> {
+  const row = await env.WP_OS_DB.prepare("SELECT MAX(exhausted_until) AS until FROM subscription_seat_device WHERE seat = 'claude_code' AND exhausted_until > ?1")
+    .bind(now.toISOString())
+    .first<{ until: string | null }>();
+  return row?.until ?? null;
+}
+
+/**
  * THE DOORBELL: start one GitHub run for one queued partner session, when the Mac is away or the session has waited its
  * handoff (urgent: WAKE.urgentHandoffSeconds; routine: WAKE.routineHandoffSeconds). The Mac may still claim it first:
  * the claim is one conditional write, so exactly one of them gets it. ONE RING PER RUN: the ring is taken by a
@@ -111,10 +122,13 @@ export type RingResult = "rung" | "not now" | "no token" | `refused ${number}` |
 export async function ringForSession(env: Env, runId: string, now: Date = new Date(), fetchImpl: Fetch = fetch): Promise<RingResult> {
   try {
     const run = await env.WP_OS_DB.prepare(
-      `SELECT created_at, github_rung_at, github_ring_error, ${URGENT_SESSION} AS urgent, ${FAST_PICKUP_ON} AS fast
+      `SELECT created_at, github_rung_at, github_ring_error, json_extract(job_json, '$.github_barred_until') AS barred, ${URGENT_SESSION} AS urgent, ${FAST_PICKUP_ON} AS fast
          FROM subscription_seat_run WHERE id = ?1 AND ${QUEUED_SESSION}`,
-    ).bind(runId).first<{ created_at: string; github_rung_at: string | null; github_ring_error: string | null; urgent: number; fast: number }>();
+    ).bind(runId).first<{ created_at: string; github_rung_at: string | null; github_ring_error: string | null; urgent: number; fast: number; barred: string | null }>();
     if (!run) return "not now";
+    // Claude is out, or this session already found no model on GitHub: the runner has nothing to run it on, and the
+    // Mac (Codex, then Antigravity) keeps it.
+    if ((run.barred && run.barred > now.toISOString()) || (await claudeOutUntil(env, now))) return "not now";
     if (run.github_rung_at && !run.github_ring_error) return await ringAgainIfNothingStarted(env, runId, run.github_rung_at, run.fast === 1, now, fetchImpl);
     const wait = run.urgent === 1 && run.fast === 1 ? WAKE.urgentHandoffSeconds : WAKE.routineHandoffSeconds;
     const waited = now.getTime() - Date.parse(run.created_at) >= wait * 1000;

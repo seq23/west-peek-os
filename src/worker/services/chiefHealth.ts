@@ -8,7 +8,8 @@ import {
   CHIEF_HEALTH_KIND, COSTLY_HISTORY_DAYS, QUIET_AFTER_HOURS, STUCK_RUNS, chiefHealthTitle, judgeAsleep, judgeCostly, judgeQuiet, judgeStuck,
   type ChiefCondition, type ChiefVerdict,
 } from "../../shared/work/chiefHealth";
-import { TURN_FINISHED } from "../../shared/work/agentWake";
+import { CHIEF_SESSION_RUN, IMPORTANT_SESSION, TURN_FINISHED } from "../../shared/work/agentWake";
+import { claudeOutUntil } from "./runnerKick";
 import { employeeCommittedUsd } from "../ai/spend";
 import type { Env } from "../env";
 import { appendEvent, claimEvent } from "../events";
@@ -26,7 +27,12 @@ const AGAIN_AFTER = 12 * HOUR;
 
 async function quiet(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict> {
   const db = env.WP_OS_DB;
-  const queued = await db.prepare("SELECT MIN(created_at) AS at FROM subscription_seat_run WHERE ai_employee_id = ?1 AND status = 'QUEUED'")
+  // A routine session waiting for Claude is waiting on purpose; its age starts when Claude is back. An important one
+  // still counts, so it is seen.
+  const out = await claudeOutUntil(env, now);
+  const routine = `(${CHIEF_SESSION_RUN} AND NOT ${IMPORTANT_SESSION})`;
+  const queued = await db.prepare(`SELECT MIN(CASE WHEN ${routine} THEN MAX(created_at, COALESCE(json_extract(job_json, '$.claude_out_until'), created_at)) ELSE created_at END) AS at
+      FROM subscription_seat_run WHERE ai_employee_id = ?1 AND status = 'QUEUED'${out ? ` AND NOT ${routine}` : ""}`)
     .bind(chief.id).first<{ at: string | null }>();
   // Only a wake that filed a turn: one skipped (reminders off) owes no report.
   const wake = await db.prepare(
@@ -37,7 +43,8 @@ async function quiet(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict> {
   ).bind(chief.wake, new Date(now.getTime() - QUIET_AFTER_HOURS * HOUR).toISOString()).first<{ at: string }>();
   const reported = wake && (await db.prepare("SELECT 1 FROM subscription_seat_run WHERE ai_employee_id = ?1 AND status = 'REPORTED' AND reported_at >= ?2 LIMIT 1")
     .bind(chief.id, wake.at).first());
-  return judgeQuiet({ oldestQueuedAt: queued?.at ?? null, wakeAt: wake?.at ?? null, reportedSinceWake: Boolean(reported) }, now);
+  // The daily wake's turn is routine: no report is owed while Claude is out.
+  return judgeQuiet({ oldestQueuedAt: queued?.at ?? null, wakeAt: out ? null : wake?.at ?? null, reportedSinceWake: Boolean(reported) }, now);
 }
 
 async function stuck(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict> {
@@ -70,7 +77,8 @@ async function asleep(env: Env, chief: Chief, now: Date): Promise<ChiefVerdict> 
             AND json_extract(payload_json, '$.at') > COALESCE((SELECT at FROM f), '')) AS lookAt`)
     .bind(chief.id).first<{ checkOkAt: string | null; finishedAt: string | null; lookAt: string | null }>();
   if (!row) throw new Error("the wake record could not be read");
-  return judgeAsleep(row, now);
+  // No look is filed or taken while Claude is out, so a quiet stretch then says nothing about the wake.
+  return judgeAsleep((await claudeOutUntil(env, now)) ? { ...row, lookAt: null } : row, now);
 }
 
 const CHECKS: Record<ChiefCondition, (env: Env, chief: Chief, now: Date) => Promise<ChiefVerdict>> = { quiet, stuck, costly, asleep };

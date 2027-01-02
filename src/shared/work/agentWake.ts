@@ -61,3 +61,15 @@ export const URGENT_SESSION = `(EXISTS (SELECT 1 FROM partner_session p WHERE p.
 /** The chief of this run has the quick handoff on (the switch `fast_pickup_off` is not set). Pure SQL. */
 export const FAST_PICKUP_ON = `NOT EXISTS (SELECT 1 FROM agent_wake_setting s WHERE s.chief_id = subscription_seat_run.ai_employee_id
               AND s.key = 'fast_pickup_off' AND s.value = '1')`;
+
+/** A chief's own session on `subscription_seat_run`: the one turn that needs a model chain (Claude, Codex, Antigravity). */
+export const CHIEF_SESSION_RUN = "run_kind = 'LOCAL_JOB' AND COALESCE(json_extract(job_json, '$.card_kind'), '') = 'PARTNER_SESSION'";
+
+/**
+ * IMPORTANT enough to run on Codex or Antigravity while West Peek's Claude is out, from what is stored and never from
+ * words: a partner's own ask or a high card (URGENT_SESSION), a card holding an alert, or one with a deadline.
+ * Everything else (a daily check, a watch with nothing new) waits for Claude. Pure SQL.
+ */
+export const IMPORTANT_SESSION = `(${URGENT_SESSION}
+  OR EXISTS (SELECT 1 FROM work_card c WHERE c.id = subscription_seat_run.work_card_id AND c.due_at IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = subscription_seat_run.work_card_id AND e.event_type = 'alert.raised'))`;

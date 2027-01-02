@@ -8,6 +8,10 @@ Bounds: three repeat starts, 30 sweep runs an hour, no wake for the sweep's own 
 tick with 5,000 closed rows per table, about 35,000 a day, $0 inside D1's included reads and writes. How it behaves:
 `docs/OPERATIONS.md`, "When an agent is woken".
 
+While West Peek's Claude is out (added the same day): GitHub takes no chief session, routine ones wait for the seat and
+say until when, a partner's ask, alert or deadline goes to the Mac (Codex, then Antigravity); importance is read from
+who asked and what the card holds, never its words. `docs/OPERATIONS.md`, "While West Peek's Claude is out".
+
 PROVEN: `tests/agentWake.test.ts` (local test database and a stand-in `fetch`).
 UNPROVEN until landed: a real GitHub start inside four minutes with the Mac away, and a real look on the claimer.
 Not built: Cloudflare as a third place to run; the paused daily wake jobs are unchanged; no new switch in the UI.

@@ -14,6 +14,7 @@
 import type { Env } from "../env";
 import { LOOK_CHIEFS, TURN_FINISHED, WAKE, lookTitle } from "../../shared/work/agentWake";
 import { claimEvent } from "../events";
+import { claudeOutUntil } from "./runnerKick";
 import { MAX_WORK_ATTEMPTS, UNRUNG_BLOCKED_SQL, UNRUNG_RUNS_SQL, claimableCards, sweepIdentity } from "./workSweep";
 
 type Item = { wake_id: string; object_type: "work_card" | "job_run"; object_id: string; firm_scope: string; since: string | null };
@@ -109,6 +110,8 @@ async function lookIfDue(env: Env, chief: (typeof LOOK_CHIEFS)[number], now: Dat
     .first<{ seat: string | null; looks_off: string | null; waiting: number; open_look: number; finished: string | null; today: number; last_look: string | null }>();
   if (!s) throw new Error("the look's state could not be read");
   if (s.seat !== "ACTIVE" || s.looks_off === "1" || s.waiting || s.open_look) return false;
+  // A look is routine: it waits for Claude.
+  if (await claudeOutUntil(env, now)) return false;
   if (s.finished && s.finished > ago(now, WAKE.lookAfterSeconds)) return false;
   if (s.today >= WAKE.looksPerDay || (s.last_look && s.last_look > ago(now, WAKE.lookRetrySeconds))) return false;
 
