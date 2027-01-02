@@ -14,7 +14,7 @@ import { contentHashes } from "../src/worker/services/learningClub";
 import { sendHandsOffReplies } from "../src/worker/services/tlcBrandReply";
 import { AUTONOMOUS_SEND_LINE } from "../src/shared/tlc/handsOff";
 import { aiMemberLine, hasAiLine } from "../src/shared/email/aiLine";
-import { TLC_BRAND_SALES_JOB } from "../src/shared/tlc/learningClub";
+import { TLC_BRAND_SALES_JOB } from "../src/shared/policy/outsideEmail";
 import { PARTNERS, PREVIEW_PARTNER } from "../src/shared/registry/partners";
 
 /**
