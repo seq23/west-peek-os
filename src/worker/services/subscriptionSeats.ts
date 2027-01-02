@@ -170,7 +170,11 @@ export async function handleSubscriptionSeatClaim(ctx: RouteContext): Promise<Re
   for (const seat of seats) await recordHeartbeat(ctx.env, { seat, deviceId: parsed.data.device_id });
   const kinds = (parsed.data.kinds ?? ["ANSWER"]) as RunKind[];
   const run = await claimRun(ctx.env, parsed.data.device_id, seats, new Date(), kinds, parsed.data.can_search === true, parsed.data.lane ?? null);
-  if (!run) return json({ run: null, detail: "nothing parked" });
+  if (!run) return json({
+    run: null,
+    detail: "nothing parked",
+    ...(seats.includes("codex") && kinds.includes("ANSWER") ? { backup_lanes_on: await backupLanesOn(ctx.env) } : {}),
+  });
 
   let job: unknown = null;
   if (run.run_kind === "LOCAL_JOB") {

@@ -50,7 +50,7 @@ export function mergeProof(previous, rows, nowMs = Date.now()) {
     if (r.status === "UNTESTED") continue;
     seats[r.seat] = { ...(seats[r.seat] ?? {}), [r.kind]: { ok: r.status === "PROVEN", at } };
   }
-  return { at, seats };
+  return { ...previous, at, seats };
 }
 
 export function writeProof(proof, home = homedir()) {

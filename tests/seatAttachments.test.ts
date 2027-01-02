@@ -8,7 +8,7 @@ import type { Actor } from "../src/worker/services/authorize";
 import { runAi, type RunAiInput } from "../src/worker/ai/runAi";
 import { claimRun, reapSeatRuns, recordHeartbeat, reportRun, type Seat, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
 import { attachmentCapability, attachmentRefusal, capabilitiesAllow, MAX_ATTACHMENT_BYTES, safeLabel } from "../src/worker/ai/seatAttachments";
-import { handleSubscriptionSeatAttachment } from "../src/worker/services/subscriptionSeats";
+import { handleSubscriptionSeatAttachment, handleSubscriptionSeatClaim } from "../src/worker/services/subscriptionSeats";
 import {
   attachmentNote,
   capabilitiesFromProof,
@@ -117,15 +117,20 @@ async function download(runId: string, deviceId: string, n: number, email = SUBS
 
 const rows = async () => ((await t.db.prepare("SELECT * FROM subscription_seat_run ORDER BY created_at").all()).results ?? []) as unknown as SeatRunRow[];
 
-beforeAll(async () => {
-  t = await createTestDb();
-  // FRONTIER privacy, so a private call is routed to real lanes (the default test policy is LOCKDOWN, which answers locally).
+async function setLever(lever: "FREE_ONLY" | "MODERATE"): Promise<void> {
   await t.db
     .prepare(
       `INSERT INTO budget_policy (id, firm_scope, cost_mode, privacy_mode, daily_cap_usd, per_run_cap_usd, honours_pins, prefers_frontier, spend_lever, defer_non_critical, set_by)
-       VALUES ('bp_seatfiles', 'west-peek', 'NORMAL', 'FRONTIER', 500, 500, 1, 0, 'MODERATE', 0, 'fu_sequoia_taylor')`,
+       VALUES (?1, 'west-peek', 'NORMAL', 'FRONTIER', 500, 500, 1, 0, ?2, 0, 'fu_sequoia_taylor')`,
     )
+    .bind(`bp_seatfiles_${crypto.randomUUID()}`, lever)
     .run();
+}
+
+beforeAll(async () => {
+  t = await createTestDb();
+  // FRONTIER privacy, so a private call is routed to real lanes (the default test policy is LOCKDOWN, which answers locally).
+  await setLever("MODERATE");
 });
 afterAll(async () => {
   await disposeTestDb(t);
@@ -236,6 +241,35 @@ describe("the Mac side: a seat declares only what its own probe proved", () => {
 });
 
 describe("the router: a file goes to a seat only if that seat's claimer proved it can read the kind", () => {
+  it("returns the current backup switch to an idle Codex answer claimer", async () => {
+    const claim = () => handleSubscriptionSeatClaim({
+      env: env(),
+      identity: { email: SUBSCRIPTION_CLAIMER_EMAIL, roles: [] },
+      request: new Request("https://os.test/api/subscription-seats/claim", {
+        method: "POST",
+        body: JSON.stringify({ device_id: "mac-test", seats: ["codex"] }),
+      }),
+    } as never).then((response) => response.json());
+    expect(await claim()).toMatchObject({ run: null, backup_lanes_on: false });
+    await backupSwitch(true);
+    expect(await claim()).toMatchObject({ run: null, backup_lanes_on: true });
+  });
+
+  it("identifies missing document proof on an awake seat when no route can take the deck", async () => {
+    await setLever("FREE_ONLY");
+    try {
+      await awake("claude_code", ["web_search"]);
+      const { run } = await runAi(env(), DOC_CALL([DECK], undefined, true), {
+        fetchImpl: async () => { throw new Error("no provider should be called"); },
+      });
+      expect(run.status).toBe("PREFLIGHT_BLOCKED");
+      expect(run.failure_reason).toMatch(/Claude Code.*awake.*document.*proof/i);
+      expect(await rows()).toEqual([]);
+    } finally {
+      await setLever("MODERATE");
+    }
+  });
+
   it("a seat that PROVED document reading serves a document call at $0; the bytes reach the holder; the files are deleted after", async () => {
     // A document read is READING (kind 3, draft 3): its only Worker seat is Claude Code.
     await awake("claude_code", [attachmentCapability("claude_code", "document")]);

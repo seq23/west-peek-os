@@ -71,6 +71,28 @@ describe("a deck no model finished reading", () => {
     expect(await row("d1")).toEqual({ state: "FAILED", detail: NO_MODEL.detail });
   });
 
+  it.each(["READ", "FAILED"])("records a late %s result on the completed assessment", async (state) => {
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO work_card (id, title, description, state, created_by) VALUES ('wc_deck', 'Example assessment', 'Initial assessment.', 'DONE', 'test')",
+    ).run();
+    await queue("d1", new Date(Date.now() - 8 * 86_400_000).toISOString());
+    await env.WP_OS_DB.prepare("UPDATE pending_deck SET work_card_id = 'wc_deck' WHERE id = 'd1'").run();
+    read.mockResolvedValue(state === "READ"
+      ? { ok: true, reading: { ...READING, claims: ["A synthetic pilot is underway."] } }
+      : NO_MODEL);
+
+    await runDeckReading(env);
+
+    expect((await row("d1"))?.state).toBe(state);
+    const card = await env.WP_OS_DB.prepare("SELECT state, description, next_action FROM work_card WHERE id = 'wc_deck'").first();
+    expect(card).toEqual({
+      state: "DONE",
+      description: expect.stringContaining(state === "READ" ? "A synthetic pilot is underway." : NO_MODEL.detail),
+      next_action: null,
+    });
+    expect(card?.description).toMatch(/^Initial assessment\./);
+  });
+
   it("never keeps a newly arrived deck out of the run", async () => {
     for (let i = 0; i < 8; i += 1) await queue(`old${i}`, new Date(Date.now() - 3_600_000).toISOString());
     read.mockResolvedValue(NO_MODEL);
