@@ -155,7 +155,7 @@ export async function waitingOnInfo(env: Env, now: Date, days: number, fetchImpl
   const threads = new Set<string>();
   let page: string | undefined;
   do {
-    const q = encodeURIComponent(`-in:sent -in:drafts after:${Math.floor(now.getTime() / 1000) - days * 86_400}`);
+    const q = encodeURIComponent(`-in:sent -in:drafts -in:chats after:${Math.floor(now.getTime() / 1000) - days * 86_400}`);
     const list = await gmail<{ messages?: Array<{ threadId?: string }>; nextPageToken?: string }>(token, `messages?maxResults=500&q=${q}${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`, fetchImpl);
     for (const m of list.messages ?? []) if (m.threadId) threads.add(m.threadId);
     page = list.nextPageToken;

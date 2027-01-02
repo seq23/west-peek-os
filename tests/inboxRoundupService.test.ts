@@ -163,7 +163,7 @@ describe("the one email", () => {
 
   it("leaves out whoever was answered, by hand or by a partner from elsewhere, and everything that is no reply of his", async () => {
     waiting(person(1), person(2), person(3), person(4), person(5), person(6));
-    box.push({ id: "msg-sent-1", thread: "thread-msg-person-1", at: person(1).at + 5, from: front, to: "p1@acme.test", subject: "Re: Hello 1", body: "Hi", sent: true },
+    box.push({ id: "msg-sent-1", thread: "thread-msg-person-1", at: person(1).at + 5, from: front, to: "assistant@acme.test", subject: "Re: Hello 1", body: "Hi", sent: true },
       { id: "msg-sent-2", at: person(2).at + 5000, from: front, to: "p2@acme.test", subject: "Another thread", body: "Hi", sent: true },
       { id: "msg-sent-3", thread: "thread-msg-person-3", at: person(3).at + 5, from: owner.email, subject: "Re: Hello 3", body: "I have this." },
       { id: "msg-code", at: person(1).at, from: "login@tool.test", subject: "Your verification code", body: "881204" });
@@ -175,6 +175,8 @@ describe("the one email", () => {
     expect(mail[0]!.text).toContain("Person 6, Acme");
     expect(mail[0]!.text).toContain("Left alone: 2 emails");
     expect(model.prompts.join("\n")).not.toContain("881204");
+    // Somebody already answered is never even read by a model.
+    for (const n of [1, 2, 3]) expect(model.prompts.some((p) => p.includes(`(p${n}@acme.test)`)), `p${n}`).toBe(false);
   });
 
   it("mail about an LP never reaches him, whoever noticed it", async () => {
@@ -369,11 +371,22 @@ describe("his answer", () => {
     await answers("Stop", MON, "09:40");
     expect(mail.at(-1)!.text).toContain("The round-up is off.");
     box.push(person(2)); model.offers["p2@acme.test"] = offer(2);
+    const reads = model.prompts.length;
     await morning(TUE);
     expect(roundups()).toHaveLength(1);
+    expect(model.prompts, "and nobody's mail is read for it").toHaveLength(reads);
     await answers("start", TUE, "12:00");
     await morning(WED);
     expect(roundups()).toHaveLength(2);
+  });
+
+  it("stop said between the gathering and eight o'clock still stops that morning's email", async () => {
+    waiting(person(1)); await morning(MON);
+    box.push(person(2)); model.offers["p2@acme.test"] = offer(2);
+    await tick(TUE, "07:00"); await tick(TUE, "07:01");
+    await answers("stop", TUE, "07:30");
+    await tick(TUE, "08:00"); await tick(TUE, "08:15");
+    expect(roundups()).toHaveLength(1);
   });
 
   it("an answer after two weeks sends nothing", async () => {
