@@ -155,3 +155,9 @@ export function spawnAgyWalled(
 ): Promise<{ code: number; out: string; err: string; toolsMissing?: string }>;
 /** The LAND report's proof: the items a private job kept off the PR first, then the live proof. */
 export function landProof(result: { live_proof?: unknown }, jobDir: string, more?: readonly string[]): string;
+/** After a BUILD turn: commit (Codex, agy), read what would leave, and only then push and open the PR. */
+export function shipBuildTurn(
+  claude: { servedBy?: string } | null,
+  turn: { phase: string; resultPath: string; worktree: string; branch: string; jobDir: string; progress?: (line: string) => void; check: (source: { diff: string; blobs: Map<string, string> }) => Promise<{ ok: boolean; reason?: string | null; unknown?: boolean; line?: string | null }> },
+  deps?: { run?: (cmd: string, args: string[], options: { cwd: string }) => { status: number | null; stdout?: string; stderr?: string } },
+): Promise<{ ok: boolean; reason?: string; tag?: string; why?: string; pr?: { url: string; number: number } } | null>;

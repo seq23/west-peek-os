@@ -1300,7 +1300,7 @@ async function spawnCodex({ prompt, cwd, addDirs, signal, onLine, phase }) {
  * A stop pushes nothing and the work is kept on this machine. It never merges: landing is `~/bin/land`'s, through the
  * LAND phase. `validate:codex-lane` holds every BUILD model turn to this.
  */
-async function shipBuildTurn(claude, { phase, resultPath, worktree, branch, jobDir, progress, check }) {
+export async function shipBuildTurn(claude, { phase, resultPath, worktree, branch, jobDir, progress, check }, deps = {}) {
   if (phase !== "BUILD") return null;
   let out = null;
   try {
@@ -1312,7 +1312,7 @@ async function shipBuildTurn(claude, { phase, resultPath, worktree, branch, jobD
     progress?.(line);
     appendFileSync(path.join(jobDir, "ship.log"), `${new Date().toISOString()} ${line}\n`);
   };
-  const run = (cmd, args, o) => spawnSync(cmd, args, { cwd: o.cwd, encoding: "utf8" });
+  const run = deps.run ?? ((cmd, args, o) => spawnSync(cmd, args, { cwd: o.cwd, encoding: "utf8" }));
   const editor = claude?.servedBy;
   if (editor === "codex" || editor === "agy") {
     // Porter's stamp on the runner's commit, on Porter's own branch: what Wren's approval checks.

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { CODEX_BUILD_NOTE, codexExecArgs, codexSeatUsable, finishCodexBuild, isGitSandboxBlock, runWithCodexFallback, type RunResult } from "../scripts/lib/codex-seat.mjs";
-import { claudeSpentUsage, codexSpentUsage } from "../scripts/duties/web-property-change.mjs";
+import { CODEX_BUILD_NOTE, codexExecArgs, codexSeatUsable, commitCodexBuild, isGitSandboxBlock, runWithCodexFallback, type RunResult } from "../scripts/lib/codex-seat.mjs";
+import { claudeSpentUsage, codexSpentUsage, shipBuildTurn } from "../scripts/duties/web-property-change.mjs";
 
 /**
  * REPO WORK ON CARDS HAS A SECOND MODEL WHEN CLAUDE CODE'S PLAN IS SPENT (29 Sep 2026).
@@ -176,22 +176,30 @@ describe("Codex edits; the runner commits, pushes and opens the PR — never mer
     expect(a).not.toMatch(/\.git\b/);
   });
 
-  it("turns Codex's uncommitted edit (and its index.lock failure) into a commit, a pushed branch and a PR against main", () => {
+  it("turns Codex's uncommitted edit (and its index.lock failure) into a commit, a pushed branch and a PR against main", async () => {
     const s = scratch();
     try {
       writeFileSync(path.join(s.wt, "fix.txt"), "the change");
       const out = { phase: "BUILD", status: "failed", reason: "git commit failed: Unable to create .git/worktrees/wt/index.lock: Operation not permitted", proof: "npm run validate passed", pr_title: "Make the flyers scroll" };
-      const fin = finishCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out, run: s.run });
+      const fin = commitCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out, run: s.run });
       expect(fin.ok).toBe(true);
       if (!fin.ok) return;
       expect(fin.result.status).toBe("ok");
-      expect(fin.result.pr_number).toBe(7);
-      expect(fin.result.pr_url).toBe("https://github.com/seq23/probe/pull/7");
       expect(fin.result.reason).toBeUndefined();
       expect(fin.result.proof).toContain("npm run validate passed");
       expect(fin.result.proof).toContain("outside Codex's sandbox");
       expect(git(s.wt, "status", "--porcelain")).toBe("");
       expect(git(s.wt, "log", "-1", "--format=%s")).toBe("Make the flyers scroll");
+      // The commit alone publishes nothing: the shipping turn reads it first, then pushes and opens the PR.
+      expect(s.gh).toEqual([]);
+      expect(git(s.root, "--git-dir", s.origin, "for-each-ref", "--format=%(refname)", "refs/heads/work/wpc-probe")).toBe("");
+      const resultPath = path.join(s.root, "result.json");
+      writeFileSync(resultPath, JSON.stringify(fin.result));
+      const read: string[] = [];
+      await shipBuildTurn({ servedBy: "codex" }, { phase: "BUILD", resultPath, worktree: s.wt, branch: "work/wpc-probe", jobDir: s.root, check: async (source) => (read.push(source.diff), { ok: true }) }, { run: s.run });
+      expect(read.join("")).toContain("+the change");
+      const shipped = JSON.parse(readFileSync(resultPath, "utf8"));
+      expect([shipped.status, shipped.pr_number, shipped.pr_url]).toEqual(["ok", 7, "https://github.com/seq23/probe/pull/7"]);
       expect(git(s.root, "--git-dir", s.origin, "rev-parse", "refs/heads/work/wpc-probe")).toBe(git(s.wt, "rev-parse", "HEAD"));
       expect(git(s.root, "--git-dir", s.origin, "log", "--format=%s", "main")).toBe("init");
       const create = s.gh.find((a) => a[1] === "create") ?? [];
@@ -209,7 +217,7 @@ describe("Codex edits; the runner commits, pushes and opens the PR — never mer
       const s = scratch();
       try {
         writeFileSync(path.join(s.wt, "fix.txt"), "the change");
-        const fin = finishCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "ok", pr_title: "Make the flyers scroll" }, run: s.run, stamp });
+        const fin = commitCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "ok", pr_title: "Make the flyers scroll" }, run: s.run, stamp });
         expect(fin.ok).toBe(true);
         const message = git(s.wt, "log", "-1", "--format=%B");
         expect(carriesStamp(message, "Porter <porter@joinwestpeek.com>")).toBe(carried);
@@ -224,7 +232,7 @@ describe("Codex edits; the runner commits, pushes and opens the PR — never mer
     const s = scratch();
     try {
       writeFileSync(path.join(s.wt, "fix.txt"), "the change");
-      const fin = finishCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "ok", pr_title: "Make the flyers scroll" }, run: s.run, editor: "agy" });
+      const fin = commitCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "ok", pr_title: "Make the flyers scroll" }, run: s.run, editor: "agy" });
       expect(fin.ok).toBe(true);
       if (!fin.ok) return;
       const said = `${git(s.wt, "log", "-1", "--format=%B")} ${fin.result.proof} ${JSON.stringify(s.gh)}`;
@@ -235,12 +243,14 @@ describe("Codex edits; the runner commits, pushes and opens the PR — never mer
     }
   });
 
-  it("reuses the open PR on a rebuild instead of opening a second", () => {
+  it("reuses the open PR on a rebuild instead of opening a second", async () => {
     const s = scratch({ url: "https://github.com/seq23/probe/pull/3", number: 3 });
     try {
       writeFileSync(path.join(s.wt, "fix.txt"), "the rebuild");
-      const fin = finishCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }], proof: "p" }, run: s.run });
-      expect(fin.ok && fin.result.pr_number).toBe(3);
+      const resultPath = path.join(s.root, "result.json");
+      writeFileSync(resultPath, JSON.stringify({ phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }], proof: "p" }));
+      await shipBuildTurn({ servedBy: "codex" }, { phase: "BUILD", resultPath, worktree: s.wt, branch: "work/wpc-probe", jobDir: s.root, check: async () => ({ ok: true }) }, { run: s.run });
+      expect(JSON.parse(readFileSync(resultPath, "utf8")).pr_number).toBe(3);
       expect(s.gh.some((a) => a[1] === "create")).toBe(false);
     } finally {
       rmSync(s.root, { recursive: true, force: true });
@@ -251,16 +261,16 @@ describe("Codex edits; the runner commits, pushes and opens the PR — never mer
     const s = scratch();
     try {
       writeFileSync(path.join(s.main, "x.txt"), "x");
-      const onMain = finishCodexBuild({ cwd: s.main, branch: "main", out: { phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }] }, run: s.run });
+      const onMain = commitCodexBuild({ cwd: s.main, branch: "main", out: { phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }] }, run: s.run });
       expect(onMain.ok ? "" : onMain.tag).toBe("REFUSED_PROTECTED_BRANCH");
       writeFileSync(path.join(s.wt, "y.txt"), "y");
-      const real = finishCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "failed", reason: "npm run validate failed: 3 tests red" }, run: s.run });
+      const real = commitCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "failed", reason: "npm run validate failed: 3 tests red" }, run: s.run });
       expect(real.ok ? "" : real.tag).toBe("CODEX_FAILED");
-      const runs = finishCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "needs_runs", runs: [] }, run: s.run });
+      const runs = commitCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "needs_runs", runs: [] }, run: s.run });
       expect(runs.ok ? "" : runs.tag).toBe("NOT_FINISHED");
       expect(git(s.wt, "status", "--porcelain")).not.toBe("");
       rmSync(path.join(s.wt, "y.txt"));
-      const empty = finishCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }] }, run: s.run });
+      const empty = commitCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }] }, run: s.run });
       expect(empty.ok ? "" : empty.tag).toBe("NO_CHANGES");
       expect(s.gh).toEqual([]);
     } finally {

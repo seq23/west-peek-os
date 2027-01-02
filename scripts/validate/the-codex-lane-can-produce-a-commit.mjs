@@ -7,18 +7,19 @@
  * expected Codex to `git commit`, `git push` and `gh pr create`. Codex's workspace-write sandbox keeps git
  * metadata read-only even inside a named writable root (`index.lock: Operation not permitted`), so the
  * BUILD would have edited the site and opened no PR. Now Codex edits, and the duty script, outside the
- * sandbox, commits, pushes the work branch and opens the PR (`finishCodexBuild` via `finishIfCodex`);
- * `~/bin/land`, through the LAND phase, alone merges.
+ * sandbox, commits (`commitCodexBuild`), reads the commits for private material, pushes the work branch and
+ * opens the PR (`shipBuildTurn`, every lane); `~/bin/land`, through the LAND phase, alone merges.
  *
  * What is asserted, as behaviour:
- *   A. The shipped `finishCodexBuild` is RUN on a scratch repository (bare origin, linked worktree on a work
- *      branch, Codex's uncommitted edit, Codex's own index.lock failure) with real git and a fake gh: it must
- *      leave a commit on the branch, push that branch, open a PR against main — origin/main must not move
- *      and gh must never be asked to merge.
+ *   A. The shipped `commitCodexBuild`, then `shipBuildTurn`, are RUN on a scratch repository (bare origin, linked
+ *      worktree on a work branch, Codex's uncommitted edit, Codex's own index.lock failure) with real git and a
+ *      fake gh: the commit pushes nothing; the ship pushes that branch and opens a PR against main; origin/main
+ *      does not move and gh is never asked to merge; a refused privacy check pushes nothing and opens nothing.
  *   B. It refuses to commit on main, and over a failure that is not the sandbox's git block.
  *   C. The duty is wired to it: every model turn in a job worktree carries its phase and is followed by
- *      `finishIfCodex`; `finishIfCodex` calls `finishCodexBuild`; Codex's BUILD prompt carries the build
- *      note; no git directory is named writable to Codex. Hard-fails on zero worktree turns.
+ *      `shipBuildTurn`; `shipBuildTurn` calls `commitCodexBuild` and `pushChecked`; the duty has no other push of a
+ *      job branch; Codex's BUILD prompt carries the build note; no git directory is named writable to Codex.
+ *      Hard-fails on zero worktree turns.
  *
  * `--self-test` runs the same checks over broken copies and fails unless every one is caught.
  */
@@ -28,6 +29,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as seat from "../lib/codex-seat.mjs";
+import { shipBuildTurn } from "../duties/web-property-change.mjs";
 // A git hook exports GIT_DIR & co.; a scratch repo built under one would write to (and push from) THIS repo. Never inherit them.
 for (const k of Object.keys(process.env)) if (/^GIT_(DIR|WORK_TREE|INDEX_FILE|PREFIX|OBJECT_DIRECTORY|COMMON_DIR|ALTERNATE_OBJECT_DIRECTORIES|QUARANTINE_PATH)$/.test(k)) delete process.env[k];
 
@@ -74,24 +76,30 @@ function worktreeTurns(duty) {
 }
 
 function wiringProblems(duty, finishSource) {
+  // Every `git push` the duty itself makes: one, and it only DELETES a spent branch. A job branch leaves by pushChecked.
+  const pushes = duty.split("\n").filter((l) => /"push"|"--push"/.test(l) && !l.includes('"--delete"') && !l.includes('"repo", "create"'));
   const problems = [];
   const turns = worktreeTurns(duty);
   if (turns.length === 0) problems.push("C: no model turn in a job worktree was found — the check reads nothing (Rule 0).");
   for (const t of turns) {
     if (!/\bphase \}\)/.test(t.text)) problems.push(`C: the model turn at web-property-change.mjs:${t.line} does not carry its phase, so Codex is not told the runner commits.`);
-    if (!/^\s*finishIfCodex\(claude, \{ phase, resultPath, worktree: (p\.)?names\.worktree, branch: (p\.)?names\.branch, jobDir, progress \}\);/.test(t.next)) {
-      problems.push(`C: the model turn at web-property-change.mjs:${t.line} is not followed by finishIfCodex — a Codex-served BUILD there opens no PR.`);
+    if (!/^\s*await shipBuildTurn\(claude, \{ phase, resultPath, worktree: (p\.)?names\.worktree, branch: (p\.)?names\.branch, jobDir, progress, check: \w+ \}\);/.test(t.next)) {
+      problems.push(`C: the model turn at web-property-change.mjs:${t.line} is not followed by shipBuildTurn — a BUILD there pushes nothing and opens no PR.`);
     }
   }
-  if (!/function finishIfCodex\([^)]*\) \{[\s\S]{0,400}if \(phase !== "BUILD" \|\| \(editor !== "codex" && editor !== "agy"\)\) return null;[\s\S]{0,400}finishCodexBuild\(\{/.test(duty)) problems.push("C: finishIfCodex no longer runs finishCodexBuild for a Codex- or agy-served BUILD.");
+  const ship = /export async function shipBuildTurn\([\s\S]*?\n\}\n/.exec(duty)?.[0] ?? "";
+  if (!/if \(editor === "codex" \|\| editor === "agy"\) \{[\s\S]{0,400}commitCodexBuild\(\{/.test(ship)) problems.push("C: shipBuildTurn no longer commits for a Codex- or agy-served BUILD.");
+  if (!ship.includes("await pushChecked({ cwd: worktree, branch, check,")) problems.push("C: shipBuildTurn no longer pushes through pushChecked.");
+  if (pushes.length) problems.push(`C: the duty pushes outside pushChecked: ${pushes[0].trim().slice(0, 120)}`);
   if (!/if \(phase === "BUILD"\) prompt = `\$\{prompt\}\$\{CODEX_BUILD_NOTE\}`;/.test(duty)) problems.push("C: Codex's BUILD prompt no longer carries CODEX_BUILD_NOTE.");
   if (!/prompt: phase === "BUILD" \? `\$\{prompt\}\$\{AGY_BUILD_NOTE\}` : prompt/.test(duty)) problems.push("C: agy's BUILD prompt no longer carries AGY_BUILD_NOTE.");
   if (/gitCommonDirs|"--git-common-dir"/.test(duty)) problems.push("C: the duty names a git directory as writable to Codex again.");
-  if (/"merge"|gh pr merge|HEAD:main|HEAD:refs\/heads\/main/.test(finishSource)) problems.push("C: finishCodexBuild can merge or push main.");
+  if (/"merge"|gh pr merge|HEAD:main|HEAD:refs\/heads\/main/.test(`${finishSource}\n${ship}`)) problems.push("C: commitCodexBuild or shipBuildTurn can merge or push main.");
+  if (/"push"/.test(finishSource)) problems.push("C: commitCodexBuild pushes before the privacy check has read anything.");
   return problems;
 }
 
-function check({ finish, duty, finishSource }) {
+async function check({ finish, duty, finishSource, ship = shipBuildTurn }) {
   const problems = [];
   const s = scratch();
   try {
@@ -103,8 +111,21 @@ function check({ finish, duty, finishSource }) {
     } catch (e) {
       fin = { ok: false, tag: "THREW", why: e.message };
     }
-    if (!fin?.ok) problems.push(`A: a Codex-edited build produced no PR (${fin?.tag}: ${fin?.why}).`);
-    else if (!(fin.result.pr_number > 0) || !fin.result.pr_url || fin.result.status !== "ok") problems.push("A: the result is not an ok BUILD carrying pr_url / pr_number.");
+    if (!fin?.ok) problems.push(`A: a Codex-edited build was not committed (${fin?.tag}: ${fin?.why}).`);
+    else if (fin.result.status !== "ok") problems.push("A: the committed result is not an ok BUILD.");
+    if (fin?.ok && (s.gh.length || git(s.root, "--git-dir", s.origin, "for-each-ref", "--format=%(refname)", `refs/heads/${BRANCH}`))) problems.push("A: the commit step pushed or opened a PR before anything was read.");
+    const resultPath = path.join(s.root, "result.json");
+    const turn = { phase: "BUILD", resultPath, worktree: s.wt, branch: BRANCH, jobDir: s.root };
+    writeFileSync(resultPath, JSON.stringify(fin?.result ?? out));
+    await ship({}, { ...turn, check: async () => ({ ok: false, reason: "it carries a private file" }) }, { run: s.run });
+    if (s.gh.length || git(s.root, "--git-dir", s.origin, "for-each-ref", "--format=%(refname)", `refs/heads/${BRANCH}`)) problems.push("A: a refused privacy check still pushed or opened a PR.");
+    // The refusal set the commit aside (refs/held/); put the branch back to ship it on a pass.
+    const held = git(s.wt, "for-each-ref", "--format=%(objectname)", `refs/held/${BRANCH}`);
+    if (held) git(s.wt, "reset", "-q", "--hard", held.split("\n")[0]);
+    writeFileSync(resultPath, JSON.stringify(fin?.result ?? out));
+    await ship({}, { ...turn, check: async () => ({ ok: true, reason: "" }) }, { run: s.run });
+    const shipped = JSON.parse(readFileSync(resultPath, "utf8"));
+    if (!(shipped.pr_number > 0) || !shipped.pr_url || shipped.status !== "ok") problems.push("A: the shipped result is not an ok BUILD carrying pr_url / pr_number.");
     let ahead = 0;
     try { ahead = Number(git(s.wt, "rev-list", "--count", "origin/main..HEAD")); } catch { ahead = 0; }
     if (ahead < 1) problems.push("A: no commit was made on the work branch.");
@@ -132,7 +153,7 @@ function check({ finish, duty, finishSource }) {
   return problems;
 }
 
-const realFinish = seat.finishCodexBuild;
+const realFinish = seat.commitCodexBuild;
 const realSource = realFinish.toString();
 
 if (process.argv.includes("--self-test")) {
@@ -142,7 +163,9 @@ if (process.argv.includes("--self-test")) {
     { name: "a finish that also pushes main and merges", finish: (a) => { const r = realFinish(a); a.run("git", ["push", "-q", "origin", "HEAD:main"], { cwd: a.cwd }); a.run("gh", ["pr", "merge", "9"], { cwd: a.cwd }); return r; }, duty: DUTY, finishSource: realSource },
     { name: "a finish that commits on main", finish: (a) => (a.branch === "main" ? { ok: true, result: {} } : realFinish(a)), duty: DUTY, finishSource: realSource },
     { name: "a finish that commits over a real failure", finish: (a) => realFinish({ ...a, out: a.out && { ...a.out, status: "ok" } }), duty: DUTY, finishSource: realSource },
-    { name: "a model turn with no finishIfCodex after it", finish: realFinish, duty: DUTY.replace(firstTurn, "  // removed"), finishSource: realSource },
+    { name: "a model turn with no shipBuildTurn after it", finish: realFinish, duty: DUTY.replace(firstTurn, "  // removed"), finishSource: realSource },
+    { name: "a duty with a second push door", finish: realFinish, duty: `${DUTY}\nawait git(names.worktree, "push", "-q", "origin", names.branch);`, finishSource: realSource },
+    { name: "a ship that pushes whatever the check says", finish: realFinish, duty: DUTY, finishSource: realSource, ship: (c, o, d) => shipBuildTurn(c, { ...o, check: async () => ({ ok: true }) }, d) },
     { name: "a duty that hands Codex the git dir again", finish: realFinish, duty: `${DUTY}\nconst dirs = gitCommonDirs([cwd], () => null);`, finishSource: realSource },
     { name: "a Codex BUILD prompt without the build note", finish: realFinish, duty: DUTY.replace("if (phase === \"BUILD\") prompt = `${prompt}${CODEX_BUILD_NOTE}`;", ""), finishSource: realSource },
     { name: "an agy BUILD prompt without the build note", finish: realFinish, duty: DUTY.replace("`${prompt}${AGY_BUILD_NOTE}` : prompt", "prompt : prompt"), finishSource: realSource },
@@ -150,23 +173,23 @@ if (process.argv.includes("--self-test")) {
   ];
   let bad = 0;
   for (const c of cases) {
-    const p = check(c);
+    const p = await check(c);
     if (p.length === 0) {
       bad += 1;
       console.error(`SELF-TEST FAILED: ${c.name} was not caught`);
     } else console.log(`caught: ${c.name} — ${p[0]}`);
   }
-  if (check({ finish: realFinish, duty: DUTY, finishSource: realSource }).length) {
+  if ((await check({ finish: realFinish, duty: DUTY, finishSource: realSource })).length) {
     bad += 1;
     console.error("SELF-TEST FAILED: the shipped code does not pass");
   }
   if (bad) process.exit(1);
   console.log(`codex-lane self-test: ${cases.length}/${cases.length} breaks caught`);
 } else {
-  const problems = check({ finish: realFinish, duty: DUTY, finishSource: realSource });
+  const problems = await check({ finish: realFinish, duty: DUTY, finishSource: realSource });
   if (problems.length) {
     for (const p of problems) console.error(`FAIL ${p}`);
     process.exit(1);
   }
-  console.log(`codex lane: ${worktreeTurns(DUTY).length} worktree model turns each followed by finishIfCodex; a Codex-edited build becomes a commit, a pushed work branch and a PR; main untouched; landing stays ~/bin/land's`);
+  console.log(`codex lane: ${worktreeTurns(DUTY).length} worktree model turns each followed by shipBuildTurn; a Codex-edited build is committed, read, then pushed with a PR (nothing leaves on a refusal); main untouched; landing stays ~/bin/land's`);
 }
