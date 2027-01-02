@@ -3395,10 +3395,10 @@ async function runSeveral(job, ctx) {
       }
       let pr;
       try {
-        pr = await prFor(p.names.worktree, p.names.branch);
         const partDir = path.join(jobDir, p.repo);
         mkdirSync(partDir, { recursive: true });
         const check = (source) => privateProofFor(partJobFor(job, p, parts), path.join(packageDir, "drive"), p.names.worktree, ctx, partDir, progress, source);
+        pr = await prFor(p.names.worktree, p.names.branch);
         pr = await openPrOnly(pr, reopen(p.names, progress, check), () => prFor(p.names.worktree, p.names.branch));
       } catch (err) {
         return { phase, status: "failed", reason: `gh finds no PR on ${p.names.branch} in ${p.repo}: ${err instanceof Error ? err.message.slice(0, 300) : String(err)}`, parts: reports };
