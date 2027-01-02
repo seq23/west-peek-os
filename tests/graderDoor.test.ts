@@ -86,7 +86,7 @@ describe("the three powers", () => {
   });
 
   it("a chief who is not active is not given the test", async () => {
-    await run("UPDATE ai_employee SET status = 'SUSPENDED' WHERE id = 'aie_wren'");
+    await run("UPDATE ai_employee SET status = 'PAUSED' WHERE id = 'aie_wren'");
     expect(await fileGraderTest(env, ask())).toEqual({ filed: false });
     expect(await testCards()).toEqual([]);
     expect(sent).toEqual([]);
@@ -171,6 +171,13 @@ describe("can the chief take a turn", () => {
     await seatRun("aie_wren", "REPORTED", 20);
     for (const h of [3, 2, 1]) await seatRun("aie_wren", "FAILED", h, { error: usedUp });
     expect(await turn()).toBe("seat_used_up");
+  });
+
+  it("used-up failures do not add up with one later real failure", async () => {
+    await seatRun("aie_wren", "REPORTED", 20);
+    for (const h of [3, 2]) await seatRun("aie_wren", "FAILED", h, { error: usedUp });
+    await seatRun("aie_wren", "FAILED", 1, { error: "the run timed out" });
+    expect(await turn()).toBe("recent");
   });
 
   it("turns that keep failing are failing", async () => {
