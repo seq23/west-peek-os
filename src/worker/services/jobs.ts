@@ -949,9 +949,9 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
     const request = `Your own recurring work, set up at your partner's direction:\n"""\n${payload.words.trim()}\n"""`;
     const { closeOwnCheckCopies, continueOwnCheck } = await import("./dailySessions");
     const open = await continueOwnCheck(env, employeeId, request, job.firm_scope, now);
-    const cardId = open ?? await openChiefTurn(env, sweepIdentity(job.firm_scope), employeeId, "SCHEDULE", request, job.firm_scope, payload.words);
+    const cardId = open?.id ?? await openChiefTurn(env, sweepIdentity(job.firm_scope), employeeId, "SCHEDULE", request, job.firm_scope, payload.words);
     const closed = await closeOwnCheckCopies(env, cardId, now);
-    return { status: "SUCCEEDED", summary: `${open ? "Carried on the chief's own recurring session on its open card." : "Filed the chief's own recurring session."}${closed.length ? ` Closed ${closed.length} older ${closed.length === 1 ? "copy" : "copies"} of it.` : ""}`, artifacts: [{ kind: "WORK_CARD", ref_type: "work_card", ref_id: cardId }], work: { owed: 1, done: 1 } };
+    return { status: "SUCCEEDED", summary: `${open ? (open.due ? "Carried on the chief's own recurring session on its open card." : "A session is already working on the chief's own recurring card, so it was left alone.") : "Filed the chief's own recurring session."}${closed.length ? ` Closed ${closed.length} older ${closed.length === 1 ? "copy" : "copies"} of it.` : ""}`, artifacts: [{ kind: "WORK_CARD", ref_type: "work_card", ref_id: cardId }], work: { owed: 1, done: 1 } };
   }
 
   const { run } = await runAi(env, {
