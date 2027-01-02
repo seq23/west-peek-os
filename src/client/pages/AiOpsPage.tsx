@@ -1,7 +1,9 @@
 import { chiefOrderText } from "../../shared/ai/orderText";
 import { useState } from "react";
 import { readableDate, shortDate } from "../lib/dates";
+import { ChangedNote } from "../components/ChangedNote";
 import { api, useApi, type MeResponse } from "../lib/api";
+import { useRecordBox } from "../lib/recordBox";
 import { SPEND_LEVERS, leverDef } from "@shared/ai/spendLever";
 import { PrivacyModePanel } from "./PrivacyModePanel";
 
@@ -230,7 +232,7 @@ const BUDGET_WINDOW_COPY: Record<FirmBudgetState["budget_window"], { heading: st
  * coincidence — and it is typed in and saved here rather than being a constant somebody has to
  * deploy. Every version is kept, so a cap can always be read back to who set it and why.
  */
-function FirmBudgetControl({
+export function FirmBudgetControl({
   state,
   canEdit,
   fullName,
@@ -242,7 +244,7 @@ function FirmBudgetControl({
   onSaved: (message: string) => void;
 }) {
   const copy = BUDGET_WINDOW_COPY[state.budget_window];
-  const [draft, setDraft] = useState(state.cap_usd === null ? "" : state.cap_usd.toFixed(2));
+  const box = useRecordBox(state.cap_usd === null ? "" : state.cap_usd.toFixed(2));
   const [busy, setBusy] = useState(false);
 
   return (
@@ -287,9 +289,10 @@ function FirmBudgetControl({
           data-testid={`firm-budget-form-${state.budget_window}`}
           onSubmit={async (e) => {
             e.preventDefault();
-            const dollars = Number(draft);
-            if (!Number.isFinite(dollars) || dollars < 0) {
-              onSaved(`“${draft}” is not an amount of money. Type a number of dollars, such as 40.`);
+            const dollars = Number(box.value);
+            // An empty box reads as zero, and a zero limit stops the firm's work.
+            if (!box.value.trim() || !Number.isFinite(dollars) || dollars < 0) {
+              onSaved(`“${box.value}” is not an amount of money. Type a number of dollars, such as 40.`);
               return;
             }
             setBusy(true);
@@ -301,9 +304,12 @@ function FirmBudgetControl({
                 // rounding happens here, once, in front of the person who typed the figure.
                 cap_cents: Math.round(dollars * 100),
                 reason: `set on the Cockpit by ${fullName}`,
+                seen_version_no: state.version_no ?? 0,
               },
             });
             setBusy(false);
+            // Saved: the box holds what the record will say, so it follows the record again.
+            if (res.status === 201) box.type((Math.round(dollars * 100) / 100).toFixed(2));
             onSaved(
               res.status === 201
                 ? `Saved. ${copy.heading.toLowerCase()} is now $${dollars.toFixed(2)}, and it applies from the next piece of work.`
@@ -317,10 +323,11 @@ function FirmBudgetControl({
             Dollars
             <input
               data-testid={`firm-budget-input-${state.budget_window}`}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              value={box.value}
+              onChange={(e) => box.type(e.target.value)}
               placeholder="e.g. 40"
             />
+            <ChangedNote to={box.changedTo} />
           </label>
           <button type="submit" className="btn-strong" disabled={busy} data-testid={`firm-budget-save-${state.budget_window}`}>
             {state.cap_usd === null ? "Set the limit" : "Change the limit"}

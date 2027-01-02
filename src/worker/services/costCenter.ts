@@ -12,6 +12,7 @@ import {
   COMMITTED_SPEND_DEFINITION,
   centsToUsd,
   committedCostOf,
+  currentFirmBudget,
   firmBudgetStates,
   firmSpend,
   currentSpendBehaviour,
@@ -344,6 +345,11 @@ const firmBudgetSchema = z.object({
   cap_cents: z.number().int().nonnegative(),
   reason: z.string().trim().min(1),
   active: z.boolean().default(true),
+  /**
+   * The version of the limit the screen was showing, 0 when it showed none. A change made on top of one the other
+   * partner saved since is refused. A caller that leaves it out is not compared.
+   */
+  seen_version_no: z.number().int().nonnegative().optional(),
 });
 
 /**
@@ -392,19 +398,29 @@ export async function handleSetFirmBudget(ctx: RouteContext): Promise<Response> 
     );
   }
 
-  const current = await ctx.env.WP_OS_DB.prepare(
-    "SELECT MAX(version_no) AS v FROM firm_spend_budget WHERE firm_scope = ?1 AND budget_window = ?2",
-  )
-    .bind(firmScope, window)
-    .first<{ v: number | null }>();
-  const version = (current?.v ?? 0) + 1;
   const id = `fsb_${crypto.randomUUID()}`;
-  await ctx.env.WP_OS_DB.prepare(
+  // One statement: the next version number and the comparison are read in the write that uses them.
+  const written = await ctx.env.WP_OS_DB.prepare(
     `INSERT INTO firm_spend_budget (id, firm_scope, budget_window, cap_cents, version_no, active, reason, set_by)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+     SELECT ?1, ?2, ?3, ?4,
+            (SELECT COALESCE(MAX(version_no), 0) + 1 FROM firm_spend_budget WHERE firm_scope = ?2 AND budget_window = ?3),
+            ?5, ?6, ?7
+      WHERE ?8 IS NULL OR ?8 = COALESCE((SELECT CASE WHEN active = 1 THEN version_no END FROM firm_spend_budget
+            WHERE firm_scope = ?2 AND budget_window = ?3 ORDER BY version_no DESC LIMIT 1), 0)`,
   )
-    .bind(id, firmScope, window, body.cap_cents, version, body.active ? 1 : 0, body.reason, actor.firmUserId!)
+    .bind(id, firmScope, window, body.cap_cents, body.active ? 1 : 0, body.reason, actor.firmUserId!, body.seen_version_no ?? null)
     .run();
+  if (written.meta.changes === 0) {
+    const now = await currentFirmBudget(ctx.env, firmScope, window);
+    return errorResponse(
+      409,
+      "limit_changed",
+      `this limit changed since your screen read it. ${
+        now ? `It is now $${centsToUsd(now.cap_cents).toFixed(2)}` : "There is no limit now"
+      }. Check the box, then press the button again.`,
+    );
+  }
+  const saved = await ctx.env.WP_OS_DB.prepare("SELECT * FROM firm_spend_budget WHERE id = ?1").bind(id).first<{ version_no: number }>();
 
   await appendEvent(ctx.env, {
     eventType: "firm_budget.set",
@@ -413,12 +429,12 @@ export async function handleSetFirmBudget(ctx: RouteContext): Promise<Response> 
     objectType: "firm_spend_budget",
     objectId: id,
     firmScope,
-    payload: { budget_window: window, cap_cents: body.cap_cents, version_no: version, active: body.active },
+    payload: { budget_window: window, cap_cents: body.cap_cents, version_no: saved!.version_no, active: body.active },
   });
 
   return json(
     {
-      budget: await ctx.env.WP_OS_DB.prepare("SELECT * FROM firm_spend_budget WHERE id = ?1").bind(id).first(),
+      budget: saved,
       state: (await firmBudgetStates(ctx.env, firmScope)).find((s) => s.budget_window === window) ?? null,
     },
     { status: 201 },

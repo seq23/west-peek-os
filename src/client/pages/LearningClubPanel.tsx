@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ChangedNote } from "../components/ChangedNote";
 import { api, useApi } from "../lib/api";
 import { useRecordBox } from "../lib/recordBox";
 import { HowThisWorksFold, RoomsLinks, dayWords, monthWords } from "./RoomsLinks";
@@ -755,14 +756,6 @@ function EventsTab({ events, onChanged }: { events: readonly TlcV2Event[]; onCha
 }
 
 /** The line under a box the other partner has changed since this one typed in it. Always there, so it is read out. */
-function ChangedNote({ to }: { to: string | null }): JSX.Element {
-  return (
-    <span className="small" aria-live="polite">
-      {to === null ? "" : `The other partner changed this to ${to ? `"${to}"` : "empty"}. Your words are still in the box.`}
-    </span>
-  );
-}
-
 function EventStageCard({ event, onChanged }: { event: TlcV2Event; onChanged: () => void }): JSX.Element {
   const venueName = useRecordBox(event.venue_name ?? "");
   const venueAddress = useRecordBox(event.venue_address ?? "");
