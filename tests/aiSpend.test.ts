@@ -280,6 +280,28 @@ describe("the firm can set what it will spend, and the number stops work", () =>
     expect(res.body.firm_budgets.find((b) => b.budget_window === "ALL_TIME")!.cap_usd).toBeNull();
   });
 
+  it("refuses a change made on top of a limit the other partner has since changed, and saves nothing", async () => {
+    const MONTHLY = { budget_window: "MONTHLY", reason: "typed on the Cockpit" };
+    const read = async () =>
+      (await call<{ firm_budgets: Array<{ budget_window: string; cap_usd: number | null; version_no: number | null }> }>("/api/ai/cost", MP)).body
+        .firm_budgets.find((b) => b.budget_window === "MONTHLY")!;
+    const post = (over: Record<string, unknown>) =>
+      call<{ error?: string; detail?: string; budget?: { version_no: number } }>("/api/ai/firm-budget", MP, "POST", { ...MONTHLY, ...over });
+    const before = await read();
+    expect((await post({ cap_cents: 9000, seen_version_no: before.version_no })).status).toBe(201);
+    const stale = await post({ cap_cents: 100_000, seen_version_no: before.version_no });
+    expect(stale.status).toBe(409);
+    expect(stale.body).toMatchObject({ error: "limit_changed", detail: "this limit changed since your screen read it. It is now $90.00. Check the box, then press the button again." });
+    expect((await read()).cap_usd).toBe(90);
+    // A screen that showed no limit is stale too while one is in force.
+    expect((await post({ cap_cents: 100_000, seen_version_no: 0 })).status).toBe(409);
+    // With the limit retired the screen shows none, and 0 is what it saw.
+    expect((await post({ cap_cents: 9000, active: false, seen_version_no: (await read()).version_no })).status).toBe(201);
+    expect((await read()).version_no).toBeNull();
+    expect((await post({ cap_cents: 7000, seen_version_no: 0 })).status).toBe(201);
+    expect((await read()).cap_usd).toBe(70);
+  });
+
   it("saves a ceiling, reads it back, and versions a change instead of overwriting it", async () => {
     const first = await call<{ budget: { version_no: number; cap_cents: number } }>("/api/ai/firm-budget", MP, "POST", {
       budget_window: "MONTHLY",

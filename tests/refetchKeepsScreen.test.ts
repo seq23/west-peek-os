@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, createElement, Fragment, type ReactElement } from "react";
+import { act, createElement, Fragment, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../src/client/App";
+import { FirmBudgetControl } from "../src/client/pages/AiOpsPage";
 import { StaleLine } from "../src/client/components/StaleLine";
 import { api, failureText, invalidateAll, mutationError, SIGNED_OUT_TEXT, useApi } from "../src/client/lib/api";
 import { FundStrategyPage } from "../src/client/pages/FundStrategyPage";
@@ -815,5 +816,59 @@ describe("Lock Event when the other partner changed the record while the card wa
     expect(posted).toEqual([expect.objectContaining({ venue_name: "OLD ROOM", seen_updated_at: "v1" })]);
     expect(host.textContent).toContain("Nothing was saved: this event changed.");
     expect(name.value).toBe("NEW ROOM");
+  });
+});
+
+// The spend limit is money: a box filled before the other partner's change must not save over it unsaid.
+describe("the spend limit box when the other partner changed the limit while it was on screen", () => {
+  type State = Parameters<typeof FirmBudgetControl>[0]["state"];
+  const limit = (cap: number | null, version: number | null): State => ({
+    budget_window: "MONTHLY", cap_usd: cap, spent_usd: 1, remaining_usd: cap === null ? null : cap - 1, used_pct: null,
+    version_no: version, reason: null, set_by: null, set_at: null,
+  });
+  const said: string[] = [];
+  let read: (state: State) => void = () => {};
+  function Box({ first }: { first: State }): ReactElement {
+    const [state, set] = useState(first);
+    read = (next) => act(() => set(next));
+    return createElement(FirmBudgetControl, { state, canEdit: true, fullName: "Parker", onSaved: (m: string) => said.push(m) });
+  }
+  const mount = async (first: State) => {
+    said.length = 0;
+    const host = await open(createElement(Box, { first }));
+    return { host, box: find<HTMLInputElement>(host, "firm-budget-input-MONTHLY"), save: find<HTMLElement>(host, "firm-budget-save-MONTHLY") };
+  };
+
+  it("an untouched box takes the new limit; a typed one keeps the figure and says what changed", async () => {
+    const { host, box, save } = await mount(limit(40, 3));
+    read(limit(60, 4));
+    expect(box.value).toBe("60.00");
+    type(box, "45");
+    read(limit(90, 5));
+    expect(box.value).toBe("45");
+    expect(host.textContent).toContain('The other partner changed this to "90.00". Your words are still in the box.');
+    saveAnswer = { status: 201, body: {} };
+    press(save);
+    await settle();
+    expect(posted).toEqual([expect.objectContaining({ cap_cents: 4500, seen_version_no: 5 })]);
+    // Saved: the box is the record's again, with nothing said about the partner's own save.
+    read(limit(45, 6));
+    expect(box.value).toBe("45.00");
+    expect(host.textContent).not.toContain("The other partner");
+  });
+
+  it("no limit is sent as 0, a refusal is said in the server's words, and an empty box saves nothing", async () => {
+    const { box, save } = await mount(limit(null, null));
+    press(save);
+    await settle();
+    expect(posted).toEqual([]);
+    expect(said).toEqual(["“” is not an amount of money. Type a number of dollars, such as 40."]);
+    type(box, "45");
+    saveAnswer = { status: 409, body: { error: "limit_changed", detail: "this limit changed since your screen read it. It is now $90.00." } };
+    press(save);
+    await settle();
+    expect(posted).toEqual([expect.objectContaining({ seen_version_no: 0 })]);
+    expect(said.at(-1)).toBe("Not saved: this limit changed since your screen read it. It is now $90.00.");
+    expect(box.value).toBe("45");
   });
 });
