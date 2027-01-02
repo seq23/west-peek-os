@@ -1654,7 +1654,7 @@ it("new words for the same recipient replace the unsent draft: old card withdraw
     expect(await db.db.prepare("SELECT state FROM external_effect_request WHERE id=?1").bind(message.effect_id).first<string>("state")).toBe("DENIED");
     expect(await db.db.prepare("SELECT state FROM approval_card WHERE id=?1").bind(message.approval_id).first<string>("state")).toBe("rejected");
     expect(JSON.parse((await db.db.prepare("SELECT payload_json FROM approval_card WHERE id=?1").bind(row.approval_id).first<string>("payload_json"))!).text)
-      .toContain("TEST fixture, second words.\n\nI am Wren, an AI member of the West Peek team.");
+      .toMatch(/TEST fixture, second words\.[\s\S]*\n\nI am Wren, an AI member of the West Peek team\.$/);
     // The withdrawn card can no longer be approved; the new one sends the new words once.
     expect((await decide(message.approval_id)).status).toBe(409);
     expect(delivery).not.toHaveBeenCalled();

@@ -719,6 +719,12 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
     return { status: "SUCCEEDED", summary: notes.lines.join("\n"), artifacts, work: { owed: notes.due, done: notes.emailed } };
   }
 
+  if (job.job_key === "injection_canary") {
+    const { runInjectionCanary } = await import("./injectionCanary");
+    const out = await runInjectionCanary(env, now);
+    return { status: out.passed ? "SUCCEEDED" : "FAILED", summary: out.summary, artifacts, work: { owed: 1, done: out.passed ? 1 : 0 } };
+  }
+
   if (job.job_key === "wren_weekly_learn") {
     const { readWeeklyLearn, describeWeeklyLearn } = await import("./weeklyLearn");
     const lines = describeWeeklyLearn(await readWeeklyLearn(env, now, job.firm_scope));
@@ -1379,6 +1385,8 @@ export async function runDueJobs(
   // MAIL HELD IN HER PAUSE IS WORKED FIRST after a resume (review of #618, F2).
   const { replayHeldMail } = await import("./chiefControls");
   const held = await replayHeldMail(env, undefined, now).catch((err: unknown) => [{ job_key: "held_mail_replay", status: "ERROR", summary: err instanceof Error ? err.message : String(err) }]);
+  // A failure here never stops the tick: the check's old stamp is what raises it (services/agentWake.ts).
+  await import("./agentWake").then((m) => m.sweepAgentWake(env, now)).catch((err: unknown) => console.error("agent wake check failed", err));
   const limit = opts.limit ?? 1;
   if (limit === 0) return [...held, ...await runDueJobsAll(env, now)];
   const dueFirst = (

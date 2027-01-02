@@ -916,7 +916,7 @@ export async function run(job, ctx, dependencies = {}) {
       const reason = key === "claude_code" ? "the primary interactive seat" : key === "claude_api" ? "West Peek's Claude API key, while it has credit" : "the fallback for the unavailable primary seat";
       // A briefing the chief started runs to its end BEFORE this result is returned, so the reply says how it really ended.
       const outcomes = signal.aborted ? [] : await Promise.resolve(tools?.drain?.((line) => progress(line))).catch(() => []);
-      return { ...settleBriefings(result, outcomes), ...(seatNow.needsMac ? { needs_mac: true } : {}), routing: [...routing, `${seat.label} took the turn as ${reason}.`] };
+      return { ...settleBriefings(result, outcomes), ...(seatNow.needsMac ? { needs_mac: true } : {}), answered_by: key, routing: [...routing, `${seat.label} took the turn as ${reason}.`] };
     }
     if (signal.aborted) return { phase: PHASE, status: "failed", reason: "The session was stopped.", routing };
     return { phase: PHASE, status: "failed", reason: "No seat in the plan's order could take the turn.", model_unavailable: true,

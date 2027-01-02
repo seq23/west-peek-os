@@ -196,6 +196,57 @@ describe("LP or brokerage mail waits for Sequoia", () => {
   });
 });
 
+describe("a letter signed as Scooter asks him, and is never lost", () => {
+  const SIGNED = "Would Tuesday at 10 work for a short call?\n\nBest,\nScooter";
+  const sendAs = (on: 0 | 1) => env.WP_OS_DB.prepare("INSERT OR REPLACE INTO partner_send_as (firm_user_id, enabled, changed_by) VALUES (?1, ?2, ?1)").bind(other.firmUserId, on).run();
+  const yesOnCard = async (id: string) => post(`/api/approvals/${(await row(id))!.approval_id!}/decide`, owner.email, JSON.stringify({ decision: "approved" }));
+
+  it("asks him alone, and his yes sends it once", async () => {
+    read.verdict = CLEAN;
+    const to = "signed@brand.example";
+    const draft = await prepare(await card(), to, SIGNED);
+    expect((await row(draft.id!))?.needs_yes).toBe(JSON.stringify([other.email.toLowerCase()]));
+    expect(askFor(owner.email)).toBeUndefined();
+    expect(sentTo(to)).toHaveLength(0);
+    await tap(other.email, askFor(other.email), "APPROVE");
+    expect((await row(draft.id!))?.state).toBe("SENT");
+    expect(sentTo(to)).toHaveLength(1);
+  });
+
+  it("LP mail signed as him keeps her yes and needs his", async () => {
+    read.verdict = CLEAN;
+    const to = "signed-lp@brand.example";
+    const draft = await prepare(await card(), to, `A note on the secondaries in our brokerage book.\n\nBest,\nScooter`);
+    await tap(other.email, askFor(other.email), "APPROVE");
+    expect(sentTo(to)).toHaveLength(0);
+    await tap(owner.email, askFor(owner.email), "APPROVE");
+    expect((await row(draft.id!))?.state).toBe("SENT");
+    expect(sentTo(to)).toHaveLength(1);
+  });
+
+  it("held after her yes, it says why, stays ready, and goes once when it may", async () => {
+    read.verdict = CLEAN;
+    const to = "held@brand.example";
+    await sendAs(1);
+    const c = await card();
+    const draft = await prepare(c, to, SIGNED);
+    await sendAs(0);
+    await yesOnCard(draft.id!);
+    expect(sentTo(to)).toHaveLength(0);
+    expect(await row(draft.id!)).toMatchObject({ state: "PREPARED", failure: expect.stringMatching(/^DELIVERY_REFUSED.*signed as Scooter/) });
+    await sendAs(1);
+    const down = { ...env, WP_OS_DB: new Proxy(env.WP_OS_DB, { get(o, p) {
+      if (p === "prepare") return (sql: string) => { if (sql.includes("partner_send_as")) throw new Error("down"); return o.prepare(sql); };
+      const v = Reflect.get(o, p); return typeof v === "function" ? v.bind(o) : v;
+    } }) } as Env;
+    expect(await chiefCorrespondence(down, WREN, c, { op: "send", id: draft.id! })).toMatchObject({ ok: false, code: "DELIVERY_REFUSED" });
+    expect(await send(c, draft.id!)).toMatchObject({ ok: true, sent: true });
+    await send(c, draft.id!);
+    expect(sentTo(to)).toHaveLength(1);
+    await env.WP_OS_DB.prepare("DELETE FROM partner_send_as").run();
+  });
+});
+
 describe("the first of a kind waits for a tap, then it goes and is logged", () => {
   it("asks on one card while auto-send is off", async () => {
     const c = await card();
@@ -370,7 +421,7 @@ describe("what every outside email carries: who wrote it, how to stop, and where
     expect(mail.text).toContain("I am Wren, an AI member of the West Peek team.");
     expect(mail.text.match(/\ban AI\b/g)).toHaveLength(1);
     expect(mail.text).toContain(STOP_LINE);
-    expect(mail.text.endsWith(BRAND_MAILING_ADDRESS)).toBe(true);
+    expect(mail.text.endsWith(`${BRAND_MAILING_ADDRESS}\n\nI am Wren, an AI member of the West Peek team.`)).toBe(true);
     const links = [...mail.text.matchAll(LINK)];
     expect(links).toHaveLength(1);
     expect(mail.headers).toEqual({ "List-Unsubscribe": `<${links[0]![0].slice("Unsubscribe: ".length)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
@@ -395,7 +446,7 @@ describe("what every outside email carries: who wrote it, how to stop, and where
     expect(body).toContain("I am Walker, an AI member of the West Peek team.");
     expect(body).toContain(STOP_LINE);
     expect([...body.matchAll(LINK)]).toHaveLength(1);
-    expect(body.endsWith(BRAND_MAILING_ADDRESS)).toBe(true);
+    expect(body.endsWith(`${BRAND_MAILING_ADDRESS}\n\nI am Walker, an AI member of the West Peek team.`)).toBe(true);
   });
 
   it("leaves the partners and the firm's intake box without a footer", async () => {

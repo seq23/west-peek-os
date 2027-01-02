@@ -140,7 +140,8 @@ it("auto-sends an eligible reply, keeping the first of a kind, held and protecte
   expect(await chiefReply(env, wren, "held", reply)).toMatchObject({ sent: false, why: [expect.stringContaining("held it")] });
   read.verdict = { ...CLEAN };
   expect(await chiefReply(env, "aie_walker", "protected", { ...reply, account: scooter.email, about_lp_or_brokerage: true })).toMatchObject({ sent: false });
-  expect(notices.at(-1)?.to).toEqual([owner.email]);
+  // LP mail from his mailbox keeps her yes and needs his.
+  expect(notices.slice(-2).map((n) => n.to)).toEqual([[owner.email], [scooter.email]]);
   expect(sends).toHaveLength(2);
 });
 
