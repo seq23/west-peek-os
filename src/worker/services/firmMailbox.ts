@@ -145,11 +145,14 @@ function waitingIn(mails: readonly ThreadMail[], own: string): ThreadMail[] {
   return out;
 }
 
-const writtenSince = async (token: string, to: string, at: number, fetchImpl: typeof fetch): Promise<boolean> =>
-  Boolean((await gmail<{ messages?: unknown[] }>(token, `messages?maxResults=1&q=${encodeURIComponent(`in:sent to:${to} after:${Math.floor(at / 1000)}`)}`, fetchImpl)).messages?.length);
+const writtenSince = async (token: string, to: string, at: number, fetchImpl: typeof fetch, only?: Only): Promise<boolean> =>
+  Boolean((await gmail<{ messages?: unknown[] }>(token, `messages?maxResults=1&q=${encodeURIComponent(`in:sent to:${to} after:${Math.floor(at / 1000)}${only?.tested(to) ? " -subject:test" : ""}`)}`, fetchImpl)).messages?.length);
+
+/** Which emails count. A round-up's TEST and the real one never see each other's mail, so neither hides a real email. */
+export interface Only { has: (from: string, subject: string) => boolean; tested: (to: string) => boolean }
 
 /** Everyone waiting on the info mailbox, one entry a person, newest email first. Throws when Google cannot be read: never "nobody". */
-export async function waitingOnInfo(env: Env, now: Date, days: number, fetchImpl: typeof fetch = fetch): Promise<InfoWaiting[]> {
+export async function waitingOnInfo(env: Env, now: Date, days: number, fetchImpl: typeof fetch = fetch, only?: Only): Promise<InfoWaiting[]> {
   const own = infoMailbox(env);
   const token = own ? await firmMailToken(env, own, fetchImpl) : null;
   if (!own || !token) throw new Error("the info mailbox is not set up here");
@@ -168,7 +171,8 @@ export async function waitingOnInfo(env: Env, now: Date, days: number, fetchImpl
     for (const { id, mails } of read) {
       // Each person in the thread on their own, so a colleague's "thanks" never hides somebody's question.
       for (const from of new Set(mails.map((m) => addressIn(m.header("from"))))) {
-      const theirs = mails.filter((m) => addressIn(m.header("from")) === from), newest = theirs[0]!;
+      const theirs = mails.filter((m) => addressIn(m.header("from")) === from && (!only || only.has(from, m.header("subject")))), newest = theirs[0];
+      if (!newest) continue;
       const sender = newest.header("from");
       const had = people.get(from);
       const entry = { messageId: newest.id, threadId: id, ids: theirs.map((m) => m.id), from, name: sender.replace(/<[^>]*>/, "").replace(/"/g, "").trim() || from, subject: newest.header("subject"), at: newest.at };
@@ -177,17 +181,17 @@ export async function waitingOnInfo(env: Env, now: Date, days: number, fetchImpl
     }
   }
   const out: InfoWaiting[] = [];
-  for (const p of people.values()) if (!(await writtenSince(token, p.from, p.at, fetchImpl))) out.push(p);
+  for (const p of people.values()) if (!(await writtenSince(token, p.from, p.at, fetchImpl, only))) out.push(p);
   return out;
 }
 
 /** The same person, read again just before anything is shown or sent. Throws when it cannot be read. */
-export async function infoStillWaiting(env: Env, o: { threadId: string; messageId: string; from: string; at: number }, fetchImpl: typeof fetch = fetch): Promise<"waiting" | "answered" | "wrote_again"> {
+export async function infoStillWaiting(env: Env, o: { threadId: string; messageId: string; from: string; at: number }, fetchImpl: typeof fetch = fetch, only?: Only): Promise<"waiting" | "answered" | "wrote_again"> {
   const own = infoMailbox(env);
   const token = own ? await firmMailToken(env, own, fetchImpl) : null;
   if (!own || !token) throw new Error("the info mailbox is not set up here");
-  const mails = waitingIn(await threadMails(token, o.threadId, fetchImpl), own).filter((m) => addressIn(m.header("from")) === o.from);
-  if (!mails.length || (await writtenSince(token, o.from, o.at, fetchImpl))) return "answered";
+  const mails = waitingIn(await threadMails(token, o.threadId, fetchImpl), own).filter((m) => addressIn(m.header("from")) === o.from && (!only || only.has(o.from, m.header("subject"))));
+  if (!mails.length || (await writtenSince(token, o.from, o.at, fetchImpl, only))) return "answered";
   return mails[0]!.id === o.messageId ? "waiting" : "wrote_again";
 }
 
