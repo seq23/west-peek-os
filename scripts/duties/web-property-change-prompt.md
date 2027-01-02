@@ -415,11 +415,12 @@ Goal: the change, proven, as a PR — on the branch and worktree in the job cont
    goes out. On a rebuild, keep the rows still true and add this round's: a fix that only changes code an
    earlier row's unchanged test covers is `{ "fix": "…", "covered_by": <that row's number> }`. A change
    with truly no behaviour to break (copy only) is `"mutation_proof": { "none": "<why, 6+ words>" }`.
-5. Commit with a message that says what changed and why; push the branch; open a PR with
-   `gh pr create` whose body spells the change out and lists the proof. Do not merge it.
+5. Commit with a message that says what changed and why. Do not push and do not open a PR: the site's repo
+   is public, so the script first reads every commit for private material, then pushes the branch and opens the
+   PR itself from your `pr_title` and `pr_body` (the body spells the change out and lists the proof). Never merge.
 6. Write `RESULT_PATH`:
    ```json
-   { "phase": "BUILD", "status": "ok", "pr_url": "<url>", "pr_number": <n>, "branch": "<branch>",
+   { "phase": "BUILD", "status": "ok", "pr_title": "<the PR title>", "pr_body": "<the PR body>", "branch": "<branch>",
      "change_name": "<CHANGE NAME, as in the PLAN phase: what THIS build changed>",
      "items": [{ "item": "<the ask>", "state": "done", "done_when": [{ "check": "<from the plan>", "met": true, "note": "<how you proved it>" }] }],
      "answers": [{ "question": "<his question, in his words>", "answer": "<the plain answer, 1-4 sentences>" }],

@@ -25,7 +25,7 @@ import { holdsHost, hostsSentence, pagesHostsOf, partsFor, readWebPropertyAsk, s
 import { loadRegistry, recordRepoFacts, registryEntryFor } from "./webPropertyRegistry";
 import { outboundFilesFor } from "./workCardFiles";
 import { recordDnsWaits } from "./dnsWaits";
-import { DNS_RECHECK_MINUTES, DNS_WAIT_DAYS, asksNoApprovalYet, missingSecretLine, waitDetail } from "../../shared/work/porterWaits";
+import { DNS_RECHECK_MINUTES, DNS_WAIT_DAYS, PRIVATE_HELD_STOP, privateHeldWhy, asksNoApprovalYet, missingSecretLine, waitDetail } from "../../shared/work/porterWaits";
 import { dueLine } from "../../shared/intake/dueTime";
 import type { MissingSecret } from "../../shared/work/localJobs";
 import { doneLines } from "../../shared/work/partnerPractices";
@@ -2267,6 +2267,18 @@ export async function applyReport(
       await update(env, card.id, { pr_url: agg.pr_url, check_state: agg.check_state, check_green_at: agg.check_green_at, preview_url: agg.preview_url, build_proof: agg.build_proof });
     }
     await appendFinding(env, card.id, `${report.phase} failed on the Mac: ${report.reason}`);
+    // A PRIVACY STOP IS NOT A FAILED ATTEMPT (2 Jan 2027): the same work would stop again. The partner hears which file
+    // and what clears it, on the first try. A check that could not run keeps its retries.
+    if ((report.reason ?? "").includes(PRIVATE_HELD_STOP)) {
+      const blocked = await blockCard(env, card, {
+        reason: "a_question_for_you",
+        trying: card.title,
+        employee: PORTER_NAME,
+        who: whoFor(card),
+        detail: waitDetail("PRIVATE_HELD", { why: privateHeldWhy(report.reason!) }).slice(0, 900),
+      });
+      return { finished: false, blocked: true, progressed: false, detail: blocked };
+    }
     return { finished: false, blocked: false, progressed: false, detail: `${report.phase} failed: ${report.reason}` };
   }
 

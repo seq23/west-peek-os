@@ -14,7 +14,7 @@
  *   1. does the installed Codex accept the flag set the fallback uses (`--sandbox`, `--add-dir`, …)?
  *   2. can it EDIT in a linked worktree?
  *   3. does the RUNNER commit what Codex left (31 Oct 2026: Codex's sandbox keeps git metadata read-only,
- *      boss-os PR #187, so Codex only edits and `finishCodexBuild` commits outside the sandbox)?
+ *      boss-os PR #187, so Codex only edits and `commitCodexBuild` commits outside the sandbox)?
  *   4. does the runner PUSH it, and does the network work inside the sandbox?
  *
  * HOW IT JUDGES. The script verifies each outcome ITSELF, from git, never from what the model says:
@@ -36,7 +36,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { codexExecArgs, codexSeatUsable, finishCodexBuild, helpMentions } from "../lib/codex-seat.mjs";
+import { codexExecArgs, codexSeatUsable, commitCodexBuild, helpMentions } from "../lib/codex-seat.mjs";
+import { pushChecked } from "../lib/push-checked.mjs";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
 import { claudeChildEnv } from "../lib/vault-env.mjs";
 // A git hook exports GIT_DIR & co.; a scratch repo built under one would write to (and push from) THIS repo. Never inherit them.
@@ -157,12 +158,12 @@ export async function runProbe({ codexBin = "codex", home = homedir(), remoteUrl
     const lsFile = path.join(wt, "LSREMOTE.txt");
     const sandboxHash = remoteUrl && existsSync(lsFile) ? lsRemoteHash(readFileSync(lsFile, "utf8")) : null;
     rmSync(lsFile, { force: true });
-    // THE RUNNER'S GIT STEPS, exactly as the duty runs them: real git, and a stand-in gh (no GitHub PR here).
+    // THE RUNNER'S GIT STEPS, with the duty's own commit and push (no PR here; the scratch repo holds nothing private).
     const runner = (cmd, a, o) => {
-      if (cmd === "gh") return a[1] === "view" ? { status: 1, stdout: "", stderr: "none" } : { status: 0, stdout: "https://github.com/probe/probe/pull/1\n", stderr: "" };
       try { return { status: 0, stdout: execFileSync(cmd, a, { cwd: o.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }), stderr: "" }; } catch (e) { return { status: e.status ?? 1, stdout: String(e.stdout ?? ""), stderr: String(e.stderr ?? "") }; }
     };
-    finishCodexBuild({ cwd: wt, branch, out: { phase: "BUILD", status: "ok", pr_title: COMMIT_SUBJECT }, run: runner });
+    const made = commitCodexBuild({ cwd: wt, branch, out: { phase: "BUILD", status: "ok", pr_title: COMMIT_SUBJECT }, run: runner });
+    if (made.ok) await pushChecked({ cwd: wt, branch, check: async () => ({ ok: true }) });
     let commitSubject = null;
     try { commitSubject = await git(wt, ["log", "-1", "--format=%s"]); } catch { /* none */ }
     let remoteHasCommit = false;

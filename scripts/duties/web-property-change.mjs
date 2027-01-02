@@ -60,9 +60,9 @@
  */
 
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -72,11 +72,12 @@ import { SEAT_TOKEN_MISSING_WHY, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatE
 import { isPicture, plainText, privateDocsIn, privateProof, privateSentenceOf } from "../lib/private-proof.mjs";
 import { admittedScripts, keysReallyMissing, visiblePlaceholders, constraintsIn, generateRunbook, hostFromRoutes, isProductionRun, productionAsked, withPorterMayRun, likelySecrets, porterMayRun, readWranglerJson, readWranglerToml, runbookSecretNames, secretNamesInSource, vendorPageFor } from "./lib/runbook.mjs";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
-import { AGY_BUILD_NOTE, CODEX_BUILD_NOTE, codexExecArgs, codexSeatUsable, finishCodexBuild, soonestReset } from "../lib/codex-seat.mjs";
+import { AGY_BUILD_NOTE, CODEX_BUILD_NOTE, codexExecArgs, codexSeatUsable, commitCodexBuild, soonestReset } from "../lib/codex-seat.mjs";
 import { routeFor, runInOrder } from "../lib/model-roles.mjs";
 import { runAgyWorker } from "../chiefs/agy-lane.mjs";
 import { HELPER_DENY } from "../chiefs/helper.mjs";
-import { withSelfReviewFixed, writeSelfReview } from "../lib/pr-self-review.mjs";
+import { renderSections, selfReviewProblem, withSelfReviewFixed, writeSelfReview } from "../lib/pr-self-review.mjs";
+import { PRIVATE_HELD, asAdded, holdBack, noPushEnv, pushChecked } from "../lib/push-checked.mjs";
 import { REVIEW_MS, freshReview, freshReviewPrompt, onlyNeedsFreshReview, reviewClaudeArgs } from "../lib/pr-fresh-review.mjs";
 import { landLinesNote, parseLandCheck, reviewNeededLine, sortCodes, writeLandLines } from "../lib/pr-land-lines.mjs";
 
@@ -127,7 +128,7 @@ export const STAGE_SUFFIX = "-next";
 export function stageContextLines(names, pr) {
   if (!names?.stagedFrom) return [];
   const prLine = pr?.url ? ` This branch's PR is already open: ${pr.url} (#${pr.number}); report that url as pr_url and that number as pr_number. Do not open another.` : "";
-  return [`STAGED REBUILD: you are on ${names.branch}, branched from ${names.stagedFrom}. Commit and push HERE (\`git push -u origin ${names.branch}\`). Never push ${names.stagedFrom}: the partner holds its preview.${prLine}`];
+  return [`STAGED REBUILD: you are on ${names.branch}, branched from ${names.stagedFrom}. Commit HERE and never push: the script reads your commits for private material first, then pushes ${names.branch}. Nothing goes on ${names.stagedFrom}: the partner holds its preview.${prLine}`];
 }
 export function stagedBranchFor(job, base) {
   if (!job || job.phase === "PLAN") return null;
@@ -742,7 +743,11 @@ export { claudeChildEnv };
  * or read the Keychain with `security`; both are denied on its Bash tool. A deny rule is not a
  * sandbox (a script it writes could still shell out) — it closes the obvious door, nothing more.
  */
-const MODEL_DENIED_TOOLS = ["Bash(*vault.mjs*)", "Bash(security:*)", "Bash(*west-peek-os/vault*)"];
+// THE MODEL COMMITS AND NEVER PUSHES (2 Jan 2027): a push from inside its turn would publish before the privacy check.
+const MODEL_DENIED_TOOLS = ["Bash(*vault.mjs*)", "Bash(security:*)", "Bash(*west-peek-os/vault*)", "Bash(git push:*)", "Bash(gh pr create:*)"];
+let modelGitDir = null;
+/** `noPushEnv`'s folder for this process: the git config every model turn reads, outside every worktree. */
+const modelOptions = (options) => ({ ...options, env: noPushEnv(options.env, (modelGitDir ??= mkdtempSync(path.join(tmpdir(), "porter-git-")))) });
 
 /**
  * Run one model turn down ITS ROW of the one rule table (owner, 13 Nov 2026; `routeFor` and `runInOrder` in
@@ -1134,7 +1139,7 @@ export function hisFilesBlock(lines) {
  * The review loop for one repo's BUILD, wired to the model. Returns `{ line, result }` (the builder's latest ok result)
  * or `{ report }`. `base` is the BUILD prompt; the reviewer gets it plus the builder's result and the REVIEW section.
  */
-async function reviewBuild({ job, base, result, names, jobDir, packageDir, resultPath, ctx, progress, tag = "", settleRuns = null, otherParts = [] }) {
+async function reviewBuild({ job, base, result, names, jobDir, packageDir, resultPath, ctx, progress, tag = "", settleRuns = null, otherParts = [], check }) {
   let latest = result;
   const reviewPath = (round) => path.join(jobDir, `review${tag}-${round + 1}.json`);
   const out = await reviewAndFix({
@@ -1152,10 +1157,10 @@ async function reviewBuild({ job, base, result, names, jobDir, packageDir, resul
     },
     rebuild: async (blocking, round) => {
       rmSync(resultPath, { force: true });
-      const prompt = `${base}\n\nTHE FRESH-EYES REVIEW FOUND (fix every one on this branch, commit, push, then write RESULT_PATH again in the usual shape):\n${blocking.map((f, i) => `${i + 1}. ${f.lens ? `[${f.lens}] ` : ""}${f.finding}`).join("\n")}`;
+      const prompt = `${base}\n\nTHE FRESH-EYES REVIEW FOUND (fix every one on this branch, commit (never push; the script pushes), then write RESULT_PATH again in the usual shape):\n${blocking.map((f, i) => `${i + 1}. ${f.lens ? `[${f.lens}] ` : ""}${f.finding}`).join("\n")}`;
       const phase = "BUILD";
       const claude = await runModel({ job, prompt, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
-      finishIfCodex(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress });
+      await shipBuildTurn(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress, check: check });
       writeFileSync(path.join(jobDir, `claude-BUILD${tag}-fix${round + 1}.out`), `${claude.out}\n--- stderr ---\n${claude.err}`);
       let { result: again, problem } = readResult(existsSync(resultPath) ? readFileSync(resultPath, "utf8") : "", "BUILD");
       const spent = spentReport("BUILD", claude, again);
@@ -1253,7 +1258,7 @@ export function cliResult(code, out, err, withheld) {
 /*
  * A turn agy takes runs under the command guard the Claude seat has, inside walls that keep it to this job's folders
  * (scripts/chiefs/agy-lane.mjs); no guard or no walls and the seat is skipped by name. Like Codex it EDITS, and the
- * runner does the git steps (finishIfCodex).
+ * runner does the git steps (shipBuildTurn).
  */
 export function spawnAgyWalled({ prompt, cwd, addDirs, signal, phase }, model, run = runAgyWorker) {
   return run({ prompt: phase === "BUILD" ? `${prompt}${AGY_BUILD_NOTE}` : prompt, model, cwd, addDirs: addDirs ?? [], signal },
@@ -1262,12 +1267,12 @@ export function spawnAgyWalled({ prompt, cwd, addDirs, signal, phase }, model, r
 
 async function spawnCodex({ prompt, cwd, addDirs, signal, onLine, phase }) {
   // Only the job folders are added: NO git directory (31 Oct 2026). Codex's sandbox keeps git metadata
-  // read-only even when it is named, so Codex EDITS and this script commits (finishIfCodex).
+  // read-only even when it is named, so Codex EDITS and this script commits (shipBuildTurn).
   const writable = [...new Set(addDirs ?? [])];
   if (phase === "BUILD") prompt = `${prompt}${CODEX_BUILD_NOTE}`;
   return new Promise((resolve) => {
     let withheld = [];
-    const child = spawn("codex", codexExecArgs(writable), { cwd, stdio: ["pipe", "pipe", "pipe"], env: claudeChildEnv(process.env, (names) => (withheld = names)) });
+    const child = spawn("codex", codexExecArgs(writable), modelOptions({ cwd, stdio: ["pipe", "pipe", "pipe"], env: claudeChildEnv(process.env, (names) => (withheld = names)) }));
     onLine?.(strippedNote(withheld));
     let out = "";
     let err = "";
@@ -1288,30 +1293,69 @@ async function spawnCodex({ prompt, cwd, addDirs, signal, onLine, phase }) {
 }
 
 /*
- * A BUILD CODEX SERVED IS COMMITTED, PUSHED AND OPENED BY THIS SCRIPT (31 Oct 2026). Codex's sandbox
- * cannot write git metadata (boss-os PR #187: a finished repair ended GIT_METADATA_READ_ONLY with no PR),
- * so this process — outside the sandbox — does the git steps after Codex exits, on the job's work branch
- * only. It never merges; the PR goes through the checks watch and the LAND phase's `~/bin/land` like
- * every other build. `validate:codex-lane` holds every BUILD model turn to this.
+ * ONLY THE SCRIPT PUSHES, AND ONLY WHAT THE PRIVACY CHECK HAS READ (2 Jan 2027). The site repos are public, so a
+ * check that ran after the push ran after the file was already public. Every lane's model commits (Codex and agy cannot:
+ * their sandboxes keep git metadata read-only, so this script commits for them, 31 Oct 2026, boss-os PR #187). Then
+ * the commits about to leave are read (`pushChecked`), pushed only on a pass, and the PR is opened or reused here.
+ * A stop pushes nothing and the work is kept on this machine. It never merges: landing is `~/bin/land`'s, through the
+ * LAND phase. `validate:codex-lane` holds every BUILD model turn to this.
  */
-function finishIfCodex(claude, { phase, resultPath, worktree, branch, jobDir, progress }) {
-  const editor = claude?.servedBy;
-  if (phase !== "BUILD" || (editor !== "codex" && editor !== "agy")) return null;
-  const who = editor === "agy" ? "agy" : "Codex";
+export async function shipBuildTurn(claude, { phase, resultPath, worktree, branch, jobDir, progress, check }, deps = {}) {
+  if (phase !== "BUILD") return null;
   let out = null;
   try {
     out = existsSync(resultPath) ? JSON.parse(readFileSync(resultPath, "utf8")) : null;
   } catch {
     out = null;
   }
-  // Porter's stamp on the runner's commit, on Porter's own branch: what Wren's approval checks.
-  const fin = finishCodexBuild({ cwd: worktree, branch, out, run: (cmd, args, o) => spawnSync(cmd, args, { cwd: o.cwd, encoding: "utf8" }),
-    stamp: branch.startsWith("porter/") ? PORTER_STAMP : null, editor });
-  const line = fin.ok ? `${who} edited; the runner committed, pushed ${branch} and opened ${fin.result.pr_url}` : `the runner did not open a PR for ${who}'s build: [${fin.tag}] ${fin.why}`;
-  progress?.(line);
-  appendFileSync(path.join(jobDir, "codex-finish.log"), `${new Date().toISOString()} ${line}\n`);
-  if (fin.ok) writeFileSync(resultPath, JSON.stringify(fin.result, null, 2));
-  return fin;
+  const log = (line) => {
+    progress?.(line);
+    appendFileSync(path.join(jobDir, "ship.log"), `${new Date().toISOString()} ${line}\n`);
+  };
+  const run = deps.run ?? ((cmd, args, o) => spawnSync(cmd, args, { cwd: o.cwd, encoding: "utf8" }));
+  const editor = claude?.servedBy;
+  if (editor === "codex" || editor === "agy") {
+    // Porter's stamp on the runner's commit, on Porter's own branch: what Wren's approval checks.
+    const made = commitCodexBuild({ cwd: worktree, branch, out, run, stamp: branch.startsWith("porter/") ? PORTER_STAMP : null, editor });
+    if (!made.ok) {
+      log(`the runner committed nothing for ${editor === "agy" ? "agy" : "Codex"}'s build: [${made.tag}] ${made.why}`);
+      return made;
+    }
+    out = made.result;
+  }
+  if (out?.status !== "ok") return null;
+  const fail = (reason) => {
+    log(reason);
+    writeFileSync(resultPath, JSON.stringify({ phase: "BUILD", status: "failed", reason }, null, 2));
+    return { ok: false, reason };
+  };
+  const title = String(out.pr_title ?? "").trim().split("\n")[0].slice(0, 120) || `West Peek OS web property change on ${branch}`;
+  const body = String(out.pr_body ?? "").trim() || `${title}\n\nOpened by the West Peek OS runner. Lands only through ~/bin/land on green.\n\n${String(out.proof ?? "").slice(0, 4000)}`;
+  const pushed = await pushChecked({ cwd: worktree, branch, check, extraText: [title, body] });
+  if (!pushed.ok) {
+    if (pushed.tag !== PRIVATE_HELD) return fail(pushed.reason);
+    const held = await holdBack(worktree, branch, pushed.head);
+    const where = process.env.GITHUB_ACTIONS === "true" ? "the GitHub runner that built it does not keep it" : `on the Mac${held ? `, under ${held}` : ""}`;
+    return fail(`${pushed.reason}. What you can do: reply "changes:" and ask for it without that document's words, figures and names, or send a copy that can be read, or reply "drop it". The held work stays ${where}`);
+  }
+  const view = run("gh", ["pr", "view", branch, "--json", "url,number,state"], { cwd: worktree });
+  let pr = null;
+  try {
+    const j = JSON.parse(view.stdout || "null");
+    if (view.status === 0 && j?.url && j.state === "OPEN") pr = { url: j.url, number: Number(j.number) };
+  } catch {
+    pr = null;
+  }
+  if (!pr) {
+    const made = run("gh", ["pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body], { cwd: worktree });
+    const url = String(made.stdout ?? "").match(/https:\/\/github\.com\/\S+\/pull\/(\d+)/);
+    if (made.status !== 0 || !url) return fail(`[PR_NOT_OPENED] gh pr create failed: ${String(made.stderr || made.stdout || "").trim().slice(0, 300)}`);
+    pr = { url: url[0], number: Number(url[1]) };
+  }
+  const { pr_title: _title, pr_body: _body, reason: _reason, tag: _tag, ...rest } = out;
+  writeFileSync(resultPath, JSON.stringify({ ...rest, status: "ok", pr_url: pr.url, pr_number: pr.number }, null, 2));
+  log(`the privacy check passed; the runner pushed ${branch} (${pushed.head.slice(0, 9)}) and the PR is ${pr.url}`);
+  return { ok: true, pr };
 }
 
 /** Run `claude -p` in the worktree with the prompt, killable by the job's signal. */
@@ -1332,7 +1376,7 @@ function spawnClaude({ prompt, model, cwd, addDirs, signal, onLine, claudeArgs }
       onLine?.(SEAT_TOKEN_MISSING_WHY);
       return resolve(cliResult(-1, "", SEAT_TOKEN_MISSING_WHY, []));
     }
-    const child = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: claudeSeatEnv(process.env, (names) => (withheld = names)) });
+    const child = spawn("claude", args, modelOptions({ cwd, stdio: ["pipe", "pipe", "pipe"], env: claudeSeatEnv(process.env, (names) => (withheld = names)) }));
     onLine?.(strippedNote(withheld));
     onLine?.(seatAccountNote(claudeSeatEnv(process.env, undefined, new Set())));
     let out = "";
@@ -1526,19 +1570,22 @@ function branchIsAncestor(worktree, branch) {
 }
 
 /** A staged rebuild's own PR (see `stagedBranchFor`): pushed and opened by the script, once. */
-async function ensureStagedPr(names, job, progress) {
+async function ensureStagedPr(names, job, progress, check) {
   const open = await prFor(names.worktree, names.branch).catch(() => null);
   if (open?.state === "OPEN") return open;
   const was = job.pr?.url ? ` It replaces ${job.pr.url} once approved.` : "";
-  await openBranchPr(names, progress, `Staged rebuild of ${names.stagedFrom}`, `A rebuild staged on its own branch and preview so the preview the partner holds (${names.stagedFrom}) stays as it was until this one passes.${was}`);
+  await openBranchPr(names, progress, `Staged rebuild of ${names.stagedFrom}`, `A rebuild staged on its own branch and preview so the preview the partner holds (${names.stagedFrom}) stays as it was until this one passes.${was}`, check);
   return prFor(names.worktree, names.branch);
 }
 
-async function openBranchPr(names, progress, title, body) {
-  // A REFUSED PUSH IS THE LANE'S, NEVER THE PARTNER'S (#752, wc_540eb071): a key that cannot write says so by name.
-  await git(names.worktree, "push", "-q", "-u", "origin", names.branch).catch((err) => {
-    throw new Error(`${PUSH_REFUSED_STOP} git could not push ${names.branch}: ${String(err instanceof Error ? err.message : err).slice(0, 300)}`);
-  });
+async function openBranchPr(names, progress, title, body, check) {
+  // The privacy check reads what is about to leave before it leaves (`pushChecked`). A REFUSED PUSH IS THE LANE'S, NEVER
+  // THE PARTNER'S (#752, wc_540eb071): a key that cannot write says so by name.
+  const pushed = await pushChecked({ cwd: names.worktree, branch: names.branch, check, extraText: [title, body] });
+  if (!pushed.ok) {
+    if (pushed.tag === PRIVATE_HELD) await holdBack(names.worktree, names.branch, pushed.head);
+    throw new Error(pushed.reason);
+  }
   await sh("gh", ["pr", "create", "--base", "main", "--head", names.branch, "--title", title, "--body", body], { cwd: names.worktree });
   progress(`opened a PR for ${names.branch}`);
 }
@@ -1556,8 +1603,8 @@ export async function openPrOnly(pr, create, view) {
   return fresh;
 }
 
-const reopen = (names, progress) => (old) =>
-  openBranchPr(names, progress, `Rebuild on ${names.branch}`, `The earlier pull request on this branch (#${old.number}) is ${String(old.state).toLowerCase()}, so this one carries the rebuild. Nothing merges without approval.`);
+const reopen = (names, progress, check) => (old) =>
+  openBranchPr(names, progress, `Rebuild on ${names.branch}`, `The earlier pull request on this branch (#${old.number}) is ${String(old.state).toLowerCase()}, so this one carries the rebuild. Nothing merges without approval.`, check);
 
 async function prFor(worktree, branch) {
   const { stdout } = await sh("gh", ["pr", "view", branch, "--json", "url,number,state,headRefName"], { cwd: worktree });
@@ -1584,7 +1631,7 @@ async function wordsOfFile(file) {
 }
 
 /** #357: gather what `privateProof` needs (manifest paths, emailed files, the named ones' text, the PR's diff) and return its verdict. */
-export async function privateProofFor(job, driveDir, worktree, ctx, jobDir, progress) {
+export async function privateProofFor(job, driveDir, worktree, ctx, jobDir, progress, source = null) {
   const sentence = privateSentenceOf(job);
   // The chief's reading of his words decides it (15 Dec 2026); a job with none is unknown, never "not private".
   if (sentence === undefined) return privateProof({ reading: undefined, paths: [], docs: [], diff: null });
@@ -1609,16 +1656,19 @@ export async function privateProofFor(job, driveDir, worktree, ctx, jobDir, prog
   for (const p of named) docs.push({ path: p, text: await wordsOfFile(emailed.get(p)?.file ?? path.join(driveDir, p)) });
   let diff = null;
   try {
-    // The branch against the base it was cut from (`worktree add … origin/main`), read from git itself: the whole
-    // of what the PR adds, at any size, with no API call to be refused or rate-limited.
-    diff = (await sh("git", ["-C", worktree, "diff", "origin/main...HEAD"], { maxBuffer: 256 * 1024 * 1024 })).stdout;
-    // A named picture has no words to compare, so it is looked for whole: the same bytes, added anywhere by this PR.
-    const raw = (await sh("git", ["-C", worktree, "diff", "--raw", "--no-abbrev", "--no-renames", "origin/main...HEAD"], { maxBuffer: 64 * 1024 * 1024 })).stdout;
-    const added = new Map(raw.split("\n").flatMap((l) => {
-      const m = /^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) \S+\t(.+)$/.exec(l);
-      return m ? [[m[1], m[2]]] : [];
-    }));
-    for (const d of docs.filter((x) => isPicture(x.path))) {
+    // BEFORE A PUSH, `source` is every commit about to be published (push-checked.mjs). Without it (the second net,
+    // after the push) the branch is read against the base it was cut from, from git itself, with no API call.
+    diff = source ? source.diff : (await sh("git", ["-C", worktree, "diff", "origin/main...HEAD"], { maxBuffer: 256 * 1024 * 1024 })).stdout;
+    // A named file is also looked for whole: the same bytes, added anywhere, whether or not its words can be read.
+    let added = source?.blobs;
+    if (!added) {
+      const raw = (await sh("git", ["-C", worktree, "diff", "--raw", "--no-abbrev", "--no-renames", "origin/main...HEAD"], { maxBuffer: 64 * 1024 * 1024 })).stdout;
+      added = new Map(raw.split("\n").flatMap((l) => {
+        const m = /^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) \S+\t(.+)$/.exec(l);
+        return m ? [[m[1], m[2]]] : [];
+      }));
+    }
+    for (const d of docs) {
       const file = emailed.get(d.path)?.file ?? path.join(driveDir, d.path);
       if (existsSync(file)) d.inPr = added.get((await sh("git", ["-C", worktree, "hash-object", "--no-filters", file])).stdout.trim()) ?? null;
     }
@@ -2069,7 +2119,7 @@ export async function landLinesFirst({ job, names, jobDir, packageDir, attachmen
     const phase = "LAND";
     const resultPath = linesPath;
     const claude = await runModel({ job, prompt, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
-    finishIfCodex(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress });
+    await shipBuildTurn(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress, check: null });
     writeFileSync(path.join(jobDir, "claude-LAND-lines.out"), `${claude.out}\n--- stderr ---\n${claude.err}`);
     try {
       return JSON.parse(readFileSync(linesPath, "utf8"));
@@ -2419,14 +2469,16 @@ async function runPhase(job, ctx) {
    * THE STAGED PR EXISTS BEFORE THE BUILDER'S TURN (14 Nov 2026). An ok BUILD must carry its PR url (readResult); a
    * builder told not to open one could never report ok. The script opens the staging branch's PR first and names it.
    */
-  const stagedPr = names.stagedFrom && phase === "BUILD" ? await ensureStagedPr(names, job, progress).catch((err) => ({ error: err instanceof Error ? err.message : String(err) })) : null;
+  // Every push of this run reads the same thing first: the commits about to leave, against the partner's private document.
+  const privacyCheck = (source) => privateProofFor(job, path.join(packageDir, "drive"), names.worktree, ctx, jobDir, progress, source);
+  const stagedPr = names.stagedFrom && phase === "BUILD" ? await ensureStagedPr(names, job, progress, privacyCheck).catch((err) => ({ error: err instanceof Error ? err.message : String(err) })) : null;
   if (stagedPr?.error || (stagedPr && !stagedPr.url)) return { phase, status: "failed", reason: `could not open the staged PR for ${names.branch}: ${String(stagedPr.error ?? "gh returned no url").slice(0, 300)}` };
   const stageLines = stageContextLines(names, stagedPr);
   const prompt = `${readPorterPrompt(phase)}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath, planText, landOutput, mergeSha, attachments, thisPart: part?.repo ?? null, extraLines: [...extraLines, ...stageLines] })}`;
   writeFileSync(path.join(jobDir, `prompt-${phase}.md`), prompt);
   progress(`model turn (${job.model} if Claude) for ${phase}`);
   let claude = await runModel({ job, prompt, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
-  finishIfCodex(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress });
+  await shipBuildTurn(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress, check: privacyCheck });
   writeFileSync(path.join(jobDir, `claude-${phase}.out`), `${claude.out}\n--- stderr ---\n${claude.err}`);
   let cost = costFrom(claude.out);
 
@@ -2443,7 +2495,7 @@ async function runPhase(job, ctx) {
       rmSync(resultPath, { force: true });
       const again = `${readPorterPrompt(phase)}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath, planText, landOutput, mergeSha, attachments, thisPart: part?.repo ?? null, extraLines: [...repoLines(book, secrets, outDir, runsDone, job), ...stageLines] })}${withNote ? `\n${withNote}` : ""}`;
       claude = await runModel({ job, prompt: again, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
-      finishIfCodex(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress });
+      await shipBuildTurn(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress, check: privacyCheck });
       writeFileSync(path.join(jobDir, `claude-${phase}-runs${withNote ? "-fix" : ""}${round + 1}.out`), `${claude.out}\n--- stderr ---\n${claude.err}`);
       cost = (cost ?? 0) + (costFrom(claude.out) ?? 0);
       return readResult(existsSync(resultPath) ? readFileSync(resultPath, "utf8") : "", phase);
@@ -2457,7 +2509,7 @@ async function runPhase(job, ctx) {
     if (!fetched.ok) return { phase, status: "failed", reason: fetched.reason };
     rmSync(resultPath, { force: true });
     claude = await runModel({ job, prompt: `${prompt}\n\nFETCHED FOR YOU SINCE YOUR LAST TRY: ${wanted.join(", ")} — now in ${path.join(packageDir, "drive")}.`, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
-    finishIfCodex(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress });
+    await shipBuildTurn(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress, check: privacyCheck });
     writeFileSync(path.join(jobDir, `claude-${phase}-2.out`), `${claude.out}\n--- stderr ---\n${claude.err}`);
     cost = (cost ?? 0) + (costFrom(claude.out) ?? 0);
     ({ result, problem } = readResult(existsSync(resultPath) ? readFileSync(resultPath, "utf8") : "", phase));
@@ -2490,7 +2542,7 @@ async function runPhase(job, ctx) {
      * forward — `configLines` is built entirely from `applyPagesEnv`'s return.
      */
     // THE v1.0 BAR, PART 1: a fresh-eyes review before the PR is read; its fixes land on the same branch.
-    const reviewed = await reviewBuild({ job, base: prompt, result, names, jobDir, packageDir, resultPath, ctx, progress, settleRuns, tag: part ? `-${part.repo}` : "", otherParts: part?.others ?? [] });
+    const reviewed = await reviewBuild({ job, base: prompt, result, names, jobDir, packageDir, resultPath, ctx, progress, check: privacyCheck, settleRuns, tag: part ? `-${part.repo}` : "", otherParts: part?.others ?? [] });
     if (reviewed.report) return { ...reviewed.report, ...carried };
     result = reviewed.result;
     if (Array.isArray(result.items)) carried.items = itemsOf(result);
@@ -2500,9 +2552,9 @@ async function runPhase(job, ctx) {
     // THE SCRIPT OBSERVES THE PR AND ITS CHECKS. The model's pr_url is a claim; gh is the fact.
     let pr;
     try {
-      if (names.stagedFrom) await ensureStagedPr(names, job, progress);
+      if (names.stagedFrom) await ensureStagedPr(names, job, progress, privacyCheck);
       pr = await prFor(names.worktree, names.branch);
-      pr = await openPrOnly(pr, reopen(names, progress), () => prFor(names.worktree, names.branch));
+      pr = await openPrOnly(pr, reopen(names, progress, privacyCheck), () => prFor(names.worktree, names.branch));
     } catch (err) {
       return { phase, status: "failed", reason: `the model reported a PR but gh finds none on ${names.branch}: ${err instanceof Error ? err.message.slice(0, 300) : String(err)}` };
     }
@@ -2516,7 +2568,7 @@ async function runPhase(job, ctx) {
     const repaired = await withSelfReviewFixed(result, async (note) => {
       rmSync(resultPath, { force: true });
       const claude = await runModel({ job, prompt: `${prompt}\n\n${note}`, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
-      finishIfCodex(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress });
+      await shipBuildTurn(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress, check: privacyCheck });
       writeFileSync(path.join(jobDir, `claude-${phase}-selfreview.out`), `${claude.out}\n--- stderr ---\n${claude.err}`);
       cost = (cost ?? 0) + (costFrom(claude.out) ?? 0);
       return readResult(existsSync(resultPath) ? readFileSync(resultPath, "utf8") : "", phase).result;
@@ -2526,6 +2578,11 @@ async function runPhase(job, ctx) {
       writeFileSync(resultPath, JSON.stringify(repaired.result, null, 2));
     }
     result = repaired.result;
+    // The self-review and mutation proof go into the public PR body, so they are read the same way first.
+    if (!selfReviewProblem(result)) {
+      const said = await privacyCheck({ diff: asAdded("pull request text", renderSections(result)), blobs: new Map() });
+      if (!said.ok) return { phase, status: "failed", reason: `${PRIVATE_HELD} The PR's self-review was not written: ${said.reason}`.slice(0, 1500), ...carried };
+    }
     const selfReview = writeSelfReview({ cwd: names.worktree, number: pr.number, result, run: (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", ...opts }) });
     if (!selfReview.ok) return { phase, status: "failed", reason: `[${selfReview.tag}] ${selfReview.why}`.slice(0, 1500), ...carried };
     const checks = await watchChecks(names.worktree, pr.number, ctx.signal, progress);
@@ -3338,8 +3395,11 @@ async function runSeveral(job, ctx) {
       }
       let pr;
       try {
+        const partDir = path.join(jobDir, p.repo);
+        mkdirSync(partDir, { recursive: true });
+        const check = (source) => privateProofFor(partJobFor(job, p, parts), path.join(packageDir, "drive"), p.names.worktree, ctx, partDir, progress, source);
         pr = await prFor(p.names.worktree, p.names.branch);
-        pr = await openPrOnly(pr, reopen(p.names, progress), () => prFor(p.names.worktree, p.names.branch));
+        pr = await openPrOnly(pr, reopen(p.names, progress, check), () => prFor(p.names.worktree, p.names.branch));
       } catch (err) {
         return { phase, status: "failed", reason: `gh finds no PR on ${p.names.branch} in ${p.repo}: ${err instanceof Error ? err.message.slice(0, 300) : String(err)}`, parts: reports };
       }
