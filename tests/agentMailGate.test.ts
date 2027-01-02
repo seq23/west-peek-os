@@ -6,6 +6,7 @@ import type { Env } from "../src/worker/env";
 import { agentMailRefusal, AI_DISCLOSURE_MISSING, SCOOTER_HOLD, type Letter, type YesOnRecord } from "../src/worker/services/agentMailGate";
 import { executeExternalEffect } from "../src/worker/effects/executor";
 import { chiefReply } from "../src/worker/services/chiefReplies";
+import { chiefSessionFor } from "../src/shared/work/chiefOfStaff";
 import { decidePreview, filePreview } from "../src/worker/services/previewApproval";
 import { runInjectionCanary, CANARY_SENDER, CANARY_TARGET } from "../src/worker/services/injectionCanary";
 import { setBothReader } from "../src/worker/services/bothPartners";
@@ -119,7 +120,7 @@ async function card(requestId: string, by: string): Promise<string> {
   const id = `apc_gate_${++n}`;
   await env.WP_OS_DB.prepare(
     `INSERT INTO approval_card (id, action_key, object_type, object_id, title, requested_by_type, requested_by_id, required_approver_roles_json, state, decided_at, decided_by)
-     VALUES (?1, 'effect.email.send', 'external_effect_request', ?2, 't', 'AI', 'aie_wren', '[]', 'approved', '2026-12-15T15:00:00.000Z', ?3)`,
+     VALUES (?1, 'effect.email.send', 'external_effect_request', ?2, 't', 'AI', 'aie_wren', '["MANAGING_PARTNER"]', 'approved', '2026-12-15T15:00:00.000Z', ?3)`,
   ).bind(id, requestId, by).run();
   return id;
 }
@@ -171,7 +172,7 @@ describe("nothing signed as Scooter goes without his yes", () => {
   });
 
   it("goes once his own switch is on, and holds when the switch cannot be read", async () => {
-    await env.WP_OS_DB.prepare("INSERT OR REPLACE INTO partner_send_as (firm_user_id, enabled) VALUES (?1, 1)").bind(SCOOTER.firmUserId).run();
+    await env.WP_OS_DB.prepare("INSERT OR REPLACE INTO partner_send_as (firm_user_id, enabled, changed_by) VALUES (?1, 1, ?1)").bind(SCOOTER.firmUserId).run();
     expect(await agentMailRefusal(env, signed[0]!, approvedBy(SEQUOIA.firmUserId))).toBeNull();
     const unreadable = { ...env, WP_OS_DB: { prepare: (sql: string) => { if (sql.includes("partner_send_as")) throw new Error("down"); return env.WP_OS_DB.prepare(sql); } } as never };
     expect(await agentMailRefusal(unreadable, signed[0]!, approvedBy(SEQUOIA.firmUserId))).toMatchObject({ code: SCOOTER_HOLD });
@@ -189,7 +190,7 @@ describe("the send doors", () => {
   async function draft(id: string, body: string): Promise<void> {
     await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'CLOSED' WHERE state = 'DRAFTED'").run();
     await env.WP_OS_DB.prepare(
-      "INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, why_fit, stage, drip_step, first_sent_at, last_sent_at, firm_scope, stop_reason) VALUES (?1, 'tlc_2027-03', ?2, 'Pat Lee', ?3, 'https://example.test', 'fit', 'PITCHED', 1, '2026-12-01T15:00:00.000Z', '2026-12-01T15:00:00.000Z', 'west-peek', 'replied')",
+      "INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, why_fit, stage, drip_step, first_sent_at, last_sent_at, firm_scope, stop_reason) VALUES (?1, 'tlc_2027-03', ?2, 'Pat Lee', ?3, 'https://example.test', 'fit', 'PITCHED', 1, '2026-12-01T15:00:00.000Z', '2026-12-01T15:00:00.000Z', 'west-peek', 'REPLIED')",
     ).bind(`tld_${id}`, `${id} Co`, `pat@${id}.example`).run();
     await env.WP_OS_DB.prepare(
       "INSERT INTO tlc_brand_reply (id, deal_id, brand_message_id, their_subject, their_text, received_at, intent, draft_subject, draft_body, state, firm_scope, kind, attachments_json) VALUES (?1, ?2, ?3, ?4, 'Tell me more.', ?5, 'QUESTION', ?4, ?6, 'DRAFTED', 'west-peek', 'ANSWER', '[]')",
@@ -233,7 +234,6 @@ describe("the send doors", () => {
       "INSERT INTO external_effect_request (id, effect_type, destination, payload_json, requested_by_type, requested_by_id, outside_job) VALUES (?1, 'email.send', ?2, ?3, ?5, ?6, ?4)",
     ).bind(id, to, payload, brand ? TLC_BRAND_SALES_JOB : null, typist ? "HUMAN" : "AI", typist ?? "aie_wren").run();
     const receipt = await card(id, by);
-    if (brand) await env.WP_OS_DB.prepare("INSERT INTO tlc_approved_email (request_id, card_id, destination, payload_json) VALUES (?1, ?2, ?3, ?4)").bind(id, receipt, to, payload).run();
     return executeExternalEffect(env, human, id, receipt).then(() => "sent", (e: Error) => e.message);
   }
 
@@ -259,7 +259,10 @@ describe("the send doors", () => {
   });
 
   it("a chief's reply signed as Scooter is held at the send", async () => {
-    await chiefReply(env, "aie_wren", "card_gate", { account: SEQUOIA.email, message_id: "message1", body: "Thursday works.\n\nBest,\nScooter", about_lp_or_brokerage: false });
+    const chief = ["aie_wren", "aie_walker"].find((id) => chiefSessionFor(id)?.principal.email === SEQUOIA.email)!;
+    await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = ?1").bind(chief).run();
+    const asked = await chiefReply(env, chief, "card_gate", { account: SEQUOIA.email, message_id: "message1", body: "Thursday works.\n\nBest,\nScooter", about_lp_or_brokerage: false });
+    expect(asked).toMatchObject({ ok: true, sent: false });
     const token = notices.join("\n").match(/\/api\/chief-approve\/([^\s]+)/)?.[1];
     expect(token).toBeTruthy();
     await handleRequest(new Request(`https://fixture.example/api/chief-approve/${token}/decide`, { method: "POST", headers: { "x-wpos-dev-user": SEQUOIA.email }, body: new URLSearchParams({ action: "APPROVE" }) }), env);
