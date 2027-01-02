@@ -344,6 +344,19 @@ describe("his answer", () => {
     expect(out).toEqual([]);
   });
 
+  it("her link still works: nobody is told it ran out, and it stays waiting for her", async () => {
+    waiting(person(1)); model.offers["p1@acme.test"] = offer(1, { money_or_lock_in: true });
+    await morning(MON);
+    model.his = his([[1, "approve"]], { answer: "yes" });
+    await answers("yes", MON, "09:40");
+    await t.db.prepare("UPDATE chief_action_approval SET expires_at = ?1 WHERE status = 'PENDING'").bind(at(WED, "09:40").toISOString()).run();
+    const before = mail.length;
+    for (const [d, m] of [[MON, "10:30"], [MON, "15:00"], [TUE, "15:00"]] as const) await tick(d, m);
+    expect(mail.slice(before).filter((m) => m.text.includes("did not answer in three days"))).toEqual([]);
+    expect(await t.db.prepare("SELECT COUNT(*) AS n FROM notification WHERE title LIKE '%your yes ran out'").first<number>("n")).toBe(0);
+    expect(await t.db.prepare("SELECT state FROM inbox_offer").first<string>("state")).toBe("WAITING_BOTH");
+  });
+
   it("her link runs out late: his next yes still counts, and she is asked again", async () => {
     waiting(person(1)); model.offers["p1@acme.test"] = offer(1, { money_or_lock_in: true });
     await morning(MON);
