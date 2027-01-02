@@ -224,10 +224,11 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   **Who the API credit is for (owner, 1 Jan 2027: "TLC work isnt important os yes it can wait api id prefer for
   important things like emails from scooter or me and etc...and repo work can be done on codex antigravity").** Repo work
   (`HARD_INTERNAL`) runs on Codex and agy before the API (`backups_after` on that kind; with her backup switch off they
-  are left out and the API is next, as before). Learning Club work never uses the API at all (`no_paid_api` in
-  `modelOrder.json`): a call whose purpose starts "The Learning Club" or that Wynn is doing, and a session on a `TLC_`
-  card or a Wynn card no partner asked for, waits for the Claude seat or runs on its free lanes. A partner's own mail is
-  not Learning Club work, whatever it is about.
+  are left out and the API is next, as before). Learning Club work never uses the API at all, the paid OpenRouter search
+  (Perplexity) included (`no_paid_api` in `modelOrder.json`): a call whose purpose starts "The Learning Club" or that Wynn is doing, and a session on a `TLC_`
+  card or a Wynn card no partner asked for, waits for the Claude seat or runs on its free lanes. Not Learning Club work,
+  so still open to the API: a partner's own mail, the rewrite or brand search their own note asks for (paid search too),
+  and the reading of a sponsor's email, the money-or-lock-in read included.
 
   How to read the table (all of it from `modelOrder.json`, nothing here is a second copy): West Peek's own Claude comes
   first (its seat, then its Claude API key **only while that key has credit**: out of credit or a billing error moves
