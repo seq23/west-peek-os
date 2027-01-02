@@ -1074,10 +1074,36 @@ async function owedQuestions(env: Env, cardId: string): Promise<string[]> {
   return (rows.results ?? []).map((r) => `${OWED_QUESTION}"${r.q}"`);
 }
 
+/** The card's files as a job lists them. `merged`: it came over with a merged job, so the private-document check reads it. */
+async function jobAttachments(env: Env, cardId: string) {
+  return (await attachmentsFor(env, cardId)).map((a) => ({ id: a.id, filename: a.filename, media_type: a.media_type, bytes: a.bytes, path: `/api/work-cards/${cardId}/attachments/${a.id}`, ...(a.merged_from ? { merged: true } : {}) }));
+}
+
+/** The chief's reading of his words, written on the job with what it requires. Returns why, when it is not had yet. */
+async function stampReading(env: Env, card: WebPropertyChangeCard, payload: Record<string, unknown>): Promise<string | null> {
+  const job = payload as { card?: { title?: string }; ask?: string; request?: string; plan?: { answers?: string[] } | null; reading?: { privacy?: string | null; live?: string; carried?: boolean }; constraints?: string[]; private_model_only?: boolean };
+  // The chief's reading of his words decides privacy; a reading not yet had means the job waits for it (15 Dec 2026).
+  const reading = await cardReading(env, { id: card.id, firm_scope: card.firm_scope }, [job.ask, job.request, job.card?.title, ...(job.plan?.answers ?? [])]);
+  if (!reading.ok) return reading.reason;
+  const old = job.reading?.privacy ? privateMaterialConstraint(job.reading.privacy) : null;
+  // `carried`: the sentence is a merged job's, whose folder this build never fetches, so no Drive file can be asked of it.
+  job.reading = { privacy: reading.privacy, live: reading.live, ...(reading.carried ? { carried: true } : {}) };
+  if (reading.privacy) {
+    job.constraints = [...(job.constraints ?? []).filter((c) => c !== old), privateMaterialConstraint(reading.privacy)];
+    job.private_model_only = true;
+  }
+  return null;
+}
+
 async function withCurrentFilesAndAnswers(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, payload: Record<string, unknown>): Promise<string> {
-  const attachments = (await attachmentsFor(env, card.id)).map((a) => ({ id: a.id, filename: a.filename, media_type: a.media_type, bytes: a.bytes, path: `/api/work-cards/${card.id}/attachments/${a.id}` }));
+  const attachments = await jobAttachments(env, card.id);
   const plan = payload.plan && typeof payload.plan === "object" ? { ...(payload.plan as Record<string, unknown>), answers: [...list(row.answers_json), ...(await owedQuestions(env, card.id))], approved_at: row.plan_approved_at } : payload.plan;
-  return JSON.stringify({ ...payload, attachments, plan });
+  const next: Record<string, unknown> = { ...payload, attachments, plan };
+  // A MERGE WHILE THE JOB WAITS can bring files and a privacy sentence, so his words are read again. Not readable yet:
+  // the merged files stay off the job rather than go without the sentence that covers them.
+  const merged = await env.WP_OS_DB.prepare("SELECT 1 AS x FROM work_card WHERE merged_into_card_id = ?1 LIMIT 1").bind(card.id).first();
+  if (merged && (await stampReading(env, card, next))) next.attachments = attachments.filter((a) => !("merged" in a));
+  return JSON.stringify(next);
 }
 
 /** What a PLAN job is asked to plan from: the request, and every reply since it. */
@@ -1246,7 +1272,7 @@ export async function parkPhase(
      * the plan is written again (`applyPlan`), and this is where it reads what he said since.
      */
     request: phase === "PLAN" ? planRequest(row) : (row.request_text ?? row.ask),
-    attachments: (await attachmentsFor(env, card.id)).map((a) => ({ id: a.id, filename: a.filename, media_type: a.media_type, bytes: a.bytes, path: `/api/work-cards/${card.id}/attachments/${a.id}` })),
+    attachments: await jobAttachments(env, card.id),
     pr: row.pr_url ? { url: row.pr_url, number: row.pr_number, branch: row.branch, check_state: row.check_state, check_green_at: row.check_green_at, preview_url: row.preview_url, land_approved_at: row.land_approved_at, forced_by: row.forced_by, preview_emailed_at: row.preview_emailed_at ?? null, publish_approved_at: row.publish_approved_at ?? null } : null,
     // 0240: a materials check asked for by her reply or the button, and what the last build used.
     refresh: phase === "BUILD" && (row.refresh_intent === "PREVIEW" || row.refresh_intent === "PUBLISH"),
@@ -1294,14 +1320,8 @@ export async function parkPhase(
       const last = (() => { try { const h = JSON.parse(row.run_history_json || "[]") as Array<{ status?: string; reason?: string }>; return Array.isArray(h) ? h.at(-1) : undefined; } catch { return undefined; } })();
       if (last?.status === "REFUSED" && last.reason) payload.constraints = [...(payload.constraints ?? []), last.reason];
     }
-    // The chief's reading of his words decides privacy; a reading not yet had means the job waits for it (15 Dec 2026).
-    const reading = await cardReading(env, { id: card.id, firm_scope: card.firm_scope }, [payload.ask, payload.request, payload.card.title, ...(payload.plan?.answers ?? [])]);
-    if (!reading.ok) return { parked: false, reason: reading.reason };
-    payload.reading = { privacy: reading.privacy, live: reading.live };
-    if (reading.privacy) {
-      payload.constraints = [...(payload.constraints ?? []), privateMaterialConstraint(reading.privacy)];
-      payload.private_model_only = true;
-    }
+    const unread = await stampReading(env, card, payload as unknown as Record<string, unknown>);
+    if (unread) return { parked: false, reason: unread };
   }
 
   let runId: string;
@@ -2361,14 +2381,14 @@ export function filledByBuild(
  *   · `runs` — the RUNBOOK-named scripts the script ran for the model, each recorded as a finding.
  * Returns an outcome only when the report is refused.
  */
-async function absorbRepoReport(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, report: LocalJobReport): Promise<RunOutcome | null> {
-  if (report.repo_facts && report.repo_facts.repo) {
+export async function absorbRepoReport(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, report: LocalJobReport): Promise<RunOutcome | null> {
+  // ONLY THE JOB'S OWN REPO IS A NAME WE KNOW: anything else in that field could be any text, and it is put on the card.
+  if (report.repo_facts && report.repo_facts.repo === row.target_repo) {
     /*
      * AN UNAPPROVED PREVIEW NEVER CHANGES A SITE'S STORED ADDRESS (#968 review). What a branch declares counts once it
      * has landed, or on the plan of a job with nothing built or approved yet (its branch is then what is live).
      */
     const live =
-      report.repo_facts.repo === row.target_repo &&
       ((report.phase === "LAND" && report.status === "ok" && Boolean(report.merge_sha)) || (report.phase === "PLAN" && !row.pr_url && !row.plan_approved_at));
     if (live) await recordRepoFacts(env, report.repo_facts.repo, { host: report.repo_facts.host ?? null, hosts: report.repo_facts.hosts ?? null, pagesHost: report.repo_facts.pages_host ?? null, secretNames: report.repo_facts.secret_names ?? null, githubRepo: report.repo_facts.github_repo ?? null, constraints: report.repo_facts.constraints ?? null });
     // R19 (0254): the partner's constraints are THEIRS, not the repo's — every other employee working for them reads them too.

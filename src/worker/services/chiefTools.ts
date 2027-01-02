@@ -360,6 +360,8 @@ export const hideApprovalLinks = (text: string) => text.replace(/\/api\/(?:chief
 async function scootersYes(env: Env, input: Lease): Promise<string | null> {
   const row = await env.WP_OS_DB.prepare(`SELECT s.source, r.work_card_id AS card, r.claimed_at,
       (SELECT m.message_id FROM inbound_message m WHERE m.work_card_id = r.work_card_id AND lower(m.from_address) = ?4
+         -- Words written to somebody else, with this system copied, are nobody's yes.
+         AND json_extract(m.mail_authority_json, '$.copied_to') IS NULL
          AND m.received_at <= r.claimed_at ORDER BY m.received_at DESC, m.id DESC LIMIT 1) AS message_id
     FROM subscription_seat_run r JOIN partner_session s ON s.current_run_id = r.id
     WHERE r.id = ?1 AND r.claimed_by = ?2 AND r.attempt_count = ?3`).bind(input.run_id, input.device_id, input.attempt_count, SCOOTER_EMAIL)
